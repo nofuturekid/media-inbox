@@ -970,6 +970,9 @@ html[data-theme="dark"] code {
     #pick-status.loading::before { animation: none; }
   }
 
+  html.modal-open,
+  html.modal-open body { overflow: hidden; overscroll-behavior: none; }
+
   /* Mobile layout */
   @media (max-width: 700px) {
     html { scrollbar-gutter: auto; }

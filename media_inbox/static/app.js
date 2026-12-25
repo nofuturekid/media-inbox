@@ -1457,12 +1457,14 @@ function openDirPickerFor(target, base, path) {
   dirTarget = target;
   dirPicker.hidden = false;
   $("dir-new-form").hidden = true;
+  syncModalScrollLock();
   browse(savedBaseId(base), path || "");
 }
 function closeDirPicker() {
   dirPicker.hidden = true;
   $("dir-new-form").hidden = true;
   dirTarget = null;
+  syncModalScrollLock();
 }
 $("out-edit").onclick = () => {
   openDirPickerFor(
@@ -1615,9 +1617,14 @@ function restoreSettingsUI() {
   renderSettings(savedSettings);
   captureBaselines();
 }
+function syncModalScrollLock() {
+  const anyOpen = [...document.querySelectorAll(".modal")].some((modal) => !modal.hidden);
+  document.documentElement.classList.toggle("modal-open", anyOpen);
+}
 function closeModal(modal) {
   modal.hidden = true;
   hideHelpPopover();
+  syncModalScrollLock();
 }
 function requestCloseModal(modal) {
   const isPresets = modal === presetsModal;
@@ -1650,11 +1657,13 @@ function askConfirm({ title, message, confirmLabel, danger = false }) {
     ok.textContent = confirmLabel || "Confirm";
     ok.className = danger ? "danger" : "primary";
     confirmModal.hidden = false;
+    syncModalScrollLock();
     (danger ? $("confirm-cancel") : ok).focus();
   });
 }
 function settleConfirm(result) {
   confirmModal.hidden = true;
+  syncModalScrollLock();
   const resolve = confirmResolver;
   confirmResolver = null;
   if (resolve) resolve(result);
@@ -1686,13 +1695,16 @@ $("preset-rows").addEventListener("scroll", hideHelpPopover);
 window.addEventListener("resize", hideHelpPopover);
 $("bookmarklets-open").onclick = () => {
   bookmarkletsModal.hidden = false;
+  syncModalScrollLock();
 };
 $("presets-open").onclick = () => {
   presetsModal.hidden = false;
+  syncModalScrollLock();
   if (!settingsLoaded) loadSettings();
 };
 $("settings-open").onclick = () => {
   settingsModal.hidden = false;
+  syncModalScrollLock();
   if (!settingsLoaded) loadSettings();
 };
 for (const id of ["bookmarklets-close", "bookmarklets-cancel"]) {
