@@ -81,14 +81,15 @@ class WebTests(unittest.TestCase):
             error.close()
             return code, headers, body
 
-    def get_no_redirect(self, path):
+    def get_no_redirect(self, path, headers=None):
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 return None
 
         opener = urllib.request.build_opener(NoRedirect())
+        request = urllib.request.Request(self.base + path, headers=headers or {})
         try:
-            with opener.open(self.base + path, timeout=5) as response:
+            with opener.open(request, timeout=5) as response:
                 return response.status, response.headers
         except urllib.error.HTTPError as error:
             headers = error.headers
@@ -132,9 +133,12 @@ class WebTests(unittest.TestCase):
         self.assertIn('id="confirm-modal"', text)
         self.assertIn('id="pick-preset"', text)
         self.assertIn('id="pick-subfolder"', text)
+        self.assertIn('id="logout-open"', text)
+        self.assertIn("window.__AUTH__", text)
         self.assertIn(f"v{__version__}", text)
         self.assertNotIn("__PRESETS_JSON__", text)
         self.assertNotIn("__APP_VERSION__", text)
+        self.assertNotIn("__AUTH_JSON__", text)
 
         status, headers, body = self.get("/app.css")
         self.assertEqual(status, 200)
@@ -228,12 +232,16 @@ class WebTests(unittest.TestCase):
         self.assertIn("next=%2Fshare%3Furl%3D", headers["Location"])
 
         manager = AuthManager(self.inbox.config)
-        cookie = manager.session_cookie({"sub": "u1", "username": "alice"})
+        cookie = manager.session_cookie(
+            {"sub": "u1", "username": "alice", "id_token": "id-token-value"}
+        )
         cookie_header = cookie.split(";")[0]
         status, headers, body = self.get("/", headers={"Cookie": cookie_header})
         self.assertEqual(status, 200)
         self.assertIn("Set-Cookie", headers)
         self.assertIn(b"Media Inbox", body)
+        self.assertIn(b'"enabled": true', body)
+        self.assertIn(b'"username": "alice"', body)
 
         status, headers, body = self.get("/api/settings", headers={"Cookie": cookie_header})
         self.assertEqual(status, 200)
@@ -242,9 +250,19 @@ class WebTests(unittest.TestCase):
         self.assertNotIn("session_secret", settings["auth"])
         self.assertTrue(settings["auth"]["oidc_client_secret_set"])
 
-        status, headers = self.get_no_redirect("/auth/logout")
+        with mock.patch.object(
+            AuthManager,
+            "discovery",
+            return_value={"end_session_endpoint": "https://auth.example.test/end-session/"},
+        ):
+            status, headers = self.get_no_redirect(
+                "/auth/logout", headers={"Cookie": cookie_header}
+            )
         self.assertEqual(status, 303)
         self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertIn("https://auth.example.test/end-session/", headers["Location"])
+        self.assertIn("id_token_hint=id-token-value", headers["Location"])
+        self.assertIn("post_logout_redirect_uri=", headers["Location"])
 
     def test_settings_partial_updates(self):
         status, _headers, body = self.get("/api/settings")

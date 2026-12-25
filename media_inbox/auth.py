@@ -150,6 +150,7 @@ class AuthManager:
             "sub": str(session.get("sub") or ""),
             "username": str(session.get("username") or ""),
             "name": str(session.get("name") or ""),
+            "id_token": str(session.get("id_token") or ""),
             "exp": int(time.time()) + self.session["days"] * 86400,
         }
         return self._cookie_header(
@@ -343,8 +344,25 @@ class AuthManager:
                 or sub
             ),
             "name": str(userinfo.get("name") or id_claims.get("name") or ""),
+            "id_token": str(tokens.get("id_token") or ""),
         }
         return session, self.sanitize_next(flow.get("next"))
+
+    def logout_url(self, id_token=""):
+        """Build the OIDC end-session URL, falling back to the local root."""
+        try:
+            data = self.discovery()
+        except ValueError:
+            return "/"
+        endpoint = str(data.get("end_session_endpoint") or "")
+        if not endpoint:
+            return "/"
+        params = {}
+        if id_token:
+            params["id_token_hint"] = id_token
+            params["post_logout_redirect_uri"] = self.oidc["public_url"] + "/"
+        separator = "&" if "?" in endpoint else "?"
+        return endpoint + separator + urlencode(params)
 
     def api_authorized(self, headers, cookie_header):
         """Return True when a request may access the API."""

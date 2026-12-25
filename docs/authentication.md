@@ -81,7 +81,12 @@ Authorization Code flow with PKCE, `state` and `nonce`.
   - all other `/api/*` POST actions are protected as well
 - Public routes: `/health` (container healthcheck), `/auth/*`, and the static
   app shell assets (`/app.js`, `/app.css`, manifest, service worker, icons).
-- Logout: `/auth/logout` clears the session cookie.
+- Logout: the **Logout** button calls `/auth/logout`, which clears the app
+  session cookie and redirects to the provider's OIDC end-session endpoint
+  (with `id_token_hint` and the registered post-logout redirect URI
+  `<public_url>/`) so the Authentik session ends as well. Register
+  `<public_url>/` as a second redirect URI of type **logout** on the Authentik
+  provider.
 
 The OIDC login flow uses short-lived signed `media_inbox_oidc` state cookies
 (10 minutes); session cookies are signed with `session_secret`.

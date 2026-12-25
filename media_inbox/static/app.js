@@ -39,6 +39,15 @@ for (const button of themeButtons) {
   button.onclick = () => {
     themePreference = button.dataset.themeValue;
     applyTheme();
+if (window.__AUTH__ && window.__AUTH__.enabled) {
+  const logoutButton = $("logout-open");
+  logoutButton.hidden = false;
+  const username = window.__AUTH__.username;
+  logoutButton.textContent = username ? "Logout (" + username + ")" : "Logout";
+  logoutButton.onclick = () => {
+    window.location.href = "/auth/logout";
+  };
+}
     closeThemePopout();
   };
 }

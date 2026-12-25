@@ -78,6 +78,7 @@ class AuthTests(unittest.TestCase):
             "authorization_endpoint": "https://auth.example.test/application/o/authorize/",
             "token_endpoint": "https://auth.example.test/application/o/token/",
             "userinfo_endpoint": "https://auth.example.test/application/o/userinfo/",
+            "end_session_endpoint": "https://auth.example.test/application/o/end-session/",
         }
         target, flow_cookie = auth.login_redirect("/share?url=https%3A%2F%2Fexample.test")
         parsed = urlparse(target)
@@ -93,9 +94,10 @@ class AuthTests(unittest.TestCase):
             .decode("ascii")
             .rstrip("=")
         )
+        id_token = f"header.{id_payload}.signature"
         tokens = {
             "access_token": "access-token",
-            "id_token": f"header.{id_payload}.signature",
+            "id_token": id_token,
         }
         userinfo = {
             "sub": "u1",
@@ -112,7 +114,16 @@ class AuthTests(unittest.TestCase):
             )
         self.assertEqual(session["sub"], "u1")
         self.assertEqual(session["username"], "alice")
+        self.assertEqual(session["id_token"], id_token)
         self.assertEqual(next_path, "/share?url=https%3A%2F%2Fexample.test")
+        logout = urlparse(auth.logout_url(session["id_token"]))
+        logout_query = parse_qs(logout.query)
+        self.assertEqual(logout.path, "/application/o/end-session/")
+        self.assertEqual(logout_query["id_token_hint"], [id_token])
+        self.assertEqual(
+            logout_query["post_logout_redirect_uri"],
+            ["https://media-inbox.example.test/"],
+        )
 
     def test_oidc_access_denied_for_wrong_group(self):
         auth = make_auth(oidc_allowed_groups=["media-inbox"])

@@ -116,9 +116,13 @@ class Handler(BaseHTTPRequestHandler):
             self._extra_headers.append(("Set-Cookie", self.auth.clear_flow_cookie()))
             self._redirect(next_path)
         elif path == "/auth/logout":
+            target = "/"
+            if self.auth.enabled:
+                token = str((self.session or {}).get("id_token") or "")
+                target = self.auth.logout_url(token)
             self._extra_headers.append(("Set-Cookie", self.auth.clear_session_cookie()))
             self._extra_headers.append(("Set-Cookie", self.auth.clear_flow_cookie()))
-            self._redirect("/")
+            self._redirect(target)
 
     def _handle_share_get(self, parsed):
         """Handle the PWA share target."""
@@ -168,6 +172,15 @@ class Handler(BaseHTTPRequestHandler):
                 str(int(self.inbox.config.get("jobs_page_size", 10))),
             )
             .replace("__APP_VERSION__", __version__)
+            .replace(
+                "__AUTH_JSON__",
+                json.dumps(
+                    {
+                        "enabled": bool(self.auth.enabled),
+                        "username": str((self.session or {}).get("username") or ""),
+                    }
+                ),
+            )
         )
         self._send(200, "text/html; charset=utf-8", page)
 

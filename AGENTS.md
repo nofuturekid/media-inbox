@@ -140,6 +140,11 @@ It runs as a desktop process or in a Docker container on Unraid (uid `99`, gid
   `public_url` is HTTPS, sliding 400-day max (browser limit). API token has no
   expiry and is only rotated manually. OIDC discovery is lazy (never require
   network at import/startup unless login is attempted).
+- Logout: `/auth/logout` clears the session/flow cookies and redirects to the
+  provider's `end_session_endpoint` using the stored ID token hint and
+  `post_logout_redirect_uri=<public_url>/`; the Authentik provider needs a
+  logout-type redirect URI for `<public_url>/`. The header shows a `Logout`
+  button (with username) only when auth is enabled (`window.__AUTH__`).
 - Service worker must not cache API responses or cross-origin auth responses.
 - Presets are typed in `presets.json` schema v2 (`video`, `audio`, `gallery`)
   with `default_presets` per kind. Gallery presets control gallery image format
