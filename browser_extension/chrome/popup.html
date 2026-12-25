@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Inbox</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Media Inbox</h1>
+    <span id="app-version" class="version" hidden></span>
+  </div>
+  <div class="header-right">
+    <span id="server-state" class="status-pill"><span class="status-dot"></span><span id="server-state-text">Checking…</span></span>
+    <button id="config-open" type="button" class="icon-button" title="Configuration" aria-label="Configuration">⚙</button>
+  </div>
+</header>
+
+<section class="card">
+  <div class="page-preview">
+    <span class="page-label">Page</span>
+    <span id="page-preview" class="page-url"></span>
+  </div>
+  <label>Preset <select id="preset"></select></label>
+  <div id="preset-meta" class="preset-meta"></div>
+  <label>Subfolder (optional) <input id="subfolder" type="text" placeholder="e.g. Clips" autocomplete="off"></label>
+  <div class="buttons">
+    <button id="send" type="button" class="primary" title="Queue single pages directly or open overview pages in the picker">Send to Media Inbox</button>
+  </div>
+  <p class="action-hint">Single videos and galleries are queued directly. Overview pages open in the picker.</p>
+  <p id="status" class="status-line"></p>
+</section>
+
+<section class="card">
+  <div class="queue-head">
+    <strong>Queue</strong>
+    <span id="queue-summary">—</span>
+  </div>
+  <div id="queue-list" class="queue-list"></div>
+  <div id="queue-empty" class="queue-empty" hidden>Queue is empty.</div>
+</section>
+
+<footer>
+  <span id="history-summary"></span>
+  <button id="dashboard" type="button" class="link-button">Dashboard</button>
+</footer>
+
+<div id="config-modal" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="config-title">
+    <div class="modal-head">
+      <strong id="config-title">Configuration</strong>
+      <button id="config-close" type="button" class="text-button" aria-label="Close">✕</button>
+    </div>
+    <label>Server URL <input id="config-server" type="url" placeholder="http://127.0.0.1:8787" autocomplete="off"></label>
+    <small class="field-hint">Address of your Media Inbox server. Presets and their defaults are managed in the web UI.</small>
+    <label>API token (optional) <input id="config-token" type="password" placeholder="Bearer token" autocomplete="off"></label>
+    <small class="field-hint">Required when authentication is enabled on the server.</small>
+    <p id="config-status" class="status-line"></p>
+    <div class="buttons">
+      <button id="config-cancel" type="button">Cancel</button>
+      <button id="config-save" type="button" class="primary">Save</button>
+    </div>
+  </div>
+</div>
+<script src="popup.js"></script>
+</body>
+</html>

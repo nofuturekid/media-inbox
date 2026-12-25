@@ -1,0 +1,15 @@
+__pycache__
+*.pyc
+.git
+.gitignore
+.ruff_cache
+*.egg-info
+config
+downloads
+tests
+browser_extension
+pyproject.toml
+.mypy_cache
+.github
+docs
+AGENTS.md

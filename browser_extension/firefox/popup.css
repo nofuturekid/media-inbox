@@ -1,0 +1,156 @@
+  :root {
+    color-scheme: light dark;
+    --bg: #f3f5f8; --card: #ffffff; --text: #1c2430; --muted: #6b7785;
+    --border: #e2e7ee; --input-bg: #ffffff; --row-border: #eef2f7;
+    --accent: #2563eb; --accent-hover: #1d4ed8;
+    --danger: #dc2626; --ok: #15803d; --track: #e9edf3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11161d; --card: #1a222d; --text: #e6edf3; --muted: #9aa7b4;
+      --border: #2c3745; --input-bg: #141b24; --row-border: #253140;
+      --accent: #3b82f6; --accent-hover: #2563eb;
+      --danger: #f87171; --ok: #4ade80; --track: #2c3745;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    width: 380px; margin: 0; padding: 12px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  h1 { font-size: 1.05rem; margin: 0; letter-spacing: -.01em; }
+  .version {
+    font-size: .66rem; font-weight: 600; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px;
+  }
+  .header-right { display: flex; align-items: center; gap: 7px; flex: none; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: .72rem; color: var(--muted); white-space: nowrap;
+  }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #9aa7b4; flex: none;
+  }
+  .status-pill.ok .status-dot { background: #16a34a; }
+  .status-pill.error .status-dot { background: var(--danger); }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
+  }
+  label { display: block; font-size: .72rem; color: var(--muted); margin-top: 9px; }
+  label:first-child { margin-top: 0; }
+  input, select {
+    width: 100%; margin-top: 3px; padding: 7px 8px;
+    border: 1px solid var(--border); border-radius: 7px;
+    background: var(--input-bg); color: var(--text);
+    font: inherit; font-size: .86rem;
+  }
+  input:focus, select:focus {
+    outline: 2px solid rgba(37, 99, 235, .25);
+    border-color: var(--accent);
+  }
+  .page-preview {
+    display: flex; align-items: center; gap: 7px;
+    padding-bottom: 9px; margin-bottom: 2px;
+    border-bottom: 1px solid var(--row-border);
+    font-size: .76rem; min-width: 0;
+  }
+  .page-label {
+    flex: none; color: var(--muted); font-size: .68rem;
+    text-transform: uppercase; letter-spacing: .05em; font-weight: 600;
+  }
+  .page-url {
+    flex: 1; min-width: 0; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .preset-meta {
+    margin-top: 4px; min-height: 1.05em; font-size: .71rem;
+    color: var(--muted); overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .buttons { display: flex; gap: 8px; margin-top: 12px; }
+  button {
+    flex: 1; padding: 7px 10px; border: 1px solid var(--border);
+    border-radius: 7px; background: var(--card); color: var(--text);
+    font: inherit; font-size: .84rem; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--bg); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent);
+    color: #fff; font-weight: 600;
+  }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .icon-button {
+    flex: none; width: 28px; height: 28px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 1rem; line-height: 1;
+  }
+  .text-button {
+    flex: none; border: none; background: none; padding: 2px 4px;
+    color: var(--muted); font-size: .9rem;
+  }
+  .text-button:hover:not(:disabled) { background: none; color: var(--text); }
+  .link-button {
+    flex: none; border: none; background: none; padding: 0;
+    color: var(--accent); font: inherit; font-size: inherit; cursor: pointer;
+  }
+  .link-button:hover:not(:disabled) {
+    background: none; text-decoration: underline; color: var(--accent);
+  }
+  .action-hint {
+    margin: 8px 0 0; font-size: .69rem; line-height: 1.35;
+    color: var(--muted);
+  }
+  .status-line {
+    margin: 8px 0 0; min-height: 1.15em;
+    font-size: .77rem; color: var(--muted);
+  }
+  .status-line.error { color: var(--danger); }
+  .status-line.done { color: var(--ok); }
+  .queue-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; font-size: .76rem; color: var(--muted);
+  }
+  .queue-head strong { color: var(--text); font-size: .82rem; }
+  .queue-list { display: flex; flex-direction: column; gap: 7px; margin-top: 7px; }
+  .queue-row { font-size: .74rem; }
+  .queue-row-top { display: flex; justify-content: space-between; gap: 8px; }
+  .queue-url {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; color: var(--text);
+  }
+  .queue-state { flex: none; color: var(--muted); white-space: nowrap; }
+  .track {
+    height: 4px; margin-top: 4px; overflow: hidden;
+    border-radius: 999px; background: var(--track);
+  }
+  .bar { height: 100%; width: 0; border-radius: 999px; background: var(--accent); transition: width .3s linear; }
+  .queue-empty { margin-top: 6px; font-size: .75rem; color: var(--muted); }
+  footer {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; font-size: .70rem; color: var(--muted);
+  }
+  .modal {
+    position: fixed; inset: 0; z-index: 50; padding: 12px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(15, 23, 42, .5);
+  }
+  .modal-card {
+    width: 100%; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 18px 45px rgba(15, 23, 42, .35);
+  }
+  .modal-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; margin-bottom: 4px;
+  }
+  .field-hint { display: block; margin-top: 3px; font-size: .69rem; color: var(--muted); }

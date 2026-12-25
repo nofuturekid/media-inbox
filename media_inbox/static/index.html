@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Inbox</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="theme-color" content="#2563eb">
+<script>
+(function () {
+  try {
+    var pref = localStorage.getItem("media-inbox-theme") || "auto";
+    var dark = pref === "dark" ||
+      (pref === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    var historyOpen = localStorage.getItem("media-inbox-history-open") === "open";
+    document.documentElement.dataset.historyOpen = historyOpen ? "true" : "false";
+  } catch (error) {
+    document.documentElement.dataset.historyOpen = "false";
+  }
+})();
+</script>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="icon-auto" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/>
+    <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>
+  </symbol>
+  <symbol id="icon-light" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="2"/>
+    <path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="icon-dark" viewBox="0 0 24 24">
+    <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="icon-tab" viewBox="0 0 24 24">
+    <path d="M4 8V6a2 2 0 0 1 2-2h5l2 2h5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="icon-window" viewBox="0 0 24 24">
+    <rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+    <path d="M4 9h16M8 9V6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </symbol>
+</svg>
+<main>
+<header class="top">
+  <h1><img class="brand-icon" src="/favicon.png" alt="" width="30" height="30">Media Inbox <span id="app-version" class="version" title="Media Inbox version">v__APP_VERSION__</span></h1>
+  <div class="header-actions">
+    <button id="bookmarklets-open" type="button">Bookmarklets</button>
+    <button id="presets-open" type="button">Presets</button>
+    <button id="settings-open" type="button">Settings</button>
+    <div class="theme-menu">
+      <button id="theme-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Theme" title="Theme">
+        <svg id="theme-trigger-icon" class="icon" aria-hidden="true"><use href="#icon-auto"></use></svg>
+      </button>
+      <div id="theme-popout" class="theme-popout" hidden>
+        <button type="button" data-theme-value="auto" title="Follow system theme"><svg class="icon" aria-hidden="true"><use href="#icon-auto"></use></svg>Auto</button>
+        <button type="button" data-theme-value="light" title="Light theme"><svg class="icon" aria-hidden="true"><use href="#icon-light"></use></svg>Light</button>
+        <button type="button" data-theme-value="dark" title="Dark theme"><svg class="icon" aria-hidden="true"><use href="#icon-dark"></use></svg>Dark</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div id="dir-picker" class="modal" hidden>
+  <div class="modal-card dir-modal-card">
+    <div class="modal-head">
+      <div class="picker-title">Choose output folder</div>
+      <button id="dir-close" type="button" class="text" aria-label="Close">✕</button>
+    </div>
+    <div class="dir-base-row">
+      <label for="dir-base">Base folder</label>
+      <select id="dir-base"></select>
+    </div>
+    <div class="crumb-row">
+      <button id="dir-up" type="button">Up</button>
+      <div id="dir-crumbs" class="crumbs"></div>
+      <button id="dir-new" type="button">New folder</button>
+    </div>
+    <form id="dir-path-form" class="row" style="margin-bottom:.6rem">
+      <input id="dir-path-input" type="text" placeholder="Path inside the base folder (relative) ..." autocomplete="off">
+      <button type="submit">Go</button>
+    </form>
+    <form id="dir-new-form" class="row" hidden style="margin-bottom:.6rem">
+      <input type="text" id="dir-new-name" placeholder="New folder name" autocomplete="off" required>
+      <button type="submit" class="primary">Create</button>
+      <button id="dir-new-cancel" type="button">Cancel</button>
+    </form>
+    <div id="dir-list" class="dir-list"></div>
+    <div class="modal-actions">
+      <span class="hint current-path"><strong class="current-label">Current:</strong> <span id="dir-current-path"></span></span>
+      <div class="group">
+        <button id="dir-cancel" type="button">Cancel</button>
+        <button id="dir-use" type="button" class="primary">Use this folder</button>
+      </div>
+    </div>
+    <p id="dir-status" class="hint"></p>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-header">
+    <h2>Download</h2>
+  </div>
+  <form id="form" class="row">
+    <input type="url" id="url" placeholder="Paste a gallery or video URL" autocomplete="off" required>
+    <select id="preset" title="Video/audio preset"></select>
+    <input type="text" id="subfolder" placeholder="Subfolder (optional)" autocomplete="off">
+    <button class="primary" type="submit">Download</button>
+  </form>
+  <p id="status" class="hint"></p>
+</section>
+
+
+<section id="picker" class="card" hidden>
+  <div class="card-header">
+    <div>
+      <h2>Picker</h2>
+      <div class="hint">
+        <span id="picker-title" class="picker-name"></span><span id="picker-sub"></span>
+      </div>
+    </div>
+  </div>
+  <div class="card-controls picker-controls">
+    <div class="group">
+      <button id="pick-page" type="button" title="Select all galleries on this page">Select page</button>
+      <button id="pick-everything" type="button" title="Select all galleries across all pages">Select everything</button>
+      <button id="pick-none" type="button" title="Clear selection">Clear</button>
+      <input id="pick-filter" class="filter-input" type="search" placeholder="Filter" title="Filter titles and URLs">
+      <button id="pick-filter-help" type="button" class="help-trigger filter-help" title="Filter syntax help" aria-label="Filter syntax help">?</button>
+    </div>
+    <div class="group">
+      <label class="per-page">Per page
+        <select id="pick-page-size">
+          <option value="10">10</option>
+          <option value="25">25</option>
+          <option value="50">50</option>
+          <option value="100">100</option>
+          <option value="0">All</option>
+        </select>
+      </label>
+      <div id="picker-nav" class="pager"></div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <div class="table-head table-grid">
+      <span></span>
+      <span>Gallery</span><span id="picker-info-label" class="col-right">Images</span>
+    </div>
+    <div id="picker-entries" class="table-body gallery-list"></div>
+  </div>
+  <div class="picker-footer">
+    <div class="group picker-destination">
+      <select id="pick-preset" title="Preset for selected downloads" aria-label="Preset for selected downloads"></select>
+      <input id="pick-subfolder" type="text" placeholder="Subfolder (optional)" autocomplete="off" aria-label="Subfolder (optional)">
+    </div>
+    <div class="group">
+      <span id="pick-count" class="hint">0 selected</span>
+      <button id="pick-clear" type="button">Close</button>
+      <button id="pick-download" type="button" class="primary">Download selected</button>
+    </div>
+  </div>
+  <p id="pick-status" class="hint" style="margin-bottom:0"></p>
+</section>
+
+<section class="card queue-card is-empty">
+  <div class="card-header">
+    <div>
+      <h2>Queue</h2>
+      <div id="queue-sub" class="hint"></div>
+    </div>
+  </div>
+  <div class="card-controls picker-controls">
+    <div class="group">
+      <input id="job-filter" class="filter-input" type="search" placeholder="Filter">
+    </div>
+    <div class="group">
+      <label class="per-page">Per page
+        <select id="jobs-page-size">
+          <option value="10">10</option>
+          <option value="25">25</option>
+          <option value="50">50</option>
+          <option value="100">100</option>
+          <option value="0">All</option>
+        </select>
+      </label>
+      <div id="active-pager" class="pager"></div>
+    </div>
+  </div>
+  <div class="picker-actions">
+    <div class="group">
+      <button id="job-select-page" type="button">Select page</button>
+      <button id="job-select-all" type="button">Select everything</button>
+      <button id="job-clear-selection" type="button">Clear</button>
+    </div>
+    <div class="group">
+      <span id="job-selection-count" class="hint">0 selected</span>
+      <button id="job-pause-selected" type="button" hidden>Pause</button>
+      <button id="job-resume-selected" type="button" hidden>Resume</button>
+      <button id="job-cancel-selected" type="button" class="danger" hidden>Cancel</button>
+      <button id="job-pause-all" type="button">Pause all</button>
+      <button id="job-resume-all" type="button">Resume all</button>
+      <button id="job-cancel-all" type="button" class="danger">Cancel all</button>
+    </div>
+  </div>
+  <div id="queue-empty" class="queue-empty">Queue is empty. Add a URL above or send a page with a bookmarklet.</div>
+  <div class="table-wrap">
+    <div class="table-head table-grid">
+      <input type="checkbox" id="job-master" title="Select all jobs on this page">
+      <span>Job</span><span class="col-right">Actions</span>
+    </div>
+    <div id="active" class="table-body"></div>
+  </div>
+</section>
+
+<section class="card history-card">
+  <div class="card-header">
+    <h2>
+      <button id="history-toggle" type="button" class="toggle" aria-expanded="false">
+        <span id="history-arrow">▸</span> History <span id="history-count" class="hint">(0)</span>
+      </button>
+    </h2>
+  </div>
+  <div class="card-controls" id="history-tools">
+    <div id="history-pager" class="pager"></div>
+    <button id="clear-history" type="button" class="danger">Clear history</button>
+  </div>
+  <div id="history-wrap" class="table-wrap">
+    <div class="table-head table-grid">
+      <span></span><span>Job</span><span class="col-right">Finished</span>
+    </div>
+    <div id="history" class="table-body"></div>
+  </div>
+</section>
+
+</main>
+<div id="bookmarklets-modal" class="modal" hidden>
+  <div class="modal-card bookmarklets-modal-card">
+    <div class="modal-head">
+      <div class="picker-title">Bookmarklets</div>
+      <button id="bookmarklets-close" type="button" class="text" aria-label="Close">✕</button>
+    </div>
+    <p class="hint">Drag <strong>Tab</strong> to open a normal new tab or <strong>Window</strong> for the compact popup.</p>
+    <div class="bookmark-row" id="bookmark-row"></div>
+    <div class="modal-footer">
+      <span class="hint">Bookmarklets work directly on gallery and video pages.</span>
+      <div class="group">
+        <button id="bookmarklets-cancel" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="presets-modal" class="modal" hidden>
+  <div class="modal-card presets-modal-card">
+    <div class="modal-head">
+      <div class="picker-title">Presets</div>
+      <button id="presets-close" type="button" class="text" aria-label="Close">✕</button>
+    </div>
+    <div class="preset-manager">
+      <aside class="preset-sidebar">
+        <div id="preset-list" class="preset-list"></div>
+        <div class="preset-sidebar-actions">
+          <button id="preset-add" type="button">Add preset</button>
+          <div class="preset-sidebar-row">
+            <button id="preset-move-up" type="button" title="Move selected preset up" aria-label="Move selected preset up">↑</button>
+            <button id="preset-move-down" type="button" title="Move selected preset down" aria-label="Move selected preset down">↓</button>
+            <button id="preset-default" type="button" title="Set selected preset as default" aria-label="Set selected preset as default">★</button>
+            <button id="preset-copy" type="button" title="Duplicate selected preset">Copy</button>
+            <button id="preset-delete" type="button" class="danger" title="Delete selected preset">Delete</button>
+          </div>
+        </div>
+      </aside>
+      <div id="preset-rows"></div>
+    </div>
+    <div class="modal-footer">
+      <p id="presets-status" class="hint"></p>
+      <div class="group">
+        <button id="presets-cancel" type="button">Close</button>
+        <button id="presets-save" type="button" class="primary">Save presets</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="settings-modal" class="modal" hidden>
+  <div class="modal-card settings-modal-card">
+    <div class="modal-head">
+      <div class="picker-title">Settings</div>
+      <button id="settings-close" type="button" class="text" aria-label="Close">✕</button>
+    </div>
+    <div class="settings-manager">
+      <aside class="settings-sidebar" role="tablist" aria-label="Settings sections">
+        <button type="button" class="settings-tab active" data-settings-page="general" role="tab" aria-selected="true">
+          <span class="settings-tab-label">General</span>
+          <span class="settings-tab-meta">Paging, downloads &amp; behavior</span>
+        </button>
+        <button type="button" class="settings-tab" data-settings-page="storage" role="tab" aria-selected="false">
+          <span class="settings-tab-label">Storage</span>
+          <span class="settings-tab-meta">Base folders &amp; default destination</span>
+        </button>
+        <button type="button" class="settings-tab" data-settings-page="authentication" role="tab" aria-selected="false">
+          <span class="settings-tab-label">Authentication</span>
+          <span class="settings-tab-meta">OIDC login &amp; API token</span>
+        </button>
+      </aside>
+      <div class="settings-panel">
+        <div class="settings-page" data-settings-page-panel="general">
+          <div class="settings-group">
+            <div class="preset-section-title">Paging</div>
+            <div class="settings-grid">
+              <label class="preset-field">
+                <span>Picker per page</span>
+                <select id="set-page-size">
+                  <option value="10">10</option>
+                  <option value="25">25</option>
+                  <option value="50">50</option>
+                  <option value="100">100</option>
+                  <option value="0">All</option>
+                </select>
+                <small class="preset-hint">Default row count in the Picker.</small>
+              </label>
+              <label class="preset-field">
+                <span>Queue per page</span>
+                <select id="set-jobs-page-size">
+                  <option value="10">10</option>
+                  <option value="25">25</option>
+                  <option value="50">50</option>
+                  <option value="100">100</option>
+                  <option value="0">All</option>
+                </select>
+                <small class="preset-hint">Default row count in Queue and History.</small>
+              </label>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="preset-section-title">Downloads</div>
+            <label class="setting-card">
+              <span class="setting-card-info">
+                <strong>Parallel downloads</strong>
+                <small>Number of queued jobs downloaded at the same time (1–8). Applies immediately after saving.</small>
+              </span>
+              <select id="set-parallel-jobs" aria-label="Parallel downloads">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+              </select>
+            </label>
+          </div>
+          <div class="settings-group">
+            <div class="preset-section-title">Behavior</div>
+            <div class="settings-checks">
+              <label class="check-card">
+                <input type="checkbox" id="set-clean-names">
+                <span>
+                  <strong>Clean file names (CleanNames)</strong>
+                  <small>Make file and folder names DOS/Windows-safe: no emoji, control characters, reserved names or unusual punctuation.</small>
+                </span>
+              </label>
+              <label class="check-card">
+                <input type="checkbox" id="set-detect-lists">
+                <span>
+                  <strong>Detect playlists / video overviews</strong>
+                  <small>Probe other URLs for playlist or video-list pages and show them in the Picker.</small>
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="settings-page" data-settings-page-panel="storage" hidden>
+          <div class="settings-group">
+            <div class="preset-section-title">Base folders</div>
+            <div class="preset-field">
+              <div id="base-list" class="base-list"></div>
+              <div><button id="base-add" type="button">Add base folder</button></div>
+              <small class="preset-hint">Named folders for destinations. The folder browser starts at the selected base and cannot leave it.</small>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="preset-section-title">Default destination</div>
+            <div class="preset-field">
+              <div class="field-with-button destination-fields">
+                <select id="set-output-base"></select>
+                <input type="text" id="set-output-path" placeholder="Relative path (optional)" autocomplete="off">
+                <button id="out-edit" type="button">Choose…</button>
+              </div>
+              <small class="preset-hint">Used for gallery presets and presets without their own base/path. The path is relative to the selected base folder.</small>
+            </div>
+          </div>
+        </div>
+        <div class="settings-page" data-settings-page-panel="authentication" hidden>
+          <div class="settings-group">
+            <div class="preset-section-title">Access</div>
+            <div class="settings-checks">
+              <label class="check-card">
+                <input type="checkbox" id="set-auth-enabled">
+                <span>
+                  <strong>Require authentication</strong>
+                  <small>Protect web UI, API and PWA with OIDC login. Leave disabled for open access.</small>
+                </span>
+              </label>
+            </div>
+          </div>
+          <div class="settings-group auth-dependent">
+            <div class="preset-section-title">OIDC provider</div>
+            <div class="settings-grid">
+              <label class="preset-field">
+                <span>Public URL</span>
+                <input type="url" id="set-auth-public-url" disabled placeholder="https://media-inbox.example.com" autocomplete="off">
+              </label>
+              <label class="preset-field">
+                <span>OIDC issuer</span>
+                <input type="url" id="set-auth-issuer" disabled placeholder="https://auth.example.com/application/o/media-inbox/" autocomplete="off">
+              </label>
+              <label class="preset-field">
+                <span>OIDC client ID</span>
+                <input type="text" id="set-auth-client-id" disabled autocomplete="off">
+              </label>
+              <label class="preset-field">
+                <span>OIDC client secret</span>
+                <input type="password" id="set-auth-client-secret" disabled autocomplete="new-password">
+              </label>
+              <label class="preset-field">
+                <span>Allowed groups (comma separated)</span>
+                <input type="text" id="set-auth-groups" disabled placeholder="media-inbox" autocomplete="off">
+              </label>
+              <label class="preset-field">
+                <span>Allowed users (comma separated)</span>
+                <input type="text" id="set-auth-users" disabled placeholder="username or email" autocomplete="off">
+              </label>
+            </div>
+          </div>
+          <div class="settings-group auth-dependent">
+            <div class="preset-section-title">API token</div>
+            <label class="preset-field">
+              <div class="field-with-button">
+                <input type="text" id="auth-api-token" disabled autocomplete="off" aria-label="API token">
+                <button id="auth-token-copy" type="button" disabled>Copy</button>
+                <button id="auth-token-generate" type="button" disabled>New</button>
+              </div>
+              <small class="preset-hint">Used by the browser extension and Android shortcuts as <code>Authorization: Bearer …</code>.</small>
+            </label>
+          </div>
+          <div class="settings-group auth-dependent">
+            <div class="preset-section-title">Sessions</div>
+            <label class="setting-card">
+              <span class="setting-card-info">
+                <strong>Session days (max 400)</strong>
+                <small>Sliding browser/PWA session lifetime in days.</small>
+              </span>
+              <input type="number" id="set-auth-session-days" disabled min="1" max="400" value="400" aria-label="Session days">
+            </label>
+            <label class="check-card" style="margin-top:.6rem">
+              <input type="checkbox" id="auth-rotate-session" disabled>
+              <span>
+                <strong>Rotate session secret on save</strong>
+                <small>Logs out all browser/PWA sessions.</small>
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <div class="footer-note">
+        <span class="hint">Changes apply after saving.</span>
+        <p id="settings-status" class="hint"></p>
+      </div>
+      <div class="group">
+        <button id="settings-cancel" type="button">Close</button>
+        <button id="settings-save" type="button" class="primary">Save settings</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="help-popover" class="help-popover" hidden></div>
+<div id="confirm-modal" class="modal" hidden>
+  <div class="modal-card confirm-modal-card">
+    <div class="modal-head">
+      <div id="confirm-title" class="picker-title">Confirm</div>
+      <button id="confirm-close" type="button" class="text" aria-label="Close">✕</button>
+    </div>
+    <p id="confirm-message" class="confirm-message"></p>
+    <div class="confirm-actions">
+      <button id="confirm-cancel" type="button">Cancel</button>
+      <button id="confirm-ok" type="button" class="primary">Confirm</button>
+    </div>
+  </div>
+</div>
+<script>
+window.__PRESETS__ = __PRESETS_JSON__;
+window.__DEFAULT_PRESETS__ = __DEFAULT_PRESETS_JSON__;
+window.__SITES__ = __SITES_JSON__;
+window.__PAGE_SIZE__ = __PAGE_SIZE_JSON__;
+window.__JOBS_PAGE_SIZE__ = __JOBS_PAGE_SIZE_JSON__;
+</script>
+<script src="/app.js"></script>
+</body>
+</html>

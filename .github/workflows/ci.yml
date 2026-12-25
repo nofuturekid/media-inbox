@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Tests and linters
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install yt-dlp Pillow ruff black flake8 mypy pylint
+
+      - name: Tests
+        run: python -m unittest discover -s tests
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Black
+        run: black --check media_inbox tests yt_dlp_plugins
+
+      - name: Flake8
+        run: flake8 media_inbox tests yt_dlp_plugins
+
+      - name: Mypy
+        run: mypy media_inbox yt_dlp_plugins
+
+      - name: Pylint
+        run: pylint media_inbox yt_dlp_plugins
+
+      - name: JavaScript syntax
+        run: |
+          node --check media_inbox/static/app.js
+          node --check browser_extension/chrome/popup.js
+          node --check browser_extension/firefox/popup.js

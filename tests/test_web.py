@@ -1,0 +1,391 @@
+import json
+import re
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from media_inbox import __version__
+from media_inbox.auth import AuthManager
+from media_inbox.config import CONFIG_VERSION, default_config
+from media_inbox.inbox import Inbox
+from media_inbox.web import Handler
+
+
+def wait_until(predicate, timeout=3.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class WebTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.config = default_config()
+        self.config.update(
+            {
+                "bases": {"default": {"label": "Downloads", "path": str(self.root / "downloads")}},
+                "output_base": "default",
+                "output_path": "",
+                "parallel_jobs": 1,
+                "port": 0,
+            }
+        )
+        self.config_path = self.root / "config.json"
+        self.config_path.write_text(json.dumps(self.config, indent=2))
+
+        def fake_runner(inbox, job_id, url, subfolder="", preset=""):
+            inbox.update(job_id, status="error", message="test")
+
+        self.runner_patch = mock.patch.object(Inbox, "run_ytdlp", fake_runner)
+        self.runner_patch.start()
+        self.addCleanup(self.runner_patch.stop)
+
+        self.inbox = Inbox(
+            self.config,
+            history_file=self.root / "history.json",
+            queue_file=self.root / "queue.json",
+            config_path=self.config_path,
+        )
+        Handler.inbox = self.inbox
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self._stop_server)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def _stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    def get(self, path, headers=None):
+        try:
+            request = urllib.request.Request(self.base + path, headers=headers or {})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, response.headers, response.read()
+        except urllib.error.HTTPError as error:
+            body = error.read()
+            headers = error.headers
+            code = error.code
+            error.close()
+            return code, headers, body
+
+    def get_no_redirect(self, path):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect())
+        try:
+            with opener.open(self.base + path, timeout=5) as response:
+                return response.status, response.headers
+        except urllib.error.HTTPError as error:
+            headers = error.headers
+            code = error.code
+            error.close()
+            return code, headers
+
+    def post(self, path, data):
+        request = urllib.request.Request(
+            self.base + path,
+            json.dumps(data).encode(),
+            {"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            body = json.load(error)
+            code = error.code
+            error.close()
+            return code, body
+
+    def test_app_script_element_ids_exist_in_index(self):
+        _status, _headers, html_body = self.get("/")
+        _status, _headers, script_body = self.get("/app.js")
+        html = html_body.decode()
+        script = script_body.decode()
+        ids = set(re.findall(r'\$\("([^"]+)"\)', script))
+        missing = sorted(element_id for element_id in ids if f'id="{element_id}"' not in html)
+        self.assertEqual(missing, [])
+        self.assertIn('id="help-popover"', html)
+
+    def test_static_pages_and_404(self):
+        status, headers, body = self.get("/")
+        self.assertEqual(status, 200)
+        text = body.decode()
+        self.assertIn("window.__PRESETS__", text)
+        self.assertIn("window.__SITES__", text)
+        self.assertIn('id="settings-modal"', text)
+        self.assertIn('id="confirm-modal"', text)
+        self.assertIn('id="pick-preset"', text)
+        self.assertIn('id="pick-subfolder"', text)
+        self.assertIn(f"v{__version__}", text)
+        self.assertNotIn("__PRESETS_JSON__", text)
+        self.assertNotIn("__APP_VERSION__", text)
+
+        status, headers, body = self.get("/app.css")
+        self.assertEqual(status, 200)
+        self.assertIn("text/css", headers["Content-Type"])
+        self.assertGreater(len(body), 1000)
+
+        status, headers, body = self.get("/app.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", headers["Content-Type"])
+        self.assertGreater(len(body), 1000)
+        script = body.decode()
+        self.assertIn(r"a.rel=\"noopener\"", script)
+        self.assertIn("width=560,height=700", script)
+        self.assertIn('params.get("subfolder")', script)
+        self.assertIn("pick-subfolder", script)
+        self.assertIn("updateAuthDependentState", script)
+        self.assertIn('class="settings-group auth-dependent"', text)
+
+        status, _headers, body = self.get("/api/version")
+        self.assertEqual(status, 200)
+        version = json.loads(body)
+        self.assertEqual(version["version"], __version__)
+        self.assertEqual(version["config_version"], CONFIG_VERSION)
+
+        status, _headers, body = self.get("/api/sites")
+        self.assertEqual(status, 200)
+        site_list = json.loads(body)
+        self.assertEqual([item["id"] for item in site_list], ["sxypix", "xnxx", "yt_dlp"])
+        self.assertEqual(site_list[0]["preset_group"], "gallery")
+
+        self.assertIn('rel="manifest"', text)
+        status, headers, body = self.get("/favicon.png")
+        self.assertEqual(status, 200)
+        self.assertIn("image/png", headers["Content-Type"])
+        status, headers, body = self.get("/manifest.webmanifest")
+        self.assertEqual(status, 200)
+        self.assertIn("manifest", headers["Content-Type"])
+        manifest = json.loads(body)
+        self.assertEqual(manifest["share_target"]["action"], "/share")
+        self.assertEqual([icon["sizes"] for icon in manifest["icons"]], ["192x192", "512x512"])
+        self.assertEqual(self.get("/icon-192.png")[0], 200)
+        self.assertEqual(self.get("/icon-512.png")[0], 200)
+        status, headers, _body = self.get("/sw.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", headers["Content-Type"])
+
+        status, headers = self.get_no_redirect(
+            "/share?title=Clip&text=Watch%20https%3A%2F%2Fexample.test%2Fwatch%3Fv%3D1"
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(
+            headers["Location"],
+            "/?url=https%3A%2F%2Fexample.test%2Fwatch%3Fv%3D1",
+        )
+        status, headers = self.get_no_redirect("/share?text=no%20link")
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/?share_error=no-url")
+
+        status, _headers, _body = self.get("/does-not-exist")
+        self.assertEqual(status, 404)
+
+    def test_optional_auth_protects_routes_and_accepts_bearer(self):
+        self.inbox.config["auth"] = {
+            "enabled": True,
+            "public_url": "https://media-inbox.example.test",
+            "oidc_issuer": "https://auth.example.test/application/o/media-inbox/",
+            "oidc_client_id": "client",
+            "oidc_client_secret": "secret",
+            "oidc_allowed_groups": [],
+            "oidc_allowed_users": [],
+            "session_days": 30,
+            "session_secret": "test-session-secret",
+            "api_token": "test-api-token",
+        }
+        status, _headers, _body = self.get("/api/sites")
+        self.assertEqual(status, 401)
+        status, _headers, body = self.get(
+            "/api/sites", headers={"Authorization": "Bearer test-api-token"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)[0]["id"], "sxypix")
+        status, _headers, body = self.get("/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(body.strip(), b"ok")
+
+        status, headers = self.get_no_redirect("/")
+        self.assertEqual(status, 303)
+        self.assertTrue(headers["Location"].startswith("/auth/login?next=%2F"))
+        status, headers = self.get_no_redirect("/share?url=https%3A%2F%2Fexample.test%2Fv")
+        self.assertEqual(status, 303)
+        self.assertIn("next=%2Fshare%3Furl%3D", headers["Location"])
+
+        manager = AuthManager(self.inbox.config)
+        cookie = manager.session_cookie({"sub": "u1", "username": "alice"})
+        cookie_header = cookie.split(";")[0]
+        status, headers, body = self.get("/", headers={"Cookie": cookie_header})
+        self.assertEqual(status, 200)
+        self.assertIn("Set-Cookie", headers)
+        self.assertIn(b"Media Inbox", body)
+
+        status, headers, body = self.get("/api/settings", headers={"Cookie": cookie_header})
+        self.assertEqual(status, 200)
+        settings = json.loads(body)
+        self.assertTrue(settings["auth"]["enabled"])
+        self.assertNotIn("session_secret", settings["auth"])
+        self.assertTrue(settings["auth"]["oidc_client_secret_set"])
+
+        status, headers = self.get_no_redirect("/auth/logout")
+        self.assertEqual(status, 303)
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+
+    def test_settings_partial_updates(self):
+        status, _headers, body = self.get("/api/settings")
+        self.assertEqual(status, 200)
+        settings = json.loads(body)
+        self.assertIn("video", self.inbox.config["presets"])
+        self.assertEqual(settings["page_size"], 10)
+        self.assertEqual(settings["version"], __version__)
+        self.assertEqual(settings["config_version"], CONFIG_VERSION)
+
+        status, result = self.post(
+            "/api/settings",
+            {
+                "page_size": 25,
+                "jobs_page_size": 0,
+                "clean_names": False,
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["page_size"], 25)
+        self.assertEqual(result["jobs_page_size"], 0)
+        self.assertFalse(result["clean_names"])
+        self.assertEqual(set(result["presets"]), set(self.inbox.config["presets"]))
+
+        status, result = self.post(
+            "/api/settings",
+            {
+                "presets": {
+                    "single": {"label": "Single", "format": "best"},
+                }
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(list(result["presets"]), ["single"])
+        self.assertEqual(result["default_presets"], {"video": "single"})
+        self.assertEqual(result["page_size"], 25)
+
+        saved = json.loads(self.config_path.read_text())
+        self.assertEqual(saved["page_size"], 25)
+        self.assertNotIn("presets", saved)
+        self.assertNotIn("default_preset", saved)
+        presets_saved = json.loads((self.root / "presets.json").read_text())
+        self.assertEqual(presets_saved["schema_version"], 2)
+        self.assertEqual(list(presets_saved["presets"]), ["single"])
+        self.assertEqual(presets_saved["default_presets"], {"video": "single"})
+
+        status, error = self.post("/api/settings", {"presets": {"bad id": {"format": "best"}}})
+        self.assertEqual(status, 400)
+        self.assertIn("preset id", error["error"])
+
+    def test_browse_mkdir_and_output_dir(self):
+        downloads = self.root / "downloads"
+        (downloads / "Visible").mkdir(parents=True)
+        (downloads / ".hidden").mkdir()
+        (downloads / "second").mkdir()
+
+        status, result = self.post("/api/browse", {"base": "default", "path": ""})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["base"], "default")
+        self.assertEqual(result["path"], str(downloads.resolve()))
+        self.assertEqual(result["relative"], "")
+        self.assertEqual([item["name"] for item in result["dirs"]], ["second", "Visible"])
+        status, result = self.post("/api/browse", {"base": "default", "path": "Visible"})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["relative"], "Visible")
+        self.assertEqual(result["parent"], str(downloads.resolve()))
+
+        status, result = self.post(
+            "/api/mkdir",
+            {
+                "base": "default",
+                "path": str(downloads),
+                "name": "NewFolder",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(Path(result["path"]).is_dir())
+        status, error = self.post(
+            "/api/mkdir",
+            {
+                "base": "default",
+                "path": str(downloads),
+                "name": "NewFolder",
+            },
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("already exists", error["error"])
+
+        status, result = self.post(
+            "/api/browse",
+            {
+                "base": "default",
+                "path": "missing",
+            },
+        )
+        self.assertEqual(status, 400)
+
+        status, result = self.post(
+            "/api/output",
+            {
+                "output_base": "default",
+                "output_path": "new-output",
+            },
+        )
+        self.assertEqual(status, 200)
+        target = downloads / "new-output"
+        self.assertTrue(target.is_dir())
+        self.assertEqual(self.inbox.output_dir, target.resolve())
+        self.assertEqual(result["output_dir"], str(target.resolve()))
+        saved = json.loads(self.config_path.read_text())
+        self.assertEqual(saved["output_base"], "default")
+        self.assertEqual(saved["output_path"], "new-output")
+        self.assertNotIn("output_dir", saved)
+
+    def test_add_job_and_jobs_endpoint(self):
+        status, job = self.post(
+            "/api/add",
+            {
+                "url": "https://example.test/watch?v=web",
+                "preset": "video",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(job["preset"], "video")
+        self.assertTrue(
+            wait_until(lambda: any(item["id"] == job["id"] for item in self.inbox.history))
+        )
+
+        status, _headers, body = self.get("/api/jobs?q=web")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(len(data["history"]), 1)
+        self.assertIn("active_pages", data)
+
+        status, error = self.post("/api/job/pause", {"id": "missing"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", error)
+
+        status, _headers, _body = self.get("/api/nope")
+        self.assertEqual(status, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

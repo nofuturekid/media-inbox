@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "media-inbox"
+dynamic = ["version"]
+description = "Local web inbox for gallery, video and audio downloads"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+
+[project.scripts]
+media-inbox = "media_inbox.web:main"
+
+[tool.setuptools.packages.find]
+include = ["media_inbox*"]
+
+[tool.setuptools.package-data]
+media_inbox = ["static/*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "media_inbox.__version__"}
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["E501", "BLE001"]
+
+[tool.ruff.lint.per-file-ignores]
+"yt_dlp_plugins/postprocessor/clean_names.py" = ["RUF001"]
+
+[tool.black]
+line-length = 100
+
+[tool.mypy]
+ignore_missing_imports = true
