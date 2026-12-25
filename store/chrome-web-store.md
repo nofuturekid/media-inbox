@@ -88,13 +88,35 @@ The extension talks only to the server URL you configure. It has no analytics, t
    unpacked "Media Inbox" extension (the store item has its own extension ID),
    and enter **Server URL** + **API token** once again in the new extension.
 
-## Future updates
+## Future updates (CI/CD)
 
-- Every release attaches a new `media-inbox-chrome-store.zip` with a higher
-  manifest version.
-- In the Developer Dashboard open the item → **Package** → upload the new store
-  zip → submit update. Once accepted, installed Chrome copies update
-  automatically.
-- Bump the manifest version in `browser_extension/chrome/manifest.json` before
-  tagging a release (the repository tests enforce that it matches
-  `media_inbox/__init__.py`).
+`.github/workflows/chrome-store.yml` uploads and publishes a release package to
+the Chrome Web Store API (item `obieaaagnpapccafhnjbifdlenpgcdpk`) on every
+published GitHub release, or manually via `workflow_dispatch` with a tag.
+
+One-time setup:
+
+1. In Google Cloud Console enable the **Chrome Web Store API**, configure the
+   OAuth consent screen as **External / Production** (Testing refresh tokens
+   expire after 7 days), and create an OAuth client of type **Desktop app**.
+2. Create a refresh token with the Chrome Web Store scope:
+
+   ```bash
+   CHROME_CLIENT_ID=... CHROME_CLIENT_SECRET=... \
+     python3 scripts/get_chrome_store_token.py
+   ```
+
+   Open the printed URL, approve access, and copy the printed refresh token.
+3. Add GitHub repository secrets `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET` and
+   `CHROME_REFRESH_TOKEN` (`gh secret set ... -R nofuturekid/media-inbox`).
+
+Then bump `browser_extension/chrome/manifest.json` (and Firefox mirror plus
+`media_inbox/__init__.py`), tag `vX.Y.Z` and publish the GitHub release. The
+workflow checks that the manifest version matches the tag, builds
+`media-inbox-chrome-store.zip`, uploads it and calls `publish`. Google still
+reviews each version; installed Chrome copies update automatically.
+
+If a review is still pending, cancel it in the dashboard (⋮ → **Cancel
+review**) before creating the next release, otherwise the upload may be
+rejected. The store listing fields (description, screenshots, visibility) stay
+manual in the dashboard.

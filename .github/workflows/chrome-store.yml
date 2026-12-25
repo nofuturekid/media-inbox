@@ -1,0 +1,57 @@
+name: Chrome Web Store
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish, e.g. v1.0.10"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chrome-web-store
+  cancel-in-progress: false
+
+env:
+  CHROME_ITEM_ID: obieaaagnpapccafhnjbifdlenpgcdpk
+
+jobs:
+  publish:
+    name: Upload and publish to Chrome Web Store
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+
+      - name: Check manifest version matches tag
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -eu
+          version="$(python3 -c 'import json; print(json.load(open("browser_extension/chrome/manifest.json"))["version"])')"
+          expected="${TAG#v}"
+          if [ "$version" != "$expected" ]; then
+            echo "Manifest version $version does not match tag $TAG" >&2
+            exit 1
+          fi
+
+      - name: Build store package
+        run: |
+          set -eu
+          (cd browser_extension/chrome && zip -qr "$GITHUB_WORKSPACE/media-inbox-chrome-store.zip" .)
+
+      - name: Upload and publish
+        env:
+          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: |
+          python3 scripts/publish_chrome_store.py \
+            --item-id "$CHROME_ITEM_ID" \
+            --package media-inbox-chrome-store.zip

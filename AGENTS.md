@@ -236,10 +236,16 @@ before treating an isolated failure as real.
 - `.github/workflows/extension.yml`: on GitHub releases builds
   `media-inbox-chrome.zip` / `media-inbox-firefox.zip` and attaches them to the
   release (also uploads a workflow artifact on manual dispatch).
+- `.github/workflows/chrome-store.yml` publishes releases automatically via
+  `scripts/publish_chrome_store.py` (Chrome Web Store API item
+  `obieaaagnpapccafhnjbifdlenpgcdpk`, secrets `CHROME_CLIENT_ID`,
+  `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`); `scripts/get_chrome_store_token.py`
+  creates the refresh token via a Desktop OAuth client. If a review is pending,
+  cancel it in the dashboard before uploading the next version.
 - `scripts/update_extension.py <chrome|firefox>` downloads the latest (or
   `--tag`) release zip and replaces
-  `~/.local/share/media-inbox-extension/<browser>`; the user clicks Reload in
-  the browser (no store listing needed).
+  `~/.local/share/media-inbox-extension/<browser>`; development/unpacked
+  fallback only once the store listing is live.
 - Unraid template repo: `nofuturekid/unraid-templates`,
   `templates/media-inbox.xml` pointing to Docker Hub `:latest`.
 - Releases: bump `__version__` (and extension manifests) before tagging `vX.Y.Z`.
