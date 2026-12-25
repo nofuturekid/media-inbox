@@ -544,6 +544,7 @@ def _write_config_document(path, file_cfg, cfg):
     path = Path(path).expanduser()
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(_config_document(file_cfg, cfg), indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 

@@ -47,7 +47,8 @@ be edited directly in `config.json` next to the other settings:
 
 `session_secret` and `api_token` are generated automatically if left empty when
 auth is enabled and written back to `config.json`. Keep `config.json` readable
-only by the service user if it contains secrets.
+only by the service user if it contains secrets; Media Inbox writes `config.json`
+with mode `0600`.
 
 ## Authentik provider
 

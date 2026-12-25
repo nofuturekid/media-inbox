@@ -1,4 +1,5 @@
 import json
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -181,6 +182,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg["auth"]["public_url"], "https://media-inbox.example.test")
             saved = json.loads(path.read_text())
             self.assertEqual(saved["auth"]["session_secret"], cfg["auth"]["session_secret"])
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"

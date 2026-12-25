@@ -1,5 +1,6 @@
 import io
 import json
+import stat
 import tempfile
 import threading
 import time
@@ -633,6 +634,7 @@ class SettingsTests(InboxTestCase):
             self.assertEqual(self.inbox._worker_count, 3)  # pylint: disable=protected-access
         saved = json.loads(self.config_path.read_text())
         self.assertEqual(saved["parallel_jobs"], 3)
+        self.assertEqual(stat.S_IMODE(self.config_path.stat().st_mode), 0o600)
 
         self.inbox.save_settings({"parallel_jobs": 2})
         self.assertEqual(self.inbox.parallel_jobs, 2)
