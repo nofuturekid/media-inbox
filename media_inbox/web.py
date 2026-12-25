@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import json
 import re
+import signal
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -376,6 +377,12 @@ def main():
         f"(output: {inbox.output_dir})",
         flush=True,
     )
+
+    def _handle_stop(_signum, _frame):
+        """Exit cleanly on SIGTERM so Docker stops the container quickly."""
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _handle_stop)
     with contextlib.suppress(KeyboardInterrupt):
         server.serve_forever()
 
