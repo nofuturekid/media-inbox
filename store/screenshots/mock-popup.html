@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Inbox</title>
+<link rel="stylesheet" href="../../browser_extension/chrome/popup.css">
+<style>body { margin: 0; padding: 16px; width: 380px; }</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Media Inbox</h1>
+    <span class="version">v1.0.8</span>
+  </div>
+  <div class="header-right">
+    <span class="status-pill ok"><span class="status-dot"></span><span>Connected</span></span>
+    <button type="button" class="icon-button" title="Configuration" aria-label="Configuration">⚙</button>
+  </div>
+</header>
+<section class="card">
+  <div class="page-preview">
+    <span class="page-label">Page</span>
+    <span class="page-url">youtube.com/watch?v=example-video-id</span>
+  </div>
+  <label>Preset
+    <select>
+      <option selected>Ask in picker</option>
+      <option>Video (1080p)</option>
+      <option>Audio (Auto)</option>
+    </select>
+  </label>
+  <div class="preset-meta">Choose preset and destination in the picker.</div>
+  <label>Subfolder (optional) <input type="text" value="" placeholder="e.g. Clips"></label>
+  <div class="buttons">
+    <button type="button" class="primary">Send to Media Inbox</button>
+  </div>
+  <p class="action-hint">Ask in picker chooses preset, subfolder and destination in the web picker. A selected preset queues single items directly; lists always open the picker.</p>
+  <p class="status-line"></p>
+</section>
+<section class="card">
+  <div class="queue-head">
+    <strong>Queue</strong>
+    <span>1 running · 2 queued</span>
+  </div>
+  <div class="queue-list">
+    <div class="queue-row">
+      <div class="queue-row-top"><span class="queue-url">youtube.com/watch?v=example-video-id</span><span class="queue-state">Running 42%</span></div>
+      <div class="track"><div class="bar" style="width:42%"></div></div>
+    </div>
+    <div class="queue-row">
+      <div class="queue-row-top"><span class="queue-url">example.com/gallery/1234</span><span class="queue-state">queued</span></div>
+    </div>
+  </div>
+</section>
+<footer>
+  <span>History: 12</span>
+  <button type="button" class="link-button">Dashboard</button>
+</footer>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Inbox</title>
+<link rel="stylesheet" href="../../browser_extension/chrome/popup.css">
+<style>
+body { margin: 0; padding: 16px; width: 380px; height: 680px; }
+.modal { position: static; padding: 0; background: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><h1>Media Inbox</h1><span class="version">v1.0.8</span></div>
+  <div class="header-right">
+    <span class="status-pill ok"><span class="status-dot"></span><span>Connected</span></span>
+    <button type="button" class="icon-button" title="Configuration" aria-label="Configuration">⚙</button>
+  </div>
+</header>
+<section class="card">
+  <div class="page-preview"><span class="page-label">Page</span><span class="page-url">youtube.com/watch?v=example-video-id</span></div>
+  <label>Preset <select><option selected>Ask in picker</option></select></label>
+  <div class="preset-meta">Choose preset and destination in the picker.</div>
+  <label>Subfolder (optional) <input type="text" placeholder="e.g. Clips"></label>
+  <div class="buttons"><button type="button" class="primary">Send to Media Inbox</button></div>
+</section>
+<div class="modal">
+  <div class="modal-card" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <strong>Configuration</strong>
+      <button type="button" class="text-button" aria-label="Close">✕</button>
+    </div>
+    <label>Server URL <input type="url" value="https://media-inbox.example.com" autocomplete="off"></label>
+    <small class="field-hint">Address of your Media Inbox server. Presets and their defaults are managed in the web UI.</small>
+    <label>API token (optional) <input type="password" value="example-token" autocomplete="off"></label>
+    <small class="field-hint">Required when authentication is enabled on the server.</small>
+    <p class="status-line"></p>
+    <div class="buttons">
+      <button type="button">Cancel</button>
+      <button type="button" class="primary">Save</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

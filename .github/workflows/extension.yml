@@ -23,6 +23,7 @@ jobs:
           mkdir -p dist
           (cd browser_extension && zip -qr ../dist/media-inbox-chrome.zip chrome)
           (cd browser_extension && zip -qr ../dist/media-inbox-firefox.zip firefox)
+          (cd browser_extension/chrome && zip -qr ../../dist/media-inbox-chrome-store.zip .)
           ls -l dist
 
       - uses: actions/upload-artifact@v4
