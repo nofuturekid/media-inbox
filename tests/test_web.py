@@ -155,6 +155,7 @@ class WebTests(unittest.TestCase):
         self.assertIn('params.get("subfolder")', script)
         self.assertIn("pick-subfolder", script)
         self.assertIn("updateAuthDependentState", script)
+        self.assertIn("applyTheme();\nif (window.__AUTH__ && window.__AUTH__.enabled)", script)
         self.assertIn('class="settings-group auth-dependent"', text)
 
         status, _headers, body = self.get("/api/version")
