@@ -20,6 +20,36 @@ function normalizeServer(value) {
   return (value || "").trim().replace(/\/+$/, "") || DEFAULT_SERVER;
 }
 
+function originPattern(value) {
+  try {
+    const url = new URL(normalizeServer(value));
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return url.origin + "/*";
+  } catch (error) {
+    return "";
+  }
+}
+
+async function hasServerPermission(value) {
+  const pattern = originPattern(value);
+  if (!pattern) return false;
+  try {
+    return await api.permissions.contains({ origins: [pattern] });
+  } catch (error) {
+    return false;
+  }
+}
+
+async function requestServerPermission(value) {
+  const pattern = originPattern(value);
+  if (!pattern) return false;
+  try {
+    return await api.permissions.request({ origins: [pattern] });
+  } catch (error) {
+    return false;
+  }
+}
+
 function persist(values) {
   try {
     const result = api.storage.local.set(values);
@@ -255,6 +285,20 @@ function renderQueue(data) {
 async function loadServerInfo(showErrors = true) {
   const seq = ++infoSeq;
   setServerState("", "Checking…");
+  if (!(await hasServerPermission(serverUrl))) {
+    if (seq !== infoSeq) return false;
+    settingsData = null;
+    $("preset").replaceChildren();
+    $("preset-meta").textContent = "";
+    setServerState("error", "Access needed");
+    if (showErrors) {
+      setStatus(
+        "Allow access to " + serverUrl + " in the configuration (gear icon → Save).",
+        "error"
+      );
+    }
+    return false;
+  }
   try {
     const [data, sites] = await Promise.all([
       fetchJson("/api/settings"),
@@ -415,6 +459,15 @@ async function init() {
     const newServer = normalizeServer($("config-server").value);
     if (!/^https?:\/\//i.test(newServer)) {
       setConfigStatus("Server URL must start with http:// or https://.", "error");
+      return;
+    }
+    setConfigStatus("Requesting access…", "");
+    const granted = await requestServerPermission(newServer);
+    if (!granted) {
+      setConfigStatus(
+        "Access to " + newServer + " was not granted. Allow it to connect.",
+        "error"
+      );
       return;
     }
     serverUrl = newServer;

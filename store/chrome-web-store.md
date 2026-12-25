@@ -63,10 +63,10 @@ The extension talks only to the server URL you configure. It has no analytics, t
     preset/subfolder and cached site metadata locally in the browser.
   - `tabs`: Read the active tab's URL for the preview and open a new tab for
     the Media Inbox dashboard or picker.
-  - Host permissions (`http://*/*`, `https://*/*`): The extension connects only
-    to the Media Inbox server URL the user enters, which can be any local, LAN
-    or custom HTTPS address; the broad host permission is needed because that
-    server address is user-configurable.
+  - Optional host permissions (`http://*/*`, `https://*/*`): Requested at
+    runtime only for the exact origin of the Media Inbox server URL the user
+    enters, which can be any local, LAN or custom HTTPS address. The extension
+    cannot access any other site.
 - **Remote code:** No, all extension code is bundled in the package.
 - **Data usage disclosures:** Select the categories that match the policy:
   - Authentication information (the optional API token stored locally and sent

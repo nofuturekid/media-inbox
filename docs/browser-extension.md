@@ -16,7 +16,7 @@ folder (`~/.local/share/media-inbox-extension/<browser>`):
 
 ```bash
 python3 scripts/update_extension.py chrome
-# or: python3 scripts/update_extension.py firefox --tag v1.0.8
+# or: python3 scripts/update_extension.py firefox --tag v1.0.9
 ```
 
 First install:
@@ -37,7 +37,7 @@ Most server-side changes need no extension update: site patterns (`/api/sites`),
 presets, server defaults and the queue API are loaded from the server at
 runtime. A new extension build is only needed when `popup.html`, `popup.js`,
 `popup.css` or the manifest change; the extension manifest version matches the
-Media Inbox release tag (currently `1.0.8`).
+Media Inbox release tag (currently `1.0.9`).
 
 Open the popup's configuration dialog (gear icon) and set:
 
