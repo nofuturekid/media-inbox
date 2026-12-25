@@ -13,7 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir yt-dlp Pillow \
+    && pip install --no-cache-dir "yt-dlp[default,curl-cffi]" Pillow \
     && groupadd -g 100 -o media \
     && useradd -u 99 -g 100 -o -M -d /config -s /usr/sbin/nologin media \
     && mkdir -p /app /config /downloads \
