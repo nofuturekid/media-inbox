@@ -86,7 +86,9 @@ Authorization Code flow with PKCE, `state` and `nonce`.
   (with `id_token_hint` and the registered post-logout redirect URI
   `<public_url>/`) so the Authentik session ends as well. Register
   `<public_url>/` as a second redirect URI of type **logout** on the Authentik
-  provider.
+  provider. The provider's invalidation flow must execute a **User Logout**
+  stage (Authentik's standard `Logout` flow does) so the Authentik session is
+  actually ended before the redirect.
 
 The OIDC login flow uses short-lived signed `media_inbox_oidc` state cookies
 (10 minutes); session cookies are signed with `session_secret`.

@@ -54,11 +54,30 @@ darkMedia.addEventListener("change", () => {
   if (themePreference === "auto") applyTheme();
 });
 applyTheme();
+function authInitials(value) {
+  const parts = String(value || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return "?";
+}
+function authTone(value) {
+  let hash = 2166136261;
+  for (const char of String(value || "")) {
+    hash ^= char.codePointAt(0);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return ["accent", "ok", "warn", "danger", "neutral"][hash % 5];
+}
 if (window.__AUTH__ && window.__AUTH__.enabled) {
   const logoutButton = $("logout-open");
+  const username = window.__AUTH__.username || "";
+  const fullName = window.__AUTH__.name || username || "Account";
+  const avatar = $("logout-avatar");
+  avatar.textContent = authInitials(fullName);
+  avatar.classList.add("tone-" + authTone(username || fullName));
+  $("logout-name").textContent = fullName;
   logoutButton.hidden = false;
-  const username = window.__AUTH__.username;
-  logoutButton.textContent = username ? "Logout (" + username + ")" : "Logout";
+  logoutButton.title = "Sign out " + fullName;
   logoutButton.onclick = () => {
     window.location.href = "/auth/logout";
   };

@@ -155,7 +155,8 @@ class WebTests(unittest.TestCase):
         self.assertIn('params.get("subfolder")', script)
         self.assertIn("pick-subfolder", script)
         self.assertIn("updateAuthDependentState", script)
-        self.assertIn("applyTheme();\nif (window.__AUTH__ && window.__AUTH__.enabled)", script)
+        self.assertIn("function authInitials", script)
+        self.assertIn("window.__AUTH__ && window.__AUTH__.enabled", script)
         self.assertIn('class="settings-group auth-dependent"', text)
 
         status, _headers, body = self.get("/api/version")
@@ -234,7 +235,7 @@ class WebTests(unittest.TestCase):
 
         manager = AuthManager(self.inbox.config)
         cookie = manager.session_cookie(
-            {"sub": "u1", "username": "alice", "id_token": "id-token-value"}
+            {"sub": "u1", "username": "alice", "name": "Alice", "id_token": "id-token-value"}
         )
         cookie_header = cookie.split(";")[0]
         status, headers, body = self.get("/", headers={"Cookie": cookie_header})
@@ -243,6 +244,7 @@ class WebTests(unittest.TestCase):
         self.assertIn(b"Media Inbox", body)
         self.assertIn(b'"enabled": true', body)
         self.assertIn(b'"username": "alice"', body)
+        self.assertIn(b'"name": "Alice"', body)
 
         status, headers, body = self.get("/api/settings", headers={"Cookie": cookie_header})
         self.assertEqual(status, 200)

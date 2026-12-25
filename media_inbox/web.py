@@ -178,6 +178,7 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "enabled": bool(self.auth.enabled),
                         "username": str((self.session or {}).get("username") or ""),
+                        "name": str((self.session or {}).get("name") or ""),
                     }
                 ),
             )

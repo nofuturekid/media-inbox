@@ -52,7 +52,10 @@
     <button id="bookmarklets-open" type="button">Bookmarklets</button>
     <button id="presets-open" type="button">Presets</button>
     <button id="settings-open" type="button">Settings</button>
-    <button id="logout-open" type="button" hidden title="Log out of Media Inbox and Authentik">Logout</button>
+    <button id="logout-open" type="button" class="user-button" hidden title="Sign out">
+      <span id="logout-avatar" class="user-avatar" aria-hidden="true"></span>
+      <span id="logout-name" class="user-name"></span>
+    </button>
     <div class="theme-menu">
       <button id="theme-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Theme" title="Theme">
         <svg id="theme-trigger-icon" class="icon" aria-hidden="true"><use href="#icon-auto"></use></svg>
