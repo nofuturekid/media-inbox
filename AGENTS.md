@@ -224,6 +224,9 @@ before treating an isolated failure as real.
   `:sha-<commit>`), on `v*` tags (`:<version>`, `:latest`, `:sha-<commit>`),
   weekly schedule and manual dispatch. Docker Hub auth uses the repository
   secret `DOCKERHUB_TOKEN`; GHCR uses `github.token` (`packages: write`).
+- `.github/workflows/extension.yml`: on GitHub releases builds
+  `media-inbox-chrome.zip` / `media-inbox-firefox.zip` and attaches them to the
+  release (also uploads a workflow artifact on manual dispatch).
 - Unraid template repo: `nofuturekid/unraid-templates`,
   `templates/media-inbox.xml` pointing to Docker Hub `:latest`.
 - Releases: bump `__version__` (and extension manifests) before tagging `vX.Y.Z`.

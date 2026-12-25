@@ -2,19 +2,39 @@
 
 ## Browser extension
 
-The optional extension exists for Chrome/Chromium and Firefox:
+The optional extension exists for Chrome/Chromium and Firefox.
 
-- Chrome/Brave: `chrome://extensions` → Developer mode → **Load unpacked** →
-  `browser_extension/chrome/`
-- Firefox: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on**
-  → `browser_extension/firefox/manifest.json` (or package it as a zip/AMO add-on)
+### Install and update
+
+Release archives are attached to every GitHub release:
+
+- `media-inbox-chrome.zip` – extract, then `chrome://extensions` → Developer
+  mode → **Load unpacked** → the extracted `chrome/` folder. To update, replace
+  the folder contents and click the **Reload** icon in `chrome://extensions`.
+- `media-inbox-firefox.zip` – extract, then
+  `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
+  `firefox/manifest.json`. Temporary add-ons are removed when Firefox closes
+  (permanent installs need signing through AMO); reload the temporary add-on
+  after replacing the files.
+
+Alternatively load directly from a local checkout of the repository
+(`browser_extension/chrome/` or `browser_extension/firefox/`). Update the
+checkout with `git pull`, then reload the extension in the browser.
+
+Most server-side changes need no extension update: site patterns (`/api/sites`),
+presets, server defaults and the queue API are loaded from the server at
+runtime. A new extension build is only needed when `popup.html`, `popup.js`,
+`popup.css` or the manifest change; the extension manifest version matches the
+Media Inbox release tag (currently `1.0.3`).
 
 Open the popup's configuration dialog (gear icon) and set:
 
-- **Server URL** – e.g. `http://127.0.0.1:8787` or your HTTPS URL
+- **Server URL** – e.g. `https://media-inbox.kroll-home.de` (or
+  `http://127.0.0.1:8787` for local development)
 - **API token (optional)** – required when authentication is enabled on the
-  server; sent as `Authorization: Bearer ...` on all API requests. On `401` the
-  popup shows `Authentication required (check API token).`
+  server; copy it from Settings → Authentication. Sent as
+  `Authorization: Bearer ...` on all API requests. On `401` the popup shows
+  `Authentication required (check API token).`
 
 The popup follows the current tab, shows a page preview, remembers the server
 URL, API token, last selected preset and subfolder, shows preset destination

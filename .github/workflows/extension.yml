@@ -1,0 +1,38 @@
+name: Browser extension
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Package extension zips
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - name: Build zips
+        run: |
+          set -eu
+          mkdir -p dist
+          (cd browser_extension && zip -qr ../dist/media-inbox-chrome.zip chrome)
+          (cd browser_extension && zip -qr ../dist/media-inbox-firefox.zip firefox)
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-extension
+          path: dist/*.zip
+
+      - name: Attach zips to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/*.zip --clobber
