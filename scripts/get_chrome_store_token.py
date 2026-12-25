@@ -14,9 +14,9 @@ import os
 import secrets
 import sys
 import urllib.parse
-from pathlib import Path
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
