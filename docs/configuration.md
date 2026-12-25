@@ -22,7 +22,10 @@ discarding them.
 
 Presets live in their own **Presets** modal with a preset sidebar, drag-and-drop
 and arrow-key reordering, copy/delete (also multi-select with Ctrl/Cmd), and a
-star button that sets the default preset for the selected preset kind.
+star button that sets the preferred preset for the selected preset kind. The
+preferred preset is preselected in the picker (and for single items in the
+picker's one-entry view); it does not cause automatic downloads without an
+explicit preset.
 
 ## config.json
 
@@ -127,9 +130,12 @@ gallery preset.
 }
 ```
 
-- `default_presets`: default preset id per preset kind (`video`, `audio`,
+- `default_presets`: preferred preset id per preset kind (`video`, `audio`,
   `gallery`), stored in `presets.json` and editable via the ★ button in the
-  preset sidebar.
+  preset sidebar. These only preselect a preset inside the picker; without an
+  explicitly supplied preset (main form default **Ask in picker**, PWA share,
+  extension default) Media Inbox always opens the picker first instead of
+  downloading automatically.
 - `presets`: typed presets. Video/audio presets are yt-dlp presets with a
   `format`, optional `merge_output_format`, optional
   `audio_format`/`audio_quality`, optional `base`/relative `path`, `subfolder`

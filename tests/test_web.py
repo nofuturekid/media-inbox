@@ -157,6 +157,8 @@ class WebTests(unittest.TestCase):
         self.assertIn("updateAuthDependentState", script)
         self.assertIn("function authInitials", script)
         self.assertIn("window.__AUTH__ && window.__AUTH__.enabled", script)
+        self.assertIn("Ask in picker", script)
+        self.assertIn("function openSinglePicker", script)
         self.assertIn('class="settings-group auth-dependent"', text)
 
         status, _headers, body = self.get("/api/version")

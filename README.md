@@ -64,8 +64,10 @@ host port as needed.
 Open `http://<host>:8787/` in the browser. Drag the bookmarklets you want to
 the bookmarks bar, or load the browser extension. The service resolves URLs
 through its bundled site modules and falls back to generic extraction for
-everything else. Overview pages show a selectable, paginated picker before
-downloading.
+everything else. Without an explicit preset (the default **Ask in picker** in
+the web form, extension and PWA share), every URL opens the picker first so
+preset, subfolder and destination can be chosen; overview pages show a
+selectable, paginated picker before downloading.
 
 ### Run without a container
 
@@ -110,7 +112,8 @@ media_inbox/             Python package (python3 -m media_inbox)
 browser_extension/      web extension (chrome/ and firefox/, load unpacked)
 yt_dlp_plugins/         bundled CleanNames yt-dlp postprocessor
 tests/                  unittest suite
+scripts/                helper scripts (extension updater)
 docs/                   detailed documentation
-.github/workflows/      CI and container image workflows
+.github/workflows/      CI, container image and extension workflows
 AGENTS.md               AI/agent working guide
 ```

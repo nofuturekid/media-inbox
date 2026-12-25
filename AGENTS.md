@@ -123,6 +123,13 @@ It runs as a desktop process or in a Docker container on Unraid (uid `99`, gid
   also keep `ruff`, `black`, `flake8` and `mypy` clean.
 - Pylint/ruff exceptions already present in code are intentional; do not
   broaden them casually.
+- Global default preset selection is **Ask in picker** (empty preset value):
+  without an explicit `preset`, every URL (including a single video/gallery)
+  opens the picker first; explicit presets from bookmarklets/extension/query
+  still download single items directly. `default_presets` (★) only preselect a
+  preset inside the picker. The picker has a single-item mode reusing the same
+  preset/subfolder controls; the extension has an `Ask in picker` option
+  (default) and opens `/?url=...` without `preset`.
 - Every `$("some-id")` referenced in `app.js` must exist in `index.html`.
   `test_app_script_element_ids_exist_in_index` enforces this; add new elements to
   `index.html` instead of creating them only dynamically unless you update the
@@ -143,8 +150,10 @@ It runs as a desktop process or in a Docker container on Unraid (uid `99`, gid
 - Logout: `/auth/logout` clears the session/flow cookies and redirects to the
   provider's `end_session_endpoint` using the stored ID token hint and
   `post_logout_redirect_uri=<public_url>/`; the Authentik provider needs a
-  logout-type redirect URI for `<public_url>/`. The header shows a `Logout`
-  button (with username) only when auth is enabled (`window.__AUTH__`).
+  logout-type redirect URI for `<public_url>/` and an invalidation flow with a
+  User Logout stage. The header shows a `Logout` button styled like the other
+  header buttons with a colored initials bubble from the Authentik full name
+  (`window.__AUTH__.name`) only when auth is enabled.
 - Service worker must not cache API responses or cross-origin auth responses.
 - Presets are typed in `presets.json` schema v2 (`video`, `audio`, `gallery`)
   with `default_presets` per kind. Gallery presets control gallery image format
@@ -227,6 +236,10 @@ before treating an isolated failure as real.
 - `.github/workflows/extension.yml`: on GitHub releases builds
   `media-inbox-chrome.zip` / `media-inbox-firefox.zip` and attaches them to the
   release (also uploads a workflow artifact on manual dispatch).
+- `scripts/update_extension.py <chrome|firefox>` downloads the latest (or
+  `--tag`) release zip and replaces
+  `~/.local/share/media-inbox-extension/<browser>`; the user clicks Reload in
+  the browser (no store listing needed).
 - Unraid template repo: `nofuturekid/unraid-templates`,
   `templates/media-inbox.xml` pointing to Docker Hub `:latest`.
 - Releases: bump `__version__` (and extension manifests) before tagging `vX.Y.Z`.

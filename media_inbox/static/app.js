@@ -75,7 +75,7 @@ if (window.__AUTH__ && window.__AUTH__.enabled) {
   const avatar = $("logout-avatar");
   avatar.textContent = authInitials(fullName);
   avatar.classList.add("tone-" + authTone(username || fullName));
-  $("logout-name").textContent = fullName;
+  $("logout-name").textContent = "Logout";
   logoutButton.hidden = false;
   logoutButton.title = "Sign out " + fullName;
   logoutButton.onclick = () => {
@@ -136,22 +136,20 @@ function renderPresets() {
   for (const key of Object.keys(presetLabels)) delete presetLabels[key];
   for (const preset of presets) presetLabels[preset.id] = preset.label;
   presetSelect.replaceChildren();
+  const askOption = document.createElement("option");
+  askOption.value = "";
+  askOption.textContent = "Ask in picker";
+  presetSelect.append(askOption);
   for (const preset of available) {
     const option = document.createElement("option");
     option.value = preset.id;
     option.textContent = preset.label;
     presetSelect.append(option);
   }
-  if (previous && available.some((preset) => preset.id === previous)) {
+  if (previous === "" || available.some((preset) => preset.id === previous)) {
     presetSelect.value = previous;
   } else {
-    const group = presetGroupForUrl(input.value.trim()) || "ytdlp";
-    const defaultId = defaultPresetForGroup(group);
-    if (defaultId && available.some((preset) => preset.id === defaultId)) {
-      presetSelect.value = defaultId;
-    } else if (available.length) {
-      presetSelect.value = available[0].id;
-    }
+    presetSelect.value = "";
   }
   const row = $("bookmark-row");
   row.replaceChildren();
@@ -165,6 +163,51 @@ function renderPresets() {
     svg.append(use);
     link.append(svg);
   };
+  const pickerCard = document.createElement("div");
+  pickerCard.className = "bookmark-preset";
+  const pickerInfo = document.createElement("div");
+  pickerInfo.className = "bookmark-preset-info";
+  const pickerName = document.createElement("span");
+  pickerName.className = "bookmark-preset-name";
+  pickerName.textContent = "Ask in picker";
+  pickerName.title = "Open the picker without a preset";
+  const pickerId = document.createElement("span");
+  pickerId.className = "bookmark-preset-id";
+  pickerId.textContent = "No preset";
+  pickerInfo.append(pickerName, pickerId);
+  const pickerVariants = document.createElement("div");
+  pickerVariants.className = "bookmark-variants";
+  const askExpr = base + "+encodeURIComponent(location.href)";
+  const makeAskBookmark = (mode, icon, title, href) => {
+    const link = document.createElement("a");
+    link.className = "bookmark bookmark-" + mode.toLowerCase();
+    link.title = title;
+    link.href = href;
+    addIcon(link, icon);
+    const hidden = document.createElement("span");
+    hidden.className = "sr-only";
+    hidden.textContent = "Ask in picker · ";
+    link.append(hidden, mode);
+    return link;
+  };
+  pickerVariants.append(
+    makeAskBookmark(
+      "Tab", "tab",
+      "Bookmarklet: open current page in a new tab without a preset",
+      "javascript:(function(){var a=document.createElement(\"a\");a.href=" +
+        askExpr +
+        ";a.target=\"_blank\";a.rel=\"noopener\";document.body.appendChild(a);" +
+        "a.click();a.remove();})()",
+    ),
+    makeAskBookmark(
+      "Window", "window",
+      "Bookmarklet: open current page in a compact window without a preset",
+      "javascript:void window.open(" + askExpr +
+        ",\"_blank\",\"width=560,height=700\")",
+    ),
+  );
+  pickerCard.append(pickerInfo, pickerVariants);
+  row.append(pickerCard);
   for (const preset of presets) {
     const urlExpr = base +
       "+encodeURIComponent(location.href)+\"&preset=\"+encodeURIComponent(" +
@@ -262,6 +305,7 @@ let pickerAllData = null;
 let pickerFilterSeq = 0;
 let pickerFilteredState = null;
 let pickerFilterTimer = null;
+let pickerSingle = false;
 let currentPageSize = pageSizeValue(window.__PAGE_SIZE__);
 const selectedUrls = new Set();
 
@@ -369,14 +413,19 @@ async function listSxypix(url, page) {
 
 function renderPicker(data) {
   picker.hidden = false;
+  const single = Boolean(data.single);
+  pickerSingle = single;
+  picker.classList.toggle("single", single);
   $("pick-status").textContent = "";
   $("picker-title").textContent = (data.title || "Overview")
     .replace(/\s*-\s*SxyPix\.com\s*$/i, "");
-  const itemLabel = data.item_label || "galleries";
-  $("picker-sub").textContent = data.filtered_query
-    ? ` · ${data.total} of ${data.filtered_total} ${itemLabel} matching "${data.filtered_query}"`
-    : " · " + data.total + " " + itemLabel;
-  $("picker-info-label").textContent = itemLabel === "videos" ? "Video" : "Images";
+  const itemLabel = single ? "item" : (data.item_label || "galleries");
+  $("picker-sub").textContent = single
+    ? " · 1 item"
+    : data.filtered_query
+      ? ` · ${data.total} of ${data.filtered_total} ${itemLabel} matching "${data.filtered_query}"`
+      : " · " + data.total + " " + itemLabel;
+  $("picker-info-label").textContent = single ? "" : (itemLabel === "videos" ? "Video" : "Images");
   const sizeSelect = $("pick-page-size");
   const size = String(data.page_size != null ? data.page_size : 10);
   if (![...sizeSelect.options].some((option) => option.value === size)) {
@@ -427,7 +476,7 @@ function renderPicker(data) {
     entries.append(empty);
   }
   for (const entry of data.entries) {
-    const match = entry.title.match(/^(.*)\s*\[(\d+)\s*pix\]$/);
+    const match = single ? null : entry.title.match(/^(.*)\s*\[(\d+)\s*pix\]$/);
     const label = document.createElement("label");
     label.className = "table-row gallery-row";
     const box = document.createElement("input");
@@ -456,8 +505,9 @@ function renderPicker(data) {
     name.title = nameText.textContent;
     name.append(nameText);
     label.append(box, name);
-    const info = match ? match[2] + " pics"
-      : (itemLabel === "videos" ? "video" : "");
+    const info = single ? ""
+      : match ? match[2] + " pics"
+        : (itemLabel === "videos" ? "video" : "");
     if (info) {
       const pics = document.createElement("span");
       pics.className = "pics";
@@ -690,8 +740,35 @@ async function applyPickerFilter(query) {
 function updateSelection() {
   const boxes = [...$("picker-entries").querySelectorAll(".gallery-row:not([hidden]) input")];
   $("pick-count").textContent = selectedUrls.size + " selected";
-  $("pick-download").textContent = "Download selected (" + selectedUrls.size + ")";
+  $("pick-download").textContent = pickerSingle
+    ? "Download"
+    : "Download selected (" + selectedUrls.size + ")";
   $("pick-download").disabled = selectedUrls.size === 0;
+}
+
+function openSinglePicker(url, presetGroup) {
+  pickerUrl = url;
+  selectedUrls.clear();
+  selectedUrls.add(url);
+  pickerBaseData = null;
+  pickerAllData = null;
+  pickerFilteredState = null;
+  $("pick-filter").value = "";
+  initPickerControls(url, "", subfolderInput.value.trim());
+  picker.classList.remove("loading");
+  renderPicker({
+    single: true,
+    url,
+    title: url,
+    page: 1,
+    pages: 1,
+    page_size: 0,
+    total: 1,
+    item_label: presetGroup === "gallery" ? "galleries" : "videos",
+    entries: [{ id: "1", title: url, url }],
+  });
+  $("picker-entries").scrollTop = 0;
+  return true;
 }
 
 async function resolveUrl(url) {
@@ -719,6 +796,7 @@ async function resolveUrl(url) {
       $("picker-entries").scrollTop = 0;
       return true;
     }
+    if (!presetSelect.value) return openSinglePicker(url, "ytdlp");
     return add(url);
   } catch (error) {
     statusEl.textContent = "";
@@ -729,7 +807,10 @@ async function resolveUrl(url) {
 
 function submitUrl(url) {
   if (isOverview(url)) return listSxypix(url);
-  if (presetGroupForUrl(url) === "gallery") return add(url);
+  if (presetGroupForUrl(url) === "gallery") {
+    if (!presetSelect.value) return openSinglePicker(url, "gallery");
+    return add(url);
+  }
   return resolveUrl(url);
 }
 

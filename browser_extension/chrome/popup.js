@@ -113,7 +113,11 @@ function presetSummary(preset, data) {
 
 function updatePresetMeta() {
   const preset = ((settingsData || {}).presets || {})[$("preset").value];
-  $("preset-meta").textContent = preset && settingsData ? presetSummary(preset, settingsData) : "";
+  if (!preset) {
+    $("preset-meta").textContent = settingsData ? "Choose preset and destination in the picker." : "";
+    return;
+  }
+  $("preset-meta").textContent = presetSummary(preset, settingsData);
 }
 
 function sitePatternsMatch(patterns, url) {
@@ -151,28 +155,20 @@ function compatiblePresetEntries() {
   return filtered.length ? filtered : entries;
 }
 
-function defaultPresetForGroup(group) {
-  const defaults = (settingsData || {}).default_presets || {};
-  const entries = Object.entries((settingsData || {}).presets || {});
-  const kinds = group === "gallery" ? ["gallery"] : ["video", "audio"];
-  for (const kind of kinds) {
-    const id = defaults[kind];
-    if (id && entries.some(([presetId, preset]) =>
-      presetId === id && (preset.kind || "video") === kind)) {
-      return id;
-    }
-  }
-  return "";
-}
-
 function refreshPresetChoices(preferred) {
   const select = $("preset");
   const allEntries = Object.entries((settingsData || {}).presets || {});
   const group = presetGroupForUrl(pageUrl);
   const entries = compatiblePresetEntries();
   const incompatible = allEntries.filter(([id]) => !entries.some(([entryId]) => entryId === id));
-  const previous = preferred !== undefined ? preferred : (select.value || storedPreset);
+  const previous = preferred !== undefined
+    ? preferred
+    : (select.options.length ? select.value : storedPreset);
   select.replaceChildren();
+  const ask = document.createElement("option");
+  ask.value = "";
+  ask.textContent = "Ask in picker";
+  select.append(ask);
   const addGroup = (label, items, disabled) => {
     if (!items.length) return;
     const optgroup = document.createElement("optgroup");
@@ -197,9 +193,7 @@ function refreshPresetChoices(preferred) {
   if (previous && entries.some(([id]) => id === previous)) {
     select.value = previous;
   } else {
-    const defaultId = defaultPresetForGroup(group);
-    if (defaultId && entries.some(([id]) => id === defaultId)) select.value = defaultId;
-    else if (entries.length) select.value = entries[0][0];
+    select.value = "";
   }
   storedPreset = "";
   updatePresetMeta();
@@ -326,12 +320,13 @@ function clearSubfolder() {
 
 function openPickerFor(url) {
   const subfolder = $("subfolder").value.trim();
-  persist({ server: serverUrl, subfolder: $("subfolder").value, preset: $("preset").value });
-  const target = serverBase() + "/?url=" + encodeURIComponent(url) +
-    "&preset=" + encodeURIComponent($("preset").value || "") +
-    (subfolder ? "&subfolder=" + encodeURIComponent(subfolder) : "");
+  const preset = $("preset").value || "";
+  persist({ server: serverUrl, subfolder: $("subfolder").value, preset });
+  const params = new URLSearchParams({ url });
+  if (preset) params.set("preset", preset);
+  if (subfolder) params.set("subfolder", subfolder);
   clearSubfolder();
-  api.tabs.create({ url: target });
+  api.tabs.create({ url: serverBase() + "/?" + params.toString() });
   window.close();
 }
 
@@ -341,11 +336,12 @@ async function send() {
     setStatus("Open an http(s) page in this tab first.", "error");
     return;
   }
-  if (isOverviewUrl(url)) {
+  const preset = $("preset").value || "";
+  if (!preset || isOverviewUrl(url)) {
     openPickerFor(url);
     return;
   }
-  persist({ server: serverUrl, subfolder: $("subfolder").value, preset: $("preset").value });
+  persist({ server: serverUrl, subfolder: $("subfolder").value, preset });
   const button = $("send");
   const label = button.textContent;
   button.disabled = true;
@@ -372,7 +368,7 @@ async function send() {
       body: JSON.stringify({
         url,
         subfolder: $("subfolder").value.trim(),
-        preset: $("preset").value,
+        preset,
       }),
     });
     clearSubfolder();
