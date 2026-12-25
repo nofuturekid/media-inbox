@@ -319,12 +319,18 @@ function closeConfig() {
   $("config-modal").hidden = true;
 }
 
+function clearSubfolder() {
+  $("subfolder").value = "";
+  persist({ subfolder: "" });
+}
+
 function openPickerFor(url) {
   const subfolder = $("subfolder").value.trim();
   persist({ server: serverUrl, subfolder: $("subfolder").value, preset: $("preset").value });
   const target = serverBase() + "/?url=" + encodeURIComponent(url) +
     "&preset=" + encodeURIComponent($("preset").value || "") +
     (subfolder ? "&subfolder=" + encodeURIComponent(subfolder) : "");
+  clearSubfolder();
   api.tabs.create({ url: target });
   window.close();
 }
@@ -369,6 +375,7 @@ async function send() {
         preset: $("preset").value,
       }),
     });
+    clearSubfolder();
     setStatus(result && result.id ? "Queued (" + result.id + ")." : "Queued.", "done");
     await refreshQueue();
   } catch (error) {

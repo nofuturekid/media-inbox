@@ -323,6 +323,7 @@ class ConfigTests(unittest.TestCase):
             self.assertIn("/api/sites", popup_js)
             self.assertIn("Authorization", popup_js)
             self.assertIn('"&subfolder="', popup_js)
+            self.assertIn("clearSubfolder", popup_js)
             self.assertIn("Send to Media Inbox", popup_html)
             self.assertNotIn("config-url", popup_html)
             self.assertNotIn("sxypix.com", popup_js)
