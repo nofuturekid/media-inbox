@@ -86,10 +86,18 @@ Images are published as `nofuturekid/media-inbox` on Docker Hub and
 
 - `.github/workflows/ci.yml` runs tests, ruff, black, flake8, mypy, pylint and
   JavaScript syntax checks on pull requests and pushes to `main`.
-- `.github/workflows/image.yml` builds and pushes images on pushes to `main`
-  (`:main`, `:latest`, `:sha-<commit>`), on `v*` tags (`:<version>`, `:latest`,
-  `:sha-<commit>`), weekly on a schedule, and on manual dispatch. The weekly
-  rebuild picks up new `yt-dlp`, `ffmpeg` and base-image updates.
+- `.github/workflows/image.yml` publishes images only from release tags
+  (`v*` on tag push; weekly schedule and manual dispatch rebuild the newest
+  `v*` tag, never `main`). Every run checks that the tag matches
+  `__version__` and both extension manifests, resolves the latest `yt-dlp`
+  version from PyPI, and passes it as the `YT_DLP_VERSION` Docker build
+  argument so the pip layer cache is invalidated when it changes. Release
+  builds push `:<version>`, `:latest`, `:sha-<commit>` and
+  `:<version>-ytdlp-<ytdlp-version>`; weekly/manual rebuilds push only
+  `<version>-ytdlp-<version>` and `:latest`, leaving release tags immutable.
+  OCI labels carry `org.opencontainers.image.version`,
+  `org.opencontainers.image.revision` and
+  `org.opencontainers.image.yt-dlp.version`.
 - Docker Hub authentication uses the `DOCKERHUB_TOKEN` repository secret; GHCR
   uses the workflow token (`packages: write`).
 - The Unraid template lives in

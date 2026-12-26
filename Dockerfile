@@ -12,9 +12,16 @@ ENV PYTHONUNBUFFERED=1 \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir "yt-dlp[default,curl-cffi]" Pillow \
-    && groupadd -g 100 -o media \
+    && rm -rf /var/lib/apt/lists/*
+
+# Passed by the image workflow as the exact latest PyPI version so cache keys
+# change whenever yt-dlp is updated. Local builds default to latest.
+ARG YT_DLP_VERSION=latest
+RUN spec="yt-dlp[default,curl-cffi]" \
+    && if [ "$YT_DLP_VERSION" != "latest" ]; then spec="$spec==$YT_DLP_VERSION"; fi \
+    && pip install --no-cache-dir "$spec" Pillow
+
+RUN groupadd -g 100 -o media \
     && useradd -u 99 -g 100 -o -M -d /config -s /usr/sbin/nologin media \
     && mkdir -p /app /config /downloads \
     && chown -R 99:100 /config /downloads

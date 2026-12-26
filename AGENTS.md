@@ -229,10 +229,17 @@ before treating an isolated failure as real.
   --check` on PRs and pushes to `main`.
 - `.github/workflows/image.yml`: multi-arch (`linux/amd64`, `linux/arm64`)
   images pushed to Docker Hub `nofuturekid/media-inbox` and GHCR
-  `ghcr.io/nofuturekid/media-inbox` on pushes to `main` (`:main`, `:latest`,
-  `:sha-<commit>`), on `v*` tags (`:<version>`, `:latest`, `:sha-<commit>`),
-  weekly schedule and manual dispatch. Docker Hub auth uses the repository
-  secret `DOCKERHUB_TOKEN`; GHCR uses `github.token` (`packages: write`).
+  `ghcr.io/nofuturekid/media-inbox` only from release tags (`v*` pushes;
+  weekly schedule and manual dispatch rebuild the newest `v*` tag, never
+  `main`). Each run verifies the tag against `__version__` and both extension
+  manifests, resolves the latest yt-dlp from PyPI and passes it as the
+  `YT_DLP_VERSION` Docker build argument (default `latest` for local builds)
+  so dependency layers refresh. Release builds push `:<version>`, `:latest`,
+  `:sha-<commit>` and `:<version>-ytdlp-<ytdlp-version>`; weekly/manual
+  rebuilds push `<version>-ytdlp-<version>` and `:latest` only. OCI labels
+  carry app version, git revision and yt-dlp version. Docker Hub auth uses the
+  repository secret `DOCKERHUB_TOKEN`; GHCR uses `github.token`
+  (`packages: write`).
 - `.github/workflows/extension.yml`: on GitHub releases builds
   `media-inbox-chrome.zip` / `media-inbox-firefox.zip` and attaches them to the
   release (also uploads a workflow artifact on manual dispatch).

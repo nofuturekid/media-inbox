@@ -2,7 +2,6 @@ name: Container image
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   schedule:
     - cron: "23 4 * * 1"
@@ -27,27 +26,73 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release revision and versions
+        id: versions
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            mode=release
+            tag="$REF_NAME"
+          else
+            mode=rebuild
+            tag="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+            [ -n "$tag" ] || { echo "No v* release tag found" >&2; exit 1; }
+            git checkout -q --detach "$tag"
+          fi
+          case "$tag" in
+            v[0-9]*) ;;
+            *) echo "Invalid release tag: $tag" >&2; exit 1 ;;
+          esac
+          version="${tag#v}"
+          app="$(sed -n 's/^__version__ = "\([^"]*\)"/\1/p' media_inbox/__init__.py)"
+          [ "$app" = "$version" ] || {
+            echo "Tag $tag does not match __version__ $app" >&2
+            exit 1
+          }
+          for manifest in browser_extension/chrome/manifest.json browser_extension/firefox/manifest.json; do
+            manifest_version="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$manifest")"
+            [ "$manifest_version" = "$version" ] || {
+              echo "$manifest version $manifest_version does not match $version" >&2
+              exit 1
+            }
+          done
+          ytdlp="$(python3 -c 'import json, urllib.request; d = json.load(urllib.request.urlopen("https://pypi.org/pypi/yt-dlp/json", timeout=30)); print(d["info"]["version"])')"
+          case "$ytdlp" in
+            "" | *[!0-9A-Za-z._-]*)
+              echo "Invalid yt-dlp version: $ytdlp" >&2
+              exit 1
+              ;;
+          esac
+          sha="$(git rev-parse HEAD)"
+          {
+            echo "mode=$mode"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "ytdlp=$ytdlp"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "$mode $tag: Media Inbox $version, yt-dlp $ytdlp ($sha)"
 
       - name: Compute image tags
         id: tags
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
+          MODE: ${{ steps.versions.outputs.mode }}
+          VERSION: ${{ steps.versions.outputs.version }}
+          SHA: ${{ steps.versions.outputs.sha }}
+          YTDLP_VERSION: ${{ steps.versions.outputs.ytdlp }}
         run: |
           set -eu
           sha="$(printf '%s' "$SHA" | cut -c1-7)"
-          if [ "$REF_TYPE" = "tag" ]; then
-            version="${REF_NAME#v}"
-            case "$version" in
-              "" | *[!0-9A-Za-z.+-]*)
-                echo "Refusing to build from tag '$REF_NAME'" >&2
-                exit 1
-                ;;
-            esac
-            tags="${DOCKERHUB_IMAGE}:${version},${DOCKERHUB_IMAGE}:latest,${DOCKERHUB_IMAGE}:sha-${sha},${GHCR_IMAGE}:${version},${GHCR_IMAGE}:latest,${GHCR_IMAGE}:sha-${sha}"
-          else
-            tags="${DOCKERHUB_IMAGE}:${REF_NAME},${DOCKERHUB_IMAGE}:latest,${DOCKERHUB_IMAGE}:sha-${sha},${GHCR_IMAGE}:${REF_NAME},${GHCR_IMAGE}:latest,${GHCR_IMAGE}:sha-${sha}"
+          tags="${DOCKERHUB_IMAGE}:latest,${DOCKERHUB_IMAGE}:${VERSION}-ytdlp-${YTDLP_VERSION},${GHCR_IMAGE}:latest,${GHCR_IMAGE}:${VERSION}-ytdlp-${YTDLP_VERSION}"
+          if [ "$MODE" = "release" ]; then
+            tags="${tags},${DOCKERHUB_IMAGE}:${VERSION},${DOCKERHUB_IMAGE}:sha-${sha},${GHCR_IMAGE}:${VERSION},${GHCR_IMAGE}:sha-${sha}"
           fi
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
@@ -76,5 +121,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            YT_DLP_VERSION=${{ steps.versions.outputs.ytdlp }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.versions.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.versions.outputs.sha }}
+            org.opencontainers.image.yt-dlp.version=${{ steps.versions.outputs.ytdlp }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
