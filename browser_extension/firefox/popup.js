@@ -11,6 +11,7 @@ let apiToken = "";
 let storedPreset = "";
 let queueTimer = null;
 let infoSeq = 0;
+let pollBusy = false;
 
 function serverBase() {
   return (serverUrl || DEFAULT_SERVER).replace(/\/+$/, "");
@@ -24,7 +25,7 @@ function originPattern(value) {
   try {
     const url = new URL(normalizeServer(value));
     if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-    return url.origin + "/*";
+    return url.protocol + "//" + url.hostname + "/*";
   } catch (error) {
     return "";
   }
@@ -284,7 +285,7 @@ function renderQueue(data) {
 
 async function loadServerInfo(showErrors = true) {
   const seq = ++infoSeq;
-  setServerState("", "Checking…");
+  if (showErrors) setServerState("", "Checking…");
   if (!(await hasServerPermission(serverUrl))) {
     if (seq !== infoSeq) return false;
     settingsData = null;
@@ -300,18 +301,23 @@ async function loadServerInfo(showErrors = true) {
     return false;
   }
   try {
-    const [data, sites] = await Promise.all([
+    const [settingsResult, sitesResult] = await Promise.allSettled([
       fetchJson("/api/settings"),
       fetchJson("/api/sites"),
     ]);
     if (seq !== infoSeq) return false;
+    if (sitesResult.status === "fulfilled" && Array.isArray(sitesResult.value)) {
+      sitePatterns = sitesResult.value;
+      persist({ sites: sitePatterns });
+    }
+    if (settingsResult.status !== "fulfilled") throw settingsResult.reason;
+    const data = settingsResult.value;
     settingsData = data;
-    sitePatterns = Array.isArray(sites) ? sites : [];
-    persist({ sites: sitePatterns });
     refreshPresetChoices();
     $("app-version").hidden = !data.version;
     $("app-version").textContent = data.version ? "v" + data.version : "";
     setServerState("ok", "Connected");
+    if (!showErrors) setStatus("", "");
     updatePresetMeta();
     return true;
   } catch (error) {
@@ -342,6 +348,17 @@ async function refreshAll(showErrors = true) {
   const ok = await loadServerInfo(showErrors);
   if (ok) await refreshQueue();
   else clearQueue();
+}
+
+async function poll() {
+  if (pollBusy) return;
+  pollBusy = true;
+  try {
+    if (!settingsData) await refreshAll(false);
+    else await refreshQueue();
+  } finally {
+    pollBusy = false;
+  }
 }
 
 function openConfig() {
@@ -491,7 +508,7 @@ async function init() {
   $("dashboard").onclick = openDashboard;
 
   await refreshAll(true);
-  queueTimer = setInterval(refreshQueue, 2000);
+  queueTimer = setInterval(poll, 2000);
   window.addEventListener("unload", () => {
     if (queueTimer) clearInterval(queueTimer);
   });

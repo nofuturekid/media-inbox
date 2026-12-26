@@ -1,3 +1,4 @@
+import http.client
 import json
 import re
 import tempfile
@@ -14,7 +15,7 @@ from media_inbox import __version__
 from media_inbox.auth import AuthManager
 from media_inbox.config import CONFIG_VERSION, default_config
 from media_inbox.inbox import Inbox
-from media_inbox.web import Handler
+from media_inbox.web import MAX_REQUEST_BODY, Handler
 
 
 def wait_until(predicate, timeout=3.0):
@@ -97,11 +98,13 @@ class WebTests(unittest.TestCase):
             error.close()
             return code, headers
 
-    def post(self, path, data):
+    def post(self, path, data, headers=None):
+        request_headers = {"Content-Type": "application/json"}
+        request_headers.update(headers or {})
         request = urllib.request.Request(
             self.base + path,
             json.dumps(data).encode(),
-            {"Content-Type": "application/json"},
+            request_headers,
             method="POST",
         )
         try:
@@ -112,6 +115,24 @@ class WebTests(unittest.TestCase):
             code = error.code
             error.close()
             return code, body
+
+    def post_no_redirect(self, path, data=b"", headers=None):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect())
+        request = urllib.request.Request(
+            self.base + path, data=data, headers=headers or {}, method="POST"
+        )
+        try:
+            with opener.open(request, timeout=5) as response:
+                return response.status, response.headers
+        except urllib.error.HTTPError as error:
+            headers = error.headers
+            code = error.code
+            error.close()
+            return code, headers
 
     def test_app_script_element_ids_exist_in_index(self):
         _status, _headers, html_body = self.get("/")
@@ -255,19 +276,243 @@ class WebTests(unittest.TestCase):
         self.assertNotIn("session_secret", settings["auth"])
         self.assertTrue(settings["auth"]["oidc_client_secret_set"])
 
+        status, headers = self.get_no_redirect("/auth/logout", headers={"Cookie": cookie_header})
+        self.assertEqual(status, 405)
+        self.assertNotIn("Max-Age=0", headers.get("Set-Cookie", ""))
+        self.assertNotIn("Location", headers)
+        status, headers = self.post_no_redirect(
+            "/auth/logout",
+            headers={"Cookie": cookie_header, "Origin": "https://evil.example.test"},
+        )
+        self.assertEqual(status, 403)
+        self.assertNotIn("Max-Age=0", headers.get("Set-Cookie", ""))
+        self.assertNotIn("Location", headers)
+
         with mock.patch.object(
             AuthManager,
             "discovery",
             return_value={"end_session_endpoint": "https://auth.example.test/end-session/"},
         ):
-            status, headers = self.get_no_redirect(
-                "/auth/logout", headers={"Cookie": cookie_header}
+            status, headers = self.post_no_redirect(
+                "/auth/logout",
+                headers={
+                    "Cookie": cookie_header,
+                    "Origin": "https://media-inbox.example.test",
+                },
             )
         self.assertEqual(status, 303)
         self.assertIn("Max-Age=0", headers["Set-Cookie"])
         self.assertIn("https://auth.example.test/end-session/", headers["Location"])
         self.assertIn("id_token_hint=id-token-value", headers["Location"])
         self.assertIn("post_logout_redirect_uri=", headers["Location"])
+
+    def _enable_auth_cookie(self):
+        self.inbox.config["auth"] = {
+            "enabled": True,
+            "public_url": "https://media-inbox.example.test",
+            "oidc_issuer": "https://auth.example.test/application/o/media-inbox/",
+            "oidc_client_id": "client",
+            "oidc_client_secret": "secret",
+            "oidc_allowed_groups": [],
+            "oidc_allowed_users": [],
+            "session_days": 30,
+            "session_secret": "test-session-secret",
+            "api_token": "test-api-token",
+        }
+        manager = AuthManager(self.inbox.config)
+        cookie = manager.session_cookie(
+            {"sub": "u1", "username": "alice", "name": "Alice", "id_token": "id-token-value"}
+        )
+        return cookie.split(";")[0]
+
+    def test_csrf_origin_protection_for_cookie_posts(self):
+        cookie_header = self._enable_auth_cookie()
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 25},
+            headers={
+                "Cookie": cookie_header,
+                "Origin": "https://evil.example.test",
+            },
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("Cross-origin", result["error"])
+        self.assertEqual(self.inbox.config["page_size"], 10)
+
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 25},
+            headers={"Cookie": cookie_header, "Sec-Fetch-Site": "cross-site"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.inbox.config["page_size"], 10)
+
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 25},
+            headers={"Cookie": cookie_header},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.inbox.config["page_size"], 10)
+
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 25},
+            headers={
+                "Cookie": cookie_header,
+                "Origin": "https://media-inbox.example.test",
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["page_size"], 25)
+
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 50},
+            headers={
+                "Cookie": cookie_header,
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["page_size"], 50)
+
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 100},
+            headers={"Authorization": "Bearer test-api-token"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["page_size"], 100)
+
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 0},
+            headers={
+                "Origin": "https://evil.example.test",
+            },
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(self.inbox.config["page_size"], 100)
+
+        self.inbox.config["auth"]["enabled"] = False
+        status, _result = self.post(
+            "/api/settings",
+            {"page_size": 10},
+            headers={"Origin": "https://evil.example.test"},
+        )
+        self.assertEqual(status, 403)
+        status, result = self.post(
+            "/api/settings",
+            {"page_size": 10},
+            headers={"Origin": f"{self.base}"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(result["page_size"], 10)
+        status, headers = self.post_no_redirect("/auth/logout")
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/")
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+
+    def test_security_headers(self):
+        for path in ("/", "/app.css", "/api/sites"):
+            status, headers, _body = self.get(path)
+            self.assertEqual(status, 200, path)
+            csp = headers["Content-Security-Policy"]
+            self.assertIn("frame-ancestors 'none'", csp)
+            self.assertIn("script-src 'self' 'unsafe-inline'", csp)
+            img_directive = next(
+                part.strip() for part in csp.split(";") if part.strip().startswith("img-src ")
+            )
+            img_tokens = img_directive.split()
+            self.assertIn("https:", img_tokens)
+            self.assertIn("http:", img_tokens)
+            self.assertEqual(headers["X-Frame-Options"], "DENY")
+            self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        status, headers = self.get_no_redirect("/share?text=no-link")
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["X-Frame-Options"], "DENY")
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+
+    def test_inline_json_escaping_and_single_pass_injection(self):
+        label = "__APP_VERSION__ __SITES_JSON__ </script><script>alert(1)</script>"
+        self.inbox.config["presets"] = {
+            "p1": {"label": label, "kind": "video", "format": "best"},
+        }
+        self.inbox.config["default_presets"] = {"video": "p1"}
+        status, _headers, body = self.get("/")
+        self.assertEqual(status, 200)
+        text = body.decode()
+        self.assertNotIn("</script><script>alert(1)</script>", text)
+        match = re.search(r"window\.__PRESETS__ = (.*);\n", text)
+        self.assertIsNotNone(match)
+        presets = json.loads(match.group(1))
+        self.assertEqual(presets[0]["label"], label)
+        default_match = re.search(r"window\.__DEFAULT_PRESETS__ = (.*);\n", text)
+        self.assertIsNotNone(default_match)
+        self.assertEqual(json.loads(default_match.group(1)), {"video": "p1"})
+
+    def test_post_body_validation(self):
+        status, result = self.post("/api/settings", [])
+        self.assertEqual(status, 400)
+        self.assertIn("JSON object", result["error"])
+
+        request = urllib.request.Request(
+            self.base + "/api/settings",
+            b"{not-json",
+            {"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=5)
+        self.assertEqual(caught.exception.code, 400)
+        caught.exception.close()
+
+        port = self.server.server_address[1]
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            connection.putrequest("POST", "/api/settings")
+            connection.putheader("Content-Length", "-1")
+            connection.endheaders()
+            response = connection.getresponse()
+            self.assertEqual(response.status, 400)
+            response.read()
+        finally:
+            connection.close()
+
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            connection.putrequest("POST", "/api/settings")
+            connection.putheader("Content-Length", str(MAX_REQUEST_BODY + 1))
+            connection.endheaders()
+            response = connection.getresponse()
+            self.assertEqual(response.status, 413)
+            response.read()
+        finally:
+            connection.close()
+
+    def test_site_validation_value_error_is_controlled_400(self):
+        with mock.patch.object(
+            self.inbox, "resolve_url", side_effect=ValueError("Unsupported site URL")
+        ):
+            status, result = self.post("/api/resolve", {"url": "https://evil.example.test/x"})
+        self.assertEqual(status, 400)
+        self.assertIn("Unsupported site URL", result["error"])
+
+    def test_service_worker_does_not_cache_authenticated_shell(self):
+        status, _headers, body = self.get("/sw.js")
+        self.assertEqual(status, 200)
+        script = body.decode()
+        shell = re.search(r"const SHELL = \[(.*?)\];", script, re.S)
+        self.assertIsNotNone(shell)
+        self.assertNotIn('"/"', shell.group(1))
+        self.assertIn('"/app.css"', shell.group(1))
+        self.assertIn("/auth/logout", script)
+        self.assertIn("/auth/login", script)
+        self.assertIn("caches.delete", script)
+        self.assertNotIn('caches.match("/")', script)
 
     def test_settings_partial_updates(self):
         status, _headers, body = self.get("/api/settings")

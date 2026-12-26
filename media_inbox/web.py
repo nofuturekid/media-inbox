@@ -16,6 +16,23 @@ from .config import CONFIG_FILE, CONFIG_VERSION, load_config
 from .inbox import Inbox
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_REQUEST_BODY = 1024 * 1024
+SECURITY_HEADERS = (
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; "
+        "connect-src 'self'; manifest-src 'self'; worker-src 'self'; "
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    ),
+    ("X-Frame-Options", "DENY"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+)
+_TEMPLATE_PLACEHOLDER = re.compile(
+    r"__(?:PRESETS_JSON|DEFAULT_PRESETS_JSON|SITES_JSON|PAGE_SIZE_JSON|"
+    r"JOBS_PAGE_SIZE_JSON|APP_VERSION|AUTH_JSON)__"
+)
 STATIC_GET_ROUTES = {
     "/app.css": ("text/css; charset=utf-8", "app.css"),
     "/app.js": ("application/javascript; charset=utf-8", "app.js"),
@@ -26,6 +43,56 @@ STATIC_GET_ROUTES = {
     "/icon-192.png": ("image/png", "icon-192.png"),
     "/icon-512.png": ("image/png", "icon-512.png"),
 }
+
+
+def _json_for_script(value):
+    """Serialize JSON so it cannot terminate or confuse an inline script tag."""
+    text = json.dumps(value)
+    return (
+        text.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _inject_template(template, replacements):
+    """Substitute template placeholders in one pass without rescanning values."""
+    return _TEMPLATE_PLACEHOLDER.sub(
+        lambda match: replacements.get(match.group(0), match.group(0)), template
+    )
+
+
+def _origin_from_url(value):
+    """Return a normalized (scheme, host, port) tuple for an HTTP URL."""
+    try:
+        parsed = urlparse(str(value or ""))
+        scheme = parsed.scheme.lower()
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return None
+    if scheme not in ("http", "https") or not host:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, host, port
+
+
+def _origin_from_host(scheme, host_header):
+    """Return a normalized origin tuple built from a Host header."""
+    try:
+        parsed = urlparse("//" + str(host_header or ""))
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return None
+    if not host:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, host, port
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -40,6 +107,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # pylint: disable=arguments-differ
         """Silence default HTTP access logging."""
 
+    def _send_extra_headers(self):
+        """Send security and per-request response headers."""
+        for name, value in SECURITY_HEADERS:
+            self.send_header(name, value)
+        for name, value in getattr(self, "_extra_headers", []):
+            self.send_header(name, value)
+
     def _send(self, code, content_type, body):
         """Send an HTTP response with headers and body."""
         data = body.encode("utf-8") if isinstance(body, str) else body
@@ -47,8 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        for name, value in getattr(self, "_extra_headers", []):
-            self.send_header(name, value)
+        self._send_extra_headers()
         self.end_headers()
         self.wfile.write(data)
 
@@ -58,8 +131,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
         self.send_header("Cache-Control", "no-store")
-        for name, value in getattr(self, "_extra_headers", []):
-            self.send_header(name, value)
+        self._send_extra_headers()
         self.end_headers()
 
     def _start_auth(self):
@@ -83,6 +155,72 @@ class Handler(BaseHTTPRequestHandler):
         self._extra_headers.append(("WWW-Authenticate", 'Bearer realm="Media Inbox"'))
         self._send(401, "application/json", json.dumps({"error": "Authentication required."}))
         return False
+
+    def _allowed_origins(self):
+        """Return acceptable same-origin tuples for CSRF validation."""
+        if self.auth.enabled:
+            public = _origin_from_url(self.auth.oidc["public_url"])
+            return {public} if public else set()
+        host = self.headers.get("Host") or ""
+        forwarded = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        schemes = (forwarded,) if forwarded in ("http", "https") else ("http", "https")
+        origins = {_origin_from_host(scheme, host) for scheme in schemes}
+        origins.discard(None)
+        return origins
+
+    def _csrf_allowed(self, bearer):
+        """Validate Origin/Sec-Fetch-Site for cookie-authenticated POST requests."""
+        if bearer:
+            return True
+        origin_header = self.headers.get("Origin")
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if origin_header is not None and _origin_from_url(origin_header) not in (
+            self._allowed_origins()
+        ):
+            return False
+        if fetch_site and fetch_site not in ("same-origin", "none"):
+            return False
+        if origin_header is None and not fetch_site:
+            return not self.auth.enabled
+        return True
+
+    def _read_json_object(self):
+        """Read and validate the JSON object request body, or send an error."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except (TypeError, ValueError):
+            self._send(400, "application/json", json.dumps({"error": "Invalid Content-Length."}))
+            return None
+        if length < 0:
+            self._send(400, "application/json", json.dumps({"error": "Invalid Content-Length."}))
+            return None
+        if length > MAX_REQUEST_BODY:
+            self.close_connection = True
+            self._send(413, "application/json", json.dumps({"error": "Request body is too large."}))
+            return None
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, UnicodeDecodeError) as error:
+            self._send(400, "application/json", json.dumps({"error": f"Invalid JSON: {error}"}))
+            return None
+        if not isinstance(body, dict):
+            self._send(
+                400,
+                "application/json",
+                json.dumps({"error": "Request body must be a JSON object."}),
+            )
+            return None
+        return body
+
+    def _handle_logout_post(self):
+        """Clear session cookies and redirect to the provider end-session URL."""
+        target = "/"
+        if self.auth.enabled:
+            token = str((self.session or {}).get("id_token") or "")
+            target = self.auth.logout_url(token)
+        self._extra_headers.append(("Set-Cookie", self.auth.clear_session_cookie()))
+        self._extra_headers.append(("Set-Cookie", self.auth.clear_flow_cookie()))
+        self._redirect(target)
 
     def _handle_auth_get(self, path, parsed):
         """Serve health check and OIDC auth routes."""
@@ -116,13 +254,8 @@ class Handler(BaseHTTPRequestHandler):
             self._extra_headers.append(("Set-Cookie", self.auth.clear_flow_cookie()))
             self._redirect(next_path)
         elif path == "/auth/logout":
-            target = "/"
-            if self.auth.enabled:
-                token = str((self.session or {}).get("id_token") or "")
-                target = self.auth.logout_url(token)
-            self._extra_headers.append(("Set-Cookie", self.auth.clear_session_cookie()))
-            self._extra_headers.append(("Set-Cookie", self.auth.clear_flow_cookie()))
-            self._redirect(target)
+            self._extra_headers.append(("Allow", "POST"))
+            self._send(405, "text/plain; charset=utf-8", "Method not allowed\n")
 
     def _handle_share_get(self, parsed):
         """Handle the PWA share target."""
@@ -160,30 +293,23 @@ class Handler(BaseHTTPRequestHandler):
             for name, item in presets.items()
         ]
         default_presets = dict(self.inbox.config.get("default_presets") or {})
-        page = (
-            STATIC_DIR.joinpath("index.html")
-            .read_text(encoding="utf-8")
-            .replace("__PRESETS_JSON__", json.dumps(preset_list))
-            .replace("__DEFAULT_PRESETS_JSON__", json.dumps(default_presets))
-            .replace("__SITES_JSON__", json.dumps(sites.list_sites()))
-            .replace("__PAGE_SIZE_JSON__", str(int(self.inbox.config.get("page_size", 10))))
-            .replace(
-                "__JOBS_PAGE_SIZE_JSON__",
-                str(int(self.inbox.config.get("jobs_page_size", 10))),
-            )
-            .replace("__APP_VERSION__", __version__)
-            .replace(
-                "__AUTH_JSON__",
-                json.dumps(
-                    {
-                        "enabled": bool(self.auth.enabled),
-                        "username": str((self.session or {}).get("username") or ""),
-                        "name": str((self.session or {}).get("name") or ""),
-                    }
-                ),
-            )
-        )
-        self._send(200, "text/html; charset=utf-8", page)
+        template = STATIC_DIR.joinpath("index.html").read_text(encoding="utf-8")
+        replacements = {
+            "__PRESETS_JSON__": _json_for_script(preset_list),
+            "__DEFAULT_PRESETS_JSON__": _json_for_script(default_presets),
+            "__SITES_JSON__": _json_for_script(sites.list_sites()),
+            "__PAGE_SIZE_JSON__": str(int(self.inbox.config.get("page_size", 10))),
+            "__JOBS_PAGE_SIZE_JSON__": str(int(self.inbox.config.get("jobs_page_size", 10))),
+            "__APP_VERSION__": str(__version__),
+            "__AUTH_JSON__": _json_for_script(
+                {
+                    "enabled": bool(self.auth.enabled),
+                    "username": str((self.session or {}).get("username") or ""),
+                    "name": str((self.session or {}).get("name") or ""),
+                }
+            ),
+        }
+        self._send(200, "text/html; charset=utf-8", _inject_template(template, replacements))
 
     def _handle_api_get(self, path, parsed):
         """Serve authenticated JSON API GET routes."""
@@ -257,6 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         """Handle POST requests for API actions."""
         route = urlparse(self.path).path
         if route not in (
+            "/auth/logout",
             "/api/add",
             "/api/list",
             "/api/list-all",
@@ -284,11 +411,26 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "text/plain", "Not found")
             return
         self._start_auth()
+        bearer = self.auth.bearer_authorized(self.headers)
+        if route == "/auth/logout":
+            if not self._csrf_allowed(bearer):
+                self._send(
+                    403, "application/json", json.dumps({"error": "Cross-origin request rejected."})
+                )
+                return
+            self._handle_logout_post()
+            return
         if not self._authorize_api():
             return
+        if not self._csrf_allowed(bearer):
+            self._send(
+                403, "application/json", json.dumps({"error": "Cross-origin request rejected."})
+            )
+            return
+        body = self._read_json_object()
+        if body is None:
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length) or b"{}")
             if route == "/api/history/retry":
                 result = self.inbox.retry_job(body.get("id", ""))
             elif route == "/api/history/delete":
@@ -362,7 +504,7 @@ class Handler(BaseHTTPRequestHandler):
                     body.get("url", ""), body.get("subfolder", ""), body.get("preset")
                 )
             self._send(200, "application/json", json.dumps(result))
-        except (ValueError, RuntimeError, json.JSONDecodeError) as error:
+        except (ValueError, RuntimeError, TypeError) as error:
             self._send(400, "application/json", json.dumps({"error": str(error)}))
 
 

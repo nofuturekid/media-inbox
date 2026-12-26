@@ -15,7 +15,9 @@ from .config import (
     PRESETS_FILE_NAME,
     normalize_auth,
     normalize_default_presets,
+    normalize_preset_args,
     normalize_subfolder,
+    resolve_contained_path,
     write_presets_file,
 )
 
@@ -138,9 +140,10 @@ class SettingsMixin:
                 name = str(raw_id).strip()
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
                     raise ValueError(f"Invalid base id: {name!r}")
-                raw_path = str(item.get("path") or "").strip()
-                if not raw_path:
+                raw_path_value = item.get("path")
+                if not isinstance(raw_path_value, str) or not raw_path_value.strip():
                     raise ValueError(f"Base folder {name} needs a path.")
+                raw_path = raw_path_value.strip()
                 path = Path(raw_path).expanduser()
                 if not path.is_dir():
                     raise ValueError(f"Base folder {name} must point to an existing directory.")
@@ -196,12 +199,7 @@ class SettingsMixin:
                 if not fmt:
                     raise ValueError(f"Preset {name} needs a format.")
                 item["format"] = fmt
-                item["args"] = []
-                args = preset.get("args")
-                if isinstance(args, str):
-                    args = [line.strip() for line in args.splitlines() if line.strip()]
-                if isinstance(args, list):
-                    item["args"] = [str(arg) for arg in args]
+                item["args"] = normalize_preset_args(preset.get("args"))
                 merge = str(preset.get("merge_output_format") or "").strip()
                 audio_format = str(preset.get("audio_format") or "").strip().lower()
                 audio_quality = str(preset.get("audio_quality") or "").strip()
@@ -242,8 +240,26 @@ class SettingsMixin:
             output_base = next(iter(bases))
         raw_output_path = payload.get("output_path", self.config.get("output_path", ""))
         output_path = normalize_subfolder(raw_output_path)
-        base_root = Path(bases[output_base]["path"])
-        new_output = base_root / output_path if output_path else base_root
+        base_root = Path(bases[output_base]["path"]).resolve()
+        new_output = resolve_contained_path(
+            base_root,
+            output_path,
+            "Output directory must be inside its base folder.",
+        )
+        for name, item in presets.items():
+            preset_base = str(item.get("base") or "").strip()
+            preset_path = str(item.get("path") or "").strip()
+            preset_sub = str(item.get("subfolder") or "").strip()
+            root = Path(bases[preset_base or output_base]["path"]).resolve()
+            parts = []
+            if not preset_base and not preset_path and output_path:
+                parts.append(output_path)
+            parts.extend(part for part in (preset_path, preset_sub) if part)
+            resolve_contained_path(
+                root,
+                "/".join(parts),
+                f"Preset {name} path must stay inside its base folder.",
+            )
         try:
             new_output.mkdir(parents=True, exist_ok=True)
         except OSError as error:

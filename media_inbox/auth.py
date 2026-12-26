@@ -23,18 +23,57 @@ def _b64encode(raw):
 
 def _b64decode(text):
     padded = text + "=" * (-len(text) % 4)
-    return base64.urlsafe_b64decode(padded.encode("ascii"))
+    return base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
 
 
-def _jwt_payload(token):
-    parts = token.split(".")
-    if len(parts) < 2:
-        return {}
+ID_TOKEN_ALGORITHMS = {
+    "RS256": ("sha256", bytes.fromhex("3031300d060960864801650304020105000420")),
+    "RS384": ("sha384", bytes.fromhex("3041300d060960864801650304020205000430")),
+    "RS512": ("sha512", bytes.fromhex("3051300d060960864801650304020305000440")),
+}
+CLOCK_SKEW_SECONDS = 60
+
+
+def _jwt_segments(token):
+    parts = token.split(".") if isinstance(token, str) else []
+    if len(parts) != 3 or not all(parts):
+        raise ValueError("Malformed OIDC ID token.")
     try:
-        data = json.loads(_b64decode(parts[1]).decode("utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (ValueError, UnicodeDecodeError):
-        return {}
+        header = json.loads(_b64decode(parts[0]).decode("utf-8"))
+        claims = json.loads(_b64decode(parts[1]).decode("utf-8"))
+        signature = _b64decode(parts[2])
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ValueError("Malformed OIDC ID token.") from error
+    if not isinstance(header, dict) or not isinstance(claims, dict):
+        raise ValueError("Malformed OIDC ID token.")
+    return parts[0] + "." + parts[1], header, claims, signature
+
+
+def _rsa_pkcs1_verify(modulus, exponent, signing_input, signature, algorithm):
+    hash_name, prefix = ID_TOKEN_ALGORITHMS[algorithm]
+    digest_info = prefix + hashlib.new(hash_name, signing_input).digest()
+    if modulus <= 0 or exponent <= 0:
+        return False
+    size = (modulus.bit_length() + 7) // 8
+    if size < len(digest_info) + 11 or len(signature) != size:
+        return False
+    value = int.from_bytes(signature, "big")
+    if value >= modulus:
+        return False
+    encoded = pow(value, exponent, modulus).to_bytes(size, "big")
+    expected = b"\x00\x01" + b"\xff" * (size - len(digest_info) - 3) + b"\x00" + digest_info
+    return hmac.compare_digest(encoded, expected)
+
+
+def _numeric_claim(claims, name, required):
+    value = claims.get(name)
+    if value is None:
+        if required:
+            raise ValueError(f"OIDC ID token missing {name}.")
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"OIDC ID token has invalid {name}.")
+    return float(value)
 
 
 def parse_cookies(header):
@@ -81,6 +120,7 @@ class AuthManager:
             "api_token": str(raw.get("api_token") or ""),
         }
         self._discovery = None
+        self._jwks = None
 
     @property
     def secure_cookies(self):
@@ -103,6 +143,107 @@ class AuthManager:
             raise ValueError("Invalid OIDC discovery document.")
         self._discovery = data
         return data
+
+    @staticmethod
+    def _parse_jwk(item):
+        if not isinstance(item, dict) or item.get("kty") != "RSA":
+            return None
+        if item.get("use") not in (None, "sig"):
+            return None
+        try:
+            modulus = int.from_bytes(_b64decode(str(item.get("n") or "")), "big")
+            exponent = int.from_bytes(_b64decode(str(item.get("e") or "")), "big")
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if modulus <= 0 or exponent <= 0:
+            return None
+        return {"kid": str(item.get("kid") or ""), "n": modulus, "e": exponent}
+
+    def _jwks_keys(self):
+        """Fetch and cache RSA signing keys from the provider JWKS."""
+        if self._jwks is not None:
+            return self._jwks
+        data = self.discovery()
+        jwks_uri = str(data.get("jwks_uri") or "")
+        if not jwks_uri:
+            raise ValueError("OIDC provider has no JWKS endpoint.")
+        try:
+            request = urllib.request.Request(jwks_uri, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(request, timeout=15) as response:
+                document = json.loads(response.read().decode("utf-8"))
+        except (OSError, ValueError) as error:
+            raise ValueError(f"Cannot load OIDC JWKS: {error}") from error
+        if not isinstance(document, dict) or not isinstance(document.get("keys"), list):
+            raise ValueError("Invalid OIDC JWKS document.")
+        keys = [
+            parsed for item in document["keys"] if (parsed := self._parse_jwk(item)) is not None
+        ]
+        if not keys:
+            raise ValueError("OIDC JWKS contains no usable signing keys.")
+        self._jwks = keys
+        return keys
+
+    def _validate_id_claims(self, claims, expected_nonce):
+        """Validate standard ID token claims and the expected nonce."""
+        issuer = claims.get("iss")
+        if not isinstance(issuer, str) or issuer.rstrip("/") != self.oidc["issuer"].rstrip("/"):
+            raise ValueError("OIDC issuer mismatch.")
+        client_id = self.oidc["client_id"]
+        raw_aud = claims.get("aud")
+        if isinstance(raw_aud, str):
+            audiences = [raw_aud]
+        elif isinstance(raw_aud, list):
+            audiences = [str(item) for item in raw_aud if isinstance(item, str)]
+        else:
+            audiences = []
+        if client_id not in audiences:
+            raise ValueError("OIDC audience mismatch.")
+        azp = claims.get("azp")
+        if (azp is not None and str(azp) != client_id) or (
+            len(audiences) > 1 and str(azp or "") != client_id
+        ):
+            raise ValueError("OIDC authorized party mismatch.")
+        now = time.time()
+        expires = _numeric_claim(claims, "exp", True)
+        issued = _numeric_claim(claims, "iat", True)
+        not_before = _numeric_claim(claims, "nbf", False)
+        if expires <= now - CLOCK_SKEW_SECONDS:
+            raise ValueError("OIDC ID token expired.")
+        if issued > now + CLOCK_SKEW_SECONDS:
+            raise ValueError("OIDC ID token issued in the future.")
+        if not_before is not None and not_before > now + CLOCK_SKEW_SECONDS:
+            raise ValueError("OIDC ID token not valid yet.")
+        nonce = claims.get("nonce")
+        if (
+            not expected_nonce
+            or not isinstance(nonce, str)
+            or not hmac.compare_digest(nonce, expected_nonce)
+        ):
+            raise ValueError("OIDC nonce mismatch.")
+        subject = claims.get("sub")
+        if not isinstance(subject, str) or not subject:
+            raise ValueError("OIDC ID token has no subject.")
+
+    def _verify_id_token(self, token, expected_nonce):
+        """Verify the ID token signature and claims, returning trusted claims."""
+        signing_input, header, claims, signature = _jwt_segments(token)
+        algorithm = str(header.get("alg") or "")
+        if algorithm not in ID_TOKEN_ALGORITHMS:
+            raise ValueError("Unsupported OIDC ID token algorithm.")
+        keys = self._jwks_keys()
+        kid = str(header.get("kid") or "")
+        candidates = [key for key in keys if not kid or key["kid"] == kid]
+        if not candidates:
+            raise ValueError("No matching OIDC signing key.")
+        if not any(
+            _rsa_pkcs1_verify(
+                key["n"], key["e"], signing_input.encode("ascii"), signature, algorithm
+            )
+            for key in candidates
+        ):
+            raise ValueError("Invalid OIDC ID token signature.")
+        self._validate_id_claims(claims, expected_nonce)
+        return claims
 
     def _sign(self, payload):
         raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -174,8 +315,11 @@ class AuthManager:
     @staticmethod
     def sanitize_next(value):
         """Allow only local absolute-path redirect targets."""
-        target = str(value or "").strip()
-        if not target or "\\" in target or "\r" in target or "\n" in target:
+        text = str(value or "")
+        if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
+            return "/"
+        target = text.strip()
+        if not target or "\\" in target:
             return "/"
         if not target.startswith("/") or target.startswith("//"):
             return "/"
@@ -224,11 +368,8 @@ class AuthManager:
         }
         return url, self._flow_cookie(flow)
 
-    def _fetch_userinfo(self, access_token, id_claims, expected_nonce):
+    def _fetch_userinfo(self, access_token, id_claims):
         data = self.discovery()
-        nonce_claim = str(id_claims.get("nonce") or "")
-        if nonce_claim and expected_nonce and nonce_claim != expected_nonce:
-            raise ValueError("OIDC nonce mismatch.")
         endpoint = str(data.get("userinfo_endpoint") or "")
         userinfo = {}
         if endpoint and access_token:
@@ -246,10 +387,11 @@ class AuthManager:
                 raise ValueError(f"OIDC userinfo failed: {error}") from error
         if not isinstance(userinfo, dict):
             userinfo = {}
-        sub = str(userinfo.get("sub") or id_claims.get("sub") or "")
+        sub = str(id_claims.get("sub") or "")
         if not sub:
-            raise ValueError("OIDC response has no subject.")
-        if id_claims.get("sub") and str(id_claims.get("sub")) != sub:
+            raise ValueError("OIDC ID token has no subject.")
+        userinfo_sub = str(userinfo.get("sub") or "")
+        if userinfo_sub and userinfo_sub != sub:
             raise ValueError("OIDC subject mismatch.")
         return userinfo, sub
 
@@ -327,12 +469,11 @@ class AuthManager:
         if not code or not state or state != flow.get("state"):
             raise ValueError("Invalid OIDC state.")
         tokens = self._exchange_code(code, flow)
-        id_claims = _jwt_payload(str(tokens.get("id_token") or ""))
-        userinfo, sub = self._fetch_userinfo(
-            str(tokens.get("access_token") or ""),
-            id_claims,
-            str(flow.get("nonce") or ""),
-        )
+        id_token = str(tokens.get("id_token") or "")
+        if not id_token:
+            raise ValueError("OIDC response has no ID token.")
+        id_claims = self._verify_id_token(id_token, str(flow.get("nonce") or ""))
+        userinfo, sub = self._fetch_userinfo(str(tokens.get("access_token") or ""), id_claims)
         if not self._is_allowed(userinfo, id_claims, sub):
             raise ValueError("Access denied for this account.")
         session = {
@@ -344,7 +485,7 @@ class AuthManager:
                 or sub
             ),
             "name": str(userinfo.get("name") or id_claims.get("name") or ""),
-            "id_token": str(tokens.get("id_token") or ""),
+            "id_token": id_token,
         }
         return session, self.sanitize_next(flow.get("next"))
 
@@ -364,19 +505,26 @@ class AuthManager:
         separator = "&" if "?" in endpoint else "?"
         return endpoint + separator + urlencode(params)
 
+    def bearer_authorized(self, headers):
+        """Return True when the request carries the configured API bearer token."""
+        if not self.enabled:
+            return False
+        auth_header = str(headers.get("Authorization") or "")
+        if not auth_header.lower().startswith("bearer "):
+            return False
+        token = auth_header[7:].strip()
+        return bool(
+            token
+            and self.session["api_token"]
+            and hmac.compare_digest(token, self.session["api_token"])
+        )
+
     def api_authorized(self, headers, cookie_header):
         """Return True when a request may access the API."""
         if not self.enabled:
             return True
-        auth_header = str(headers.get("Authorization") or "")
-        if auth_header.lower().startswith("bearer "):
-            token = auth_header[7:].strip()
-            if (
-                token
-                and self.session["api_token"]
-                and hmac.compare_digest(token, self.session["api_token"])
-            ):
-                return True
+        if self.bearer_authorized(headers):
+            return True
         return self.verify_session(cookie_header) is not None
 
     @staticmethod

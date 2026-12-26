@@ -69,31 +69,91 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
             return
         if not isinstance(data, list):
             return
+        dirty = False
+        seen = set()
         for item in data:
             if not isinstance(item, dict):
                 continue
             job_id = item.get("id")
             url = item.get("url")
+            if not isinstance(job_id, str) or not job_id or job_id in seen:
+                continue
+            if not isinstance(url, str) or not url:
+                continue
+            seen.add(job_id)
             status = item.get("status")
-            if not job_id or not url:
+            if status in ("canceled", "canceling"):
+                self._load_canceled_item(item, job_id)
+                dirty = True
                 continue
             if status == "running":
                 status = "queued"
             if status not in ("queued", "paused"):
                 continue
-            job = {
-                "id": job_id,
-                "url": url,
-                "kind": item.get("kind") or "yt-dlp",
-                "subfolder": item.get("subfolder", ""),
-                "status": status,
-                "progress": 0.0,
-                "message": "Paused" if status == "paused" else "Queued",
-                "path": item.get("path", ""),
-                "created": item.get("created", time.time()),
-            }
-            self.jobs[job_id] = job
+            self.jobs[job_id] = self._load_queue_job(item, job_id, url, status)
             self.order.append(job_id)
+        if dirty:
+            self._save_queue_locked()
+
+    def _load_canceled_item(self, item, job_id):
+        """Move a persisted cancellation into history so it never reruns."""
+        if any(entry.get("id") == job_id for entry in self.history):
+            return
+        canceled = dict(item)
+        canceled["status"] = "canceled"
+        message = item.get("message")
+        canceled["message"] = (
+            "Canceled." if not isinstance(message, str) or message == "Canceling ..." else message
+        )
+        canceled["finished"] = canceled.get("finished") or time.time()
+        self.history.insert(0, canceled)
+        del self.history[1000:]
+        self._save_history_locked()
+
+    @staticmethod
+    def _load_queue_job(item, job_id, url, status):
+        """Build an active job dict from a persisted queue entry."""
+        try:
+            subfolder = normalize_subfolder(item.get("subfolder", ""))
+        except ValueError:
+            subfolder = ""
+        log = item.get("log")
+        log = [str(line) for line in log] if isinstance(log, list) else []
+        try:
+            progress = float(item.get("progress", 0.0))
+        except (TypeError, ValueError):
+            progress = 0.0
+        message = item.get("message")
+        if not isinstance(message, str) or not message.strip():
+            message = "Paused" if status == "paused" else "Queued"
+        kind = item.get("kind")
+        if not isinstance(kind, str) or not kind:
+            kind = "yt-dlp"
+        preset = item.get("preset")
+        if not isinstance(preset, str):
+            preset = ""
+        path = item.get("path")
+        if not isinstance(path, str):
+            path = ""
+        created = item.get("created")
+        if not isinstance(created, (int, float)):
+            created = time.time()
+        job = {
+            "id": job_id,
+            "url": url,
+            "kind": kind,
+            "preset": preset,
+            "subfolder": subfolder,
+            "status": status,
+            "progress": progress,
+            "message": message,
+            "path": path,
+            "log": log,
+            "created": created,
+        }
+        if isinstance(item.get("files"), list):
+            job["files"] = item["files"]
+        return job
 
     def _save_queue_locked(self):
         """Persist the active queue while holding the lock."""
@@ -177,6 +237,19 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
             self._save_queue_locked()
         self.queue.put(job_id)
         return job
+
+    def _has_active_job(self, url, subfolder, preset):
+        """Return whether an active job already matches the destination."""
+        with self.lock:
+            for job in self.jobs.values():
+                if (
+                    job.get("url") == url
+                    and job.get("subfolder", "") == subfolder
+                    and job.get("preset", "") == preset
+                    and job.get("status") in ("queued", "running", "paused")
+                ):
+                    return True
+        return False
 
     # pylint: disable-next=too-many-locals
     def snapshot(self, active_page=1, history_page=1, page_size=10, q=""):
@@ -306,10 +379,31 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
     def add_sxypix_all(self, url, subfolder="", preset=None):
         """Queue every gallery from a sxypix overview."""
         subfolder = normalize_subfolder(subfolder)
+        resolved_preset = self.resolve_preset_id("sxypix", preset)
         data = self.list_sxypix_all(url)
+        queued = 0
+        skipped = 0
         for entry in data["entries"]:
-            self.add(entry["url"], subfolder, preset)
-        return {"queued": len(data["entries"]), "pages": data["pages"], "total": data["total"]}
+            entry_url = entry.get("url") if isinstance(entry, dict) else None
+            if not isinstance(entry_url, str) or not entry_url.strip():
+                skipped += 1
+                continue
+            entry_url = entry_url.strip()
+            if self._has_active_job(entry_url, subfolder, resolved_preset):
+                skipped += 1
+                continue
+            try:
+                self.add(entry_url, subfolder, resolved_preset)
+            except ValueError:
+                skipped += 1
+                continue
+            queued += 1
+        return {
+            "queued": queued,
+            "skipped": skipped,
+            "pages": data["pages"],
+            "total": data["total"],
+        }
 
     def update(self, job_id, **fields):
         """Update a job and finalize it when it reaches a terminal state."""
@@ -432,7 +526,9 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
                 self._save_queue_locked()
                 return dict(job)
             self.canceled.add(job_id)
+            job["status"] = "canceling"
             job["message"] = "Canceling ..."
+            self._save_queue_locked()
         if process and process.poll() is None:
             try:
                 os.killpg(process.pid, signal.SIGCONT)
@@ -583,6 +679,37 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
                 self._worker_count += 1
                 threading.Thread(target=self._worker, daemon=True).start()
 
+    def _claim_next_job_locked(self):
+        """Atomically mark and return the next queued job in queue order."""
+        for job_id in self.order:
+            job = self.jobs.get(job_id)
+            if job and job.get("status") == "queued":
+                job["status"] = "running"
+                job["message"] = "Starting ..."
+                self._save_queue_locked()
+                return job_id
+        return None
+
+    def _run_job(self, job_id, job):
+        """Run one claimed job and record terminal state on failure."""
+        url = job["url"]
+        kind = job["kind"]
+        subfolder = job.get("subfolder", "")
+        preset = job.get("preset", "")
+        try:
+            if kind == "sxypix":
+                self.run_sxypix(job_id, url, subfolder, preset)
+            else:
+                self.run_ytdlp(job_id, url, subfolder, preset)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            with self.lock:
+                canceled = job_id in self.canceled
+                self.canceled.discard(job_id)
+            if canceled:
+                self.update(job_id, status="canceled", message="Canceled.")
+            else:
+                self.update(job_id, status="error", message=str(error) or "Download failed.")
+
     def _worker(self):
         """Process download jobs from the queue concurrently."""
         while True:
@@ -591,31 +718,15 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
                     self._worker_count -= 1
                     return
             try:
-                job_id = self.queue.get(timeout=0.25)
+                self.queue.get(timeout=0.25)
             except queue.Empty:
                 continue
-            with self.lock:
-                job = self.jobs.get(job_id)
-                if not job or job.get("status") != "queued":
-                    self.queue.task_done()
-                    continue
-                url = job["url"]
-                kind = job["kind"]
-                subfolder = job.get("subfolder", "")
-                preset = job.get("preset", "")
-            self.update(job_id, status="running", message="Starting ...")
             try:
-                if kind == "sxypix":
-                    self.run_sxypix(job_id, url, subfolder, preset)
-                else:
-                    self.run_ytdlp(job_id, url, subfolder, preset)
-            except Exception as error:  # pylint: disable=broad-exception-caught
                 with self.lock:
-                    canceled = job_id in self.canceled
-                    self.canceled.discard(job_id)
-                if canceled:
-                    self.update(job_id, status="canceled", message="Canceled.")
-                else:
-                    self.update(job_id, status="error", message=str(error) or "Download failed.")
+                    job_id = self._claim_next_job_locked()
+                    if job_id is None:
+                        continue
+                    job = dict(self.jobs[job_id])
+                self._run_job(job_id, job)
             finally:
                 self.queue.task_done()

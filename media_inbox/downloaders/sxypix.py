@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from ..config import SXYPIX_DL, write_kodi_nfo
-from .common import read_json_file
+from .common import read_json_file, resolve_contained_path
 
 
 class SxypixDownloaderMixin:
@@ -13,6 +13,84 @@ class SxypixDownloaderMixin:
 
     config: dict
     output_dir: Path
+
+    @staticmethod
+    def _sxypix_partials(folder):
+        """Return temporary sxypix image files inside a gallery folder."""
+        folder = Path(folder)
+        if not folder.is_dir():
+            return []
+        return [
+            str(item)
+            for item in sorted(folder.iterdir())
+            if item.is_file() and item.name.endswith(".part")
+        ]
+
+    @staticmethod
+    def _remove_sxypix_partials(folder):
+        """Remove temporary sxypix image files and return the removed paths."""
+        removed = []
+        for item in Path(folder).glob("*.part"):
+            if not item.is_file():
+                continue
+            try:
+                item.unlink()
+            except OSError:
+                continue
+            removed.append(str(item))
+        return removed
+
+    def _finish_sxypix_canceled(self, job_id, path):
+        """Clean partial sxypix files and record the folder for later deletion."""
+        folder = Path(path) if path else None
+        removed = self._remove_sxypix_partials(folder) if folder and folder.is_dir() else []
+        remaining_path = str(folder) if folder and folder.exists() else ""
+        files = [remaining_path] if remaining_path else []
+        if removed:
+            noun = "partial file" if len(removed) == 1 else "partial files"
+            message = f"Canceled; {len(removed)} {noun} removed."
+            self._append_log(
+                job_id,
+                "Removed partial files: " + ", ".join(Path(item).name for item in removed),
+            )
+        else:
+            message = "Canceled."
+        self.update(job_id, status="canceled", message=message, path=remaining_path, files=files)
+
+    def _finish_sxypix_result(self, job_id, url, path, returncode, errors):
+        """Finalize a gallery job after sxypix-dl has exited."""
+        existing = Path(path) if path and Path(path).exists() else None
+        if returncode == 0 and existing and existing.is_dir():
+            try:
+                self.write_sxypix_nfo(str(existing), url)
+            except OSError as error:
+                self._append_log(job_id, f"NFO warning: {error}")
+            self.update(
+                job_id,
+                status="done",
+                progress=1.0,
+                path=str(existing),
+                message=f"Saved to {existing}",
+            )
+            return
+        if returncode != 0:
+            detail = errors[-1] if errors else f"sxypix-dl exited with code {returncode}"
+            message = f"Incomplete download: {detail}"
+        else:
+            detail = errors[-1] if errors else "sxypix-dl did not produce a gallery folder."
+            message = detail
+        if existing:
+            partials = self._sxypix_partials(existing)
+            files = partials if partials else [str(existing)]
+            self.update(
+                job_id,
+                status="error",
+                message=message,
+                path=str(existing),
+                files=files,
+            )
+        else:
+            self.update(job_id, status="error", message=message)
 
     def run_sxypix(self, job_id, url, subfolder="", preset=""):  # pylint: disable=too-many-locals
         """Run sxypix-dl for one gallery job."""
@@ -44,45 +122,25 @@ class SxypixDownloaderMixin:
             self._append_log(job_id, line)
             match = re.match(r"^(.+?)  ->  (.+)  \((\d+) images\)$", line)
             if match:
-                path = match.group(2)
+                contained = resolve_contained_path(target_dir, match.group(2))
+                if contained is not None and (not contained.exists() or contained.is_dir()):
+                    path = str(contained)
                 self.update(job_id, message=f"Downloading: {match.group(1)}")
                 continue
             match = re.search(r"\[(\d+)/(\d+)\] downloaded", line)
             if match:
-                self.update(job_id, progress=int(match.group(1)) / int(match.group(2)))
+                total = int(match.group(2))
+                fraction = int(match.group(1)) / total if total else 0.0
+                self.update(job_id, progress=min(0.99, fraction))
                 continue
             if "ERROR:" in line:
                 errors.append(line.strip())
         canceled = self._finish_process(job_id, process)
         returncode = process.returncode
         if canceled:
-            self.update(job_id, status="canceled", message="Canceled.")
+            self._finish_sxypix_canceled(job_id, path)
             return
-        if path and Path(path).is_dir():
-            try:
-                self.write_sxypix_nfo(path, url)
-            except OSError as error:
-                self._append_log(job_id, f"NFO warning: {error}")
-            if returncode == 0:
-                self.update(
-                    job_id,
-                    status="done",
-                    progress=1.0,
-                    path=path,
-                    message=f"Saved to {path}",
-                )
-            else:
-                note = errors[-1] if errors else "some files failed"
-                self.update(
-                    job_id,
-                    status="done",
-                    progress=1.0,
-                    path=path,
-                    message=f"Saved to {path} (with errors: {note})",
-                )
-        else:
-            detail = errors[-1] if errors else f"sxypix-dl exited with code {returncode}"
-            self.update(job_id, status="error", message=detail)
+        self._finish_sxypix_result(job_id, url, path, returncode, errors)
 
     def write_sxypix_nfo(self, folder, url=""):
         """Write gallery metadata sidecars for a finished gallery."""

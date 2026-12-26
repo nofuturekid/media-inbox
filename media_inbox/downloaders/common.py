@@ -22,6 +22,24 @@ def read_json_file(path):
         return {}
 
 
+def resolve_contained_path(directory, raw):
+    """Resolve raw to a path strictly inside directory, or return None."""
+    text = str(raw).strip().strip('"')
+    if not text:
+        return None
+    try:
+        base = Path(directory).resolve()
+        candidate = Path(text)
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        resolved = candidate.resolve()
+    except (OSError, ValueError):
+        return None
+    if resolved == base or not resolved.is_relative_to(base):
+        return None
+    return resolved
+
+
 class DownloadHelpersMixin:
     """Spawn download processes and clean up temporary/sidecar files."""
 
@@ -40,23 +58,25 @@ class DownloadHelpersMixin:
 
     @staticmethod
     def _temp_prefixes(path):
-        """Return filename prefixes used by yt-dlp for temporary files."""
-        prefixes = [path.name]
+        """Return regex patterns matching yt-dlp temporary files for path."""
+        name = path.name
         stem = path.stem
-        if stem and stem != path.name:
-            prefixes.append(stem)
+        patterns = []
+        if name:
+            patterns.append(re.escape(name) + r"\.(?:part|ytdl)(?:-[^/]+)?$")
+        stems = [stem] if stem else []
         match = re.match(r"^(.*)\.f[0-9A-Za-z_-]+$", stem)
-        if match and match.group(1):
-            prefixes.append(match.group(1))
-        unique = []
-        for prefix in prefixes:
-            if prefix and prefix not in unique:
-                unique.append(prefix)
-        return unique
+        if match and match.group(1) and match.group(1) not in stems:
+            stems.append(match.group(1))
+        for prefix in stems:
+            pattern = re.escape(prefix) + r"\.f[0-9A-Za-z_-]+\.[^./]+\.(?:part|ytdl)(?:-[^/]+)?$"
+            if pattern not in patterns:
+                patterns.append(pattern)
+        return [pattern for pattern in patterns if pattern]
 
     @staticmethod
-    def _partial_glob(directory, prefixes):
-        """Return existing temporary download files matching the prefixes."""
+    def _partial_glob(directory, patterns):
+        """Return existing temporary download files matching the patterns."""
         if not directory.is_dir():
             return []
         found = {}
@@ -64,13 +84,8 @@ class DownloadHelpersMixin:
             if not (item.is_file() or item.is_symlink()):
                 continue
             name = item.name
-            for prefix in prefixes:
-                if not name.startswith(prefix):
-                    continue
-                rest = name[len(prefix) :]
-                if ".part" in rest or ".ytdl" in rest:
-                    found[str(item)] = item
-                    break
+            if any(re.fullmatch(pattern, name) for pattern in patterns):
+                found[str(item)] = item
         return [found[key] for key in sorted(found)]
 
     @classmethod

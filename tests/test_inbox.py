@@ -93,6 +93,321 @@ class QueueTests(InboxTestCase):
             release.set()
             self.assertTrue(wait_until(lambda: len(self.inbox.history) >= 2))
 
+    def test_move_job_reorders_live_worker_execution(self):
+        started = threading.Event()
+        release = threading.Event()
+        executed = []
+
+        def runner(inbox, job_id, url, subfolder="", preset=""):
+            executed.append(url)
+            if url.endswith("=a"):
+                started.set()
+                release.wait(3)
+            inbox.update(job_id, status="done", progress=1.0, message="Saved")
+
+        with mock.patch.object(Inbox, "run_ytdlp", runner):
+            first = self.inbox.add("https://example.test/watch?v=a")
+            self.assertTrue(started.wait(2))
+            second = self.inbox.add("https://example.test/watch?v=b")
+            third = self.inbox.add("https://example.test/watch?v=c")
+            self.inbox.move_job(third["id"], -1)
+            with self.inbox.lock:
+                self.assertEqual(self.inbox.order, [first["id"], third["id"], second["id"]])
+            release.set()
+            self.assertTrue(wait_until(lambda: len(self.inbox.history) >= 3))
+        self.assertEqual(
+            executed,
+            [
+                "https://example.test/watch?v=a",
+                "https://example.test/watch?v=c",
+                "https://example.test/watch?v=b",
+            ],
+        )
+
+    def test_load_queue_preserves_fields_and_duplicate_detection(self):
+        persisted = [
+            {
+                "id": "persisted1",
+                "url": "https://example.test/watch?v=keep",
+                "kind": "yt-dlp",
+                "preset": "audio",
+                "subfolder": "Music",
+                "status": "paused",
+                "progress": 0.42,
+                "message": "Paused at 42%",
+                "path": "/tmp/partial.mp4",
+                "log": ["line one", "line two"],
+                "created": 1234.5,
+            }
+        ]
+        (self.root / "queue.json").write_text(json.dumps(persisted))
+        with mock.patch.object(Inbox, "run_ytdlp", side_effect=AssertionError("must not run")):
+            reloaded = Inbox(
+                self.config,
+                history_file=self.root / "history.json",
+                queue_file=self.root / "queue.json",
+                config_path=self.config_path,
+            )
+        job = reloaded.jobs["persisted1"]
+        self.assertEqual(job["preset"], "audio")
+        self.assertEqual(job["subfolder"], "Music")
+        self.assertEqual(job["progress"], 0.42)
+        self.assertEqual(job["message"], "Paused at 42%")
+        self.assertEqual(job["path"], "/tmp/partial.mp4")
+        self.assertEqual(job["log"], ["line one", "line two"])
+        self.assertEqual(job["created"], 1234.5)
+        duplicate = reloaded.add("https://example.test/watch?v=keep", "Music", "audio")
+        self.assertEqual(duplicate["id"], "persisted1")
+        self.assertEqual(len(reloaded.jobs), 1)
+
+    def test_load_queue_queued_job_uses_persisted_preset_and_subfolder(self):
+        persisted = [
+            {
+                "id": "queued1",
+                "url": "https://example.test/watch?v=restart",
+                "kind": "yt-dlp",
+                "preset": "audio",
+                "subfolder": "Music",
+                "status": "queued",
+                "progress": 0.1,
+                "message": "Queued",
+                "path": "",
+                "log": ["old log"],
+                "created": 42.0,
+            }
+        ]
+        (self.root / "queue.json").write_text(json.dumps(persisted))
+        calls = []
+
+        def runner(inbox, job_id, url, subfolder="", preset=""):
+            calls.append((job_id, url, subfolder, preset))
+            inbox.update(job_id, status="done", progress=1.0, message="Saved")
+
+        with mock.patch.object(Inbox, "run_ytdlp", runner):
+            reloaded = Inbox(
+                self.config,
+                history_file=self.root / "history.json",
+                queue_file=self.root / "queue.json",
+                config_path=self.config_path,
+            )
+            self.assertTrue(wait_until(lambda: len(reloaded.history) >= 1))
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "queued1",
+                    "https://example.test/watch?v=restart",
+                    "Music",
+                    "audio",
+                )
+            ],
+        )
+
+    def test_pause_resume_before_dequeue_does_not_duplicate_execution(self):
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+        calls_lock = threading.Lock()
+
+        def runner(inbox, job_id, url, subfolder="", preset=""):
+            with calls_lock:
+                calls.append(url)
+            if url.endswith("=a"):
+                started.set()
+                release.wait(3)
+            else:
+                time.sleep(0.05)
+            inbox.update(job_id, status="done", progress=1.0, message="Saved")
+
+        with mock.patch.object(Inbox, "run_ytdlp", runner):
+            self.inbox.add("https://example.test/watch?v=a")
+            self.assertTrue(started.wait(2))
+            second = self.inbox.add("https://example.test/watch?v=b")
+            for _ in range(3):
+                self.inbox.pause_job(second["id"])
+                self.inbox.resume_job(second["id"])
+            self.inbox.set_parallel_jobs(4)
+            release.set()
+            self.assertTrue(wait_until(lambda: len(self.inbox.history) >= 2))
+            time.sleep(0.1)
+        self.assertEqual(calls.count("https://example.test/watch?v=b"), 1)
+        self.assertEqual(len(calls), 2)
+
+    def test_cancel_queued_job_never_runs(self):
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def runner(inbox, job_id, url, subfolder="", preset=""):
+            calls.append(url)
+            if url.endswith("=a"):
+                started.set()
+                release.wait(3)
+            inbox.update(job_id, status="done", progress=1.0, message="Saved")
+
+        with mock.patch.object(Inbox, "run_ytdlp", runner):
+            self.inbox.add("https://example.test/watch?v=a")
+            self.assertTrue(started.wait(2))
+            second = self.inbox.add("https://example.test/watch?v=b")
+            self.inbox.pause_job(second["id"])
+            self.inbox.resume_job(second["id"])
+            self.inbox.cancel_job(second["id"])
+            release.set()
+            self.assertTrue(wait_until(lambda: len(self.inbox.history) >= 2))
+            time.sleep(0.1)
+        self.assertEqual(calls, ["https://example.test/watch?v=a"])
+        canceled = next(entry for entry in self.inbox.history if entry["id"] == second["id"])
+        self.assertEqual(canceled["status"], "canceled")
+
+    def test_cancel_running_persists_cancellation_across_reload(self):
+        with self.inbox.lock:
+            self.inbox.jobs["jobr"] = {
+                "id": "jobr",
+                "url": "https://example.test/watch?v=run",
+                "kind": "yt-dlp",
+                "preset": "audio",
+                "subfolder": "Music",
+                "status": "running",
+                "progress": 0.2,
+                "message": "Downloading ...",
+                "path": "",
+                "log": ["working"],
+                "created": time.time(),
+            }
+            self.inbox.order.append("jobr")
+            self.inbox._save_queue_locked()
+        self.inbox.cancel_job("jobr")
+        saved = json.loads((self.root / "queue.json").read_text())
+        self.assertEqual(saved[0]["status"], "canceling")
+        ran = []
+
+        def runner(inbox, job_id, url, subfolder="", preset=""):
+            ran.append(job_id)
+            inbox.update(job_id, status="error", message="must not run")
+
+        with mock.patch.object(Inbox, "run_ytdlp", runner):
+            reloaded = Inbox(
+                self.config,
+                history_file=self.root / "history.json",
+                queue_file=self.root / "queue.json",
+                config_path=self.config_path,
+            )
+            self.assertNotIn("jobr", reloaded.jobs)
+            entry = next((item for item in reloaded.history if item["id"] == "jobr"), None)
+            self.assertIsNotNone(entry)
+            self.assertEqual(entry["status"], "canceled")
+            self.assertFalse(wait_until(lambda: bool(ran), timeout=0.25))
+
+    def test_cancel_paused_process_persists_cancellation_across_reload(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.pid = 424242
+        with self.inbox.lock:
+            self.inbox.jobs["jobp"] = {
+                "id": "jobp",
+                "url": "https://example.test/watch?v=paused",
+                "kind": "yt-dlp",
+                "preset": "video",
+                "subfolder": "",
+                "status": "paused",
+                "progress": 0.3,
+                "message": "Paused",
+                "path": "",
+                "log": [],
+                "created": time.time(),
+            }
+            self.inbox.order.append("jobp")
+            self.inbox.processes["jobp"] = process
+            self.inbox._save_queue_locked()
+        with mock.patch("media_inbox.inbox.os.killpg") as killpg:
+            self.inbox.cancel_job("jobp")
+        self.assertEqual(killpg.call_count, 2)
+        saved = json.loads((self.root / "queue.json").read_text())
+        self.assertEqual(saved[0]["status"], "canceling")
+        ran = []
+
+        def runner(inbox, job_id, url, subfolder="", preset=""):
+            ran.append(job_id)
+
+        with mock.patch.object(Inbox, "run_ytdlp", runner):
+            reloaded = Inbox(
+                self.config,
+                history_file=self.root / "history.json",
+                queue_file=self.root / "queue.json",
+                config_path=self.config_path,
+            )
+            self.assertNotIn("jobp", reloaded.jobs)
+            entry = next((item for item in reloaded.history if item["id"] == "jobp"), None)
+            self.assertIsNotNone(entry)
+            self.assertEqual(entry["status"], "canceled")
+            self.assertFalse(wait_until(lambda: bool(ran), timeout=0.25))
+
+    def test_add_sxypix_all_is_resilient_and_counts_accurately(self):
+        done_file = self.root / "downloads" / "done.webp"
+        done_file.parent.mkdir(parents=True, exist_ok=True)
+        done_file.write_bytes(b"x")
+        url_old = "https://sxypix.com/w/" + "1" * 32
+        url_active = "https://sxypix.com/w/" + "2" * 32
+        url_new = "https://sxypix.com/w/" + "3" * 32
+        with self.inbox.lock:
+            self.inbox.history.append(
+                {
+                    "id": "old",
+                    "url": url_old,
+                    "kind": "sxypix",
+                    "preset": "gallery",
+                    "subfolder": "",
+                    "status": "done",
+                    "path": str(done_file),
+                    "log": [],
+                    "created": time.time(),
+                }
+            )
+            self.inbox._save_history_locked()
+            self.inbox.jobs["active"] = {
+                "id": "active",
+                "url": url_active,
+                "kind": "sxypix",
+                "preset": "gallery",
+                "subfolder": "",
+                "status": "paused",
+                "progress": 0.0,
+                "message": "Paused",
+                "path": "",
+                "log": [],
+                "created": time.time(),
+            }
+            self.inbox.order.append("active")
+        data = {
+            "pages": 2,
+            "total": 3,
+            "entries": [
+                {"url": url_old},
+                {"url": url_active},
+                {"url": url_new},
+            ],
+        }
+        started = threading.Event()
+        release = threading.Event()
+
+        def runner(inbox, job_id, url, subfolder="", preset=""):
+            started.set()
+            release.wait(3)
+            inbox.update(job_id, status="error", message="test")
+
+        with (
+            mock.patch.object(self.inbox, "list_sxypix_all", return_value=data),
+            mock.patch.object(Inbox, "run_sxypix", runner),
+        ):
+            result = self.inbox.add_sxypix_all(url_new, "", "gallery")
+            self.assertEqual(result["queued"], 1)
+            self.assertEqual(result["skipped"], 2)
+            self.assertEqual(result["pages"], 2)
+            self.assertEqual(result["total"], 3)
+            self.assertTrue(started.wait(2))
+            release.set()
+            self.assertTrue(wait_until(lambda: len(self.inbox.history) >= 2))
+
     def test_filter_and_pagination_snapshot(self):
         started = threading.Event()
         release = threading.Event()
@@ -192,7 +507,7 @@ class HistoryTests(InboxTestCase):
             fragment.write_bytes(b"fragment")
             sidecar.write_text("{}")
             process = mock.Mock()
-            process.stdout = io.StringIO(str(main) + "\n")
+            process.stdout = io.StringIO(f"media-inbox-before:{main}\n")
             process.wait.return_value = None
             process.returncode = -15
             process.poll.return_value = None
@@ -239,7 +554,9 @@ class HistoryTests(InboxTestCase):
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_bytes(b"converted")
             process = mock.Mock()
-            process.stdout = io.StringIO(str(source) + "\n[download] 100.0% of 1MiB\n")
+            process.stdout = io.StringIO(
+                f"media-inbox-before:{source}\n[download] 100.0% of 1MiB\n"
+            )
             process.wait.return_value = None
             process.returncode = -15
             process.poll.return_value = None
@@ -274,7 +591,7 @@ class HistoryTests(InboxTestCase):
         self.assertFalse(source.exists())
 
     def test_audio_download_shows_converting_after_download(self):
-        output = self.inbox.output_dir / "clip.mp3"
+        output = self.inbox.output_dir / "Auto" / "clip.mp3"
 
         def fake_popen(cmd, **kwargs):
             self.assertIn("--extract-audio", cmd)
@@ -282,11 +599,10 @@ class HistoryTests(InboxTestCase):
             output.write_bytes(b"mp3")
             process = mock.Mock()
             process.stdout = io.StringIO(
-                str(output.with_suffix(".mp4"))
-                + "\n[download]  50.0% of 1MiB\n"
+                f"media-inbox-before:{output.with_suffix('.mp4')}\n"
+                + "[download]  50.0% of 1MiB\n"
                 + "[download] 100.0% of 1MiB\n"
-                + str(output)
-                + "\n"
+                + f"media-inbox-after:{output}\n"
             )
             process.wait.return_value = 0
             process.returncode = 0
@@ -332,12 +648,12 @@ class HistoryTests(InboxTestCase):
         sidecar = main.with_name("clip.info.json")
 
         def fake_popen(cmd, **kwargs):
-            self.assertIn("before_dl:filename", cmd)
+            self.assertIn("before_dl:media-inbox-before:%(filename)s", cmd)
             partial.parent.mkdir(parents=True, exist_ok=True)
             partial.write_bytes(b"partial")
             sidecar.write_text("{}")
             process = mock.Mock()
-            process.stdout = io.StringIO(str(main) + "\nERROR: network failed\n")
+            process.stdout = io.StringIO(f"media-inbox-before:{main}\nERROR: network failed\n")
             process.wait.return_value = 1
             process.returncode = 1
             process.poll.return_value = 1
@@ -776,6 +1092,80 @@ class FilesystemTests(InboxTestCase):
         self.assertEqual(saved["output_base"], "jail")
         self.assertEqual(saved["output_path"], "Sub/Nested")
         self.assertNotIn("browse_root", saved)
+
+    def test_symlink_escape_rejected_for_relative_destinations(self):
+        base = self.root / "base"
+        base.mkdir()
+        outside = self.root / "outside"
+        outside.mkdir()
+        (base / "link").symlink_to(outside, target_is_directory=True)
+        self.inbox.save_settings(
+            {
+                "bases": {"default": {"label": "Base", "path": str(base)}},
+                "output_base": "default",
+                "output_path": "",
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "inside"):
+            self.inbox.set_output_dir("link/out", base="default")
+        with self.assertRaisesRegex(ValueError, "inside"):
+            self.inbox.set_output_dir("link/out")
+        with self.assertRaisesRegex(ValueError, "inside"):
+            self.inbox.save_settings({"output_path": "link/out"})
+        self.assertFalse((outside / "out").exists())
+        with self.assertRaisesRegex(ValueError, "inside"):
+            self.inbox.save_settings(
+                {
+                    "presets": {
+                        "video": {
+                            "label": "V",
+                            "kind": "video",
+                            "format": "best",
+                            "base": "default",
+                            "path": "link",
+                        }
+                    }
+                }
+            )
+        with self.assertRaisesRegex(ValueError, "inside"):
+            self.inbox._preset_base_dir({"base": "default", "path": "link"})
+        with self.assertRaisesRegex(ValueError, "inside"):
+            self.inbox.gallery_target(
+                {"kind": "gallery", "base": "default", "path": ""}, "link/out"
+            )
+        self.inbox.config["output_path"] = "link"
+        with self.assertRaisesRegex(ValueError, "inside"):
+            self.inbox._global_output_dir()
+
+    def test_non_string_path_values_raise_value_error(self):
+        base = self.root / "downloads"
+        self.inbox.save_settings(
+            {
+                "bases": {"default": {"label": "D", "path": str(base)}},
+                "output_base": "default",
+                "output_path": "",
+            }
+        )
+        for bad in (123, ["x"], {"a": "b"}):
+            with self.assertRaises(ValueError):
+                self.inbox.make_dir(str(base), bad, base="default")
+            with self.assertRaises(ValueError):
+                self.inbox.make_dir(bad, "New", base="default")
+            with self.assertRaises(ValueError):
+                self.inbox.browse_dirs(bad, base="default")
+            with self.assertRaises(ValueError):
+                self.inbox.set_output_dir(bad)
+            with self.assertRaises(ValueError):
+                self.inbox.set_output_dir("Sub", base=bad)
+            with self.assertRaises(ValueError):
+                self.inbox.save_settings({"output_path": bad})
+
+    def test_make_dir_with_long_utf8_name(self):
+        base = self.root / "downloads"
+        created = self.inbox.make_dir(str(base), "漢" * 200, base="default")
+        target = Path(created["path"])
+        self.assertTrue(target.is_dir())
+        self.assertLessEqual(len(target.name.encode("utf-8")), 255)
 
     def test_presets_resolve_against_bases_and_follow_base_move(self):
         old = self.root / "old"

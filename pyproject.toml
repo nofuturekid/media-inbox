@@ -9,15 +9,20 @@ description = "Local web inbox for gallery, video and audio downloads"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
+dependencies = [
+    "yt-dlp[default,curl-cffi]",
+    "Pillow",
+]
 
 [project.scripts]
 media-inbox = "media_inbox.web:main"
 
 [tool.setuptools.packages.find]
-include = ["media_inbox*"]
+include = ["media_inbox*", "yt_dlp_plugins*"]
 
 [tool.setuptools.package-data]
 media_inbox = ["static/*"]
+"yt_dlp_plugins.postprocessor" = ["clean_names.py"]
 
 [tool.setuptools.dynamic]
 version = {attr = "media_inbox.__version__"}

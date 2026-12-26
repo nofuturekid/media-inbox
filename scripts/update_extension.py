@@ -19,6 +19,37 @@ from pathlib import Path
 REPO = "nofuturekid/media-inbox"
 
 
+def _remove_path(path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def _install_directory(source, target):
+    """Replace target with source via a same-filesystem staging directory."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.new-", dir=target.parent))
+    backup = None
+    try:
+        shutil.copytree(source, staging, dirs_exist_ok=True)
+        if target.exists() or target.is_symlink():
+            suffix = staging.name.rsplit(".new-", 1)[-1]
+            backup = target.parent / f".{target.name}.old-{suffix}"
+            os.replace(target, backup)
+        try:
+            os.replace(staging, target)
+        except OSError:
+            if backup is not None:
+                os.replace(backup, target)
+            raise
+        if backup is not None:
+            _remove_path(backup)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def main():
     """Download and install the selected browser extension."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -50,16 +81,14 @@ def main():
             print(f"Error: archive has no {args.browser}/ directory.", file=sys.stderr)
             return 1
         target = args.dest / args.browser
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.move(str(source), str(target))
+        _install_directory(source, target)
     print(f"Installed in {target}")
     if args.browser == "chrome":
         print("Open chrome://extensions and click Reload (or Load unpacked for the first install).")
     else:
         print(
-            "Open about:debugging#/runtime/this-firefox and reload the temporary add-on (or Load Temporary Add-on for the first install)."
+            "Open about:debugging#/runtime/this-firefox and reload the temporary add-on "
+            "(or Load Temporary Add-on for the first install)."
         )
     return 0
 

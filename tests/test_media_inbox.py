@@ -37,11 +37,13 @@ class ConfigTests(unittest.TestCase):
 
     def test_load_config_migrates_old_config(self):
         with tempfile.TemporaryDirectory() as tmp:
+            output_dir = Path(tmp) / "media"
+            output_dir.mkdir()
             path = Path(tmp) / "config.json"
             path.write_text(
                 json.dumps(
                     {
-                        "output_dir": tmp,
+                        "output_dir": str(output_dir),
                         "yt_dlp_format": "bestvideo+bestaudio",
                     }
                 )
@@ -52,7 +54,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg["presets"]["video"]["merge_output_format"], "mp4")
             self.assertIn(cfg["output_base"], cfg["bases"])
             base_path = Path(cfg["bases"][cfg["output_base"]]["path"])
-            self.assertEqual(base_path / cfg["output_path"], Path(tmp).resolve())
+            self.assertEqual(base_path / cfg["output_path"], output_dir.resolve())
             self.assertEqual(cfg["config_version"], CONFIG_VERSION)
             self.assertNotIn("output_dir", cfg)
             self.assertNotIn("browse_root", cfg)
@@ -230,6 +232,16 @@ class ConfigTests(unittest.TestCase):
         self.assertGreater(len(cleaned_long), 140)
         self.assertTrue(cleaned_long.startswith("Clean Clean"))
 
+    def test_clean_names_are_utf8_byte_safe_and_keep_extension(self):
+        cleaned = clean_name("漢" * 200)
+        self.assertTrue(cleaned)
+        self.assertLessEqual(len(cleaned.encode("utf-8")), 255)
+        self.assertTrue(cleaned.startswith("漢"))
+        with_extension = clean_name("漢" * 200 + ".mp4")
+        self.assertLessEqual(len(with_extension.encode("utf-8")), 255)
+        self.assertTrue(with_extension.endswith(".mp4"))
+        self.assertGreater(len(with_extension[:-4]), 0)
+
     def test_sxypix_sanitize_uses_clean_name(self):
         from media_inbox.sites.sxypix_dl import sanitize
 
@@ -250,6 +262,172 @@ class ConfigTests(unittest.TestCase):
             normalize_subfolder("a/../b")
         with self.assertRaisesRegex(ValueError, "Invalid folder name"):
             normalize_subfolder("???")
+        self.assertEqual(normalize_subfolder(None), "")
+        for bad in (123, ["Auto"], {"path": "Auto"}):
+            with self.assertRaises(ValueError):
+                normalize_subfolder(bad)
+
+    def test_load_config_fails_loud_on_invalid_paths_and_bases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base"
+            base.mkdir()
+            path = Path(tmp) / "config.json"
+
+            def write_config(overrides):
+                data = {
+                    "bases": {"default": {"label": "Downloads", "path": str(base)}},
+                    "output_base": "default",
+                    "output_path": "",
+                    "config_version": CONFIG_VERSION,
+                }
+                data.update(overrides)
+                path.write_text(json.dumps(data))
+                return path
+
+            with self.assertRaises(ValueError):
+                load_config(write_config({"output_path": "../outside"}))
+            with self.assertRaisesRegex(ValueError, "Unknown default base folder"):
+                load_config(write_config({"output_base": "missing"}))
+            cfg = load_config(write_config({"output_path": 123}))
+            self.assertEqual(cfg["output_path"], "")
+
+            presets_path = Path(tmp) / "presets.json"
+            presets_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": PRESETS_SCHEMA_VERSION,
+                        "default_presets": {"video": "v"},
+                        "presets": {
+                            "v": {
+                                "label": "V",
+                                "kind": "video",
+                                "format": "best",
+                                "base": "missing",
+                            }
+                        },
+                    }
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "unknown base folder"):
+                load_config(write_config({"output_path": ""}))
+
+            presets_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": PRESETS_SCHEMA_VERSION,
+                        "default_presets": {"video": "v"},
+                        "presets": {
+                            "v": {
+                                "label": "V",
+                                "kind": "video",
+                                "format": "best",
+                                "base": "default",
+                                "path": "../escape",
+                            }
+                        },
+                    }
+                )
+            )
+            with self.assertRaises(ValueError):
+                load_config(write_config({"output_path": ""}))
+
+            presets_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": PRESETS_SCHEMA_VERSION,
+                        "default_presets": {"video": "v"},
+                        "presets": {
+                            "v": {
+                                "label": "V",
+                                "kind": "video",
+                                "format": "best",
+                                "base": "default",
+                                "path": 123,
+                                "subfolder": ["bad"],
+                            }
+                        },
+                    }
+                )
+            )
+            cfg = load_config(write_config({"output_path": ""}))
+            self.assertEqual(cfg["presets"]["v"]["path"], "")
+            self.assertNotIn("subfolder", cfg["presets"]["v"])
+
+    def test_load_config_rejects_invalid_base_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base"
+            base.mkdir()
+            path = Path(tmp) / "config.json"
+
+            def write_config(bases):
+                path.write_text(
+                    json.dumps(
+                        {
+                            "bases": bases,
+                            "output_base": "default",
+                            "output_path": "",
+                            "config_version": CONFIG_VERSION,
+                        }
+                    )
+                )
+                return path
+
+            with self.assertRaisesRegex(ValueError, "string path"):
+                load_config(write_config({"default": {"label": "D", "path": 123}}))
+            with self.assertRaisesRegex(ValueError, "Invalid base folder id"):
+                load_config(write_config({"bad id": {"label": "D", "path": str(base)}}))
+            with self.assertRaisesRegex(ValueError, "JSON object"):
+                load_config(write_config([]))
+            with self.assertRaisesRegex(ValueError, "valid base folder"):
+                load_config(write_config({}))
+
+    def test_load_config_normalizes_preset_args(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base"
+            base.mkdir()
+            path = Path(tmp) / "config.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "bases": {"default": {"label": "Downloads", "path": str(base)}},
+                        "output_base": "default",
+                        "output_path": "",
+                        "config_version": CONFIG_VERSION,
+                    }
+                )
+            )
+            (Path(tmp) / "presets.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": PRESETS_SCHEMA_VERSION,
+                        "default_presets": {"video": "v", "audio": "a"},
+                        "presets": {
+                            "v": {
+                                "label": "V",
+                                "kind": "video",
+                                "format": "best",
+                                "args": "--no-mtime\n\n  --embed-metadata  ",
+                            },
+                            "a": {
+                                "label": "A",
+                                "kind": "audio",
+                                "format": "bestaudio/best",
+                                "args": 123,
+                            },
+                            "l": {
+                                "label": "L",
+                                "kind": "video",
+                                "format": "best",
+                                "args": [1, "--x"],
+                            },
+                        },
+                    }
+                )
+            )
+            cfg = load_config(path)
+            self.assertEqual(cfg["presets"]["v"]["args"], ["--no-mtime", "--embed-metadata"])
+            self.assertEqual(cfg["presets"]["a"]["args"], [])
+            self.assertEqual(cfg["presets"]["l"]["args"], ["1", "--x"])
 
     def test_write_kodi_nfo(self):
         with tempfile.TemporaryDirectory() as tmp:

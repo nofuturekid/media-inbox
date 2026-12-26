@@ -27,6 +27,17 @@ def check_url(url):
     return url
 
 
+def _unpack_listing(result):
+    """Unpack a fetch_listing result, including its page size when provided."""
+    values = list(result)
+    if len(values) >= 6:
+        entries, site_page, pages, total, title, gpp = values[:6]
+    else:
+        entries, site_page, pages, total, title = values[:5]
+        gpp = 36
+    return entries, site_page, pages, total, title, max(1, int(gpp))
+
+
 # pylint: disable-next=too-many-locals
 def list_sxypix(url, page=None, page_size=None, default_page_size=10):
     """Return one page of a sxypix overview with thumbnails."""
@@ -37,10 +48,9 @@ def list_sxypix(url, page=None, page_size=None, default_page_size=10):
         raw_size = int(raw_size)
     except (TypeError, ValueError):
         raw_size = 10
-    site_gpp = 36
     try:
-        first_entries, site_page, _site_pages, total, title = module.fetch_listing(
-            url, with_thumbs=True
+        first_entries, site_page, _site_pages, total, title, site_gpp = _unpack_listing(
+            module.fetch_listing(url, with_thumbs=True)
         )
     except Exception as error:
         raise ValueError(str(error)) from error
@@ -97,7 +107,9 @@ def list_sxypix_all(url):
     url = check_url(url)
     module = _load_sxypix()
     try:
-        entries, _page, pages, total, title = module.fetch_listing(url, 1, with_thumbs=True)
+        entries, _page, pages, total, title, _gpp = _unpack_listing(
+            module.fetch_listing(url, 1, with_thumbs=True)
+        )
     except Exception as error:
         raise ValueError(str(error)) from error
     by_id = {}
@@ -105,7 +117,9 @@ def list_sxypix_all(url):
         by_id[item["id"]] = item
     for number in range(2, pages + 1):
         try:
-            entries, _, _, _, _ = module.fetch_listing(url, number, with_thumbs=True)
+            entries, _, _, _, _, _gpp = _unpack_listing(
+                module.fetch_listing(url, number, with_thumbs=True)
+            )
         except Exception as error:
             raise ValueError(f"Page {number}: {error}") from error
         for item in entries:

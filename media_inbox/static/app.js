@@ -79,7 +79,12 @@ if (window.__AUTH__ && window.__AUTH__.enabled) {
   logoutButton.hidden = false;
   logoutButton.title = "Sign out " + fullName;
   logoutButton.onclick = () => {
-    window.location.href = "/auth/logout";
+    const logoutForm = document.createElement("form");
+    logoutForm.method = "POST";
+    logoutForm.action = "/auth/logout";
+    logoutForm.hidden = true;
+    document.body.append(logoutForm);
+    logoutForm.submit();
   };
 }
 const form = $("form"), input = $("url"), statusEl = $("status");
@@ -303,11 +308,33 @@ let pickerUrl = "";
 let pickerBaseData = null;
 let pickerAllData = null;
 let pickerFilterSeq = 0;
+let pickerListSeq = 0;
+let pickerAllSeq = 0;
+let pickerResolveSeq = 0;
+let pickerContext = 0;
 let pickerFilteredState = null;
 let pickerFilterTimer = null;
 let pickerSingle = false;
 let currentPageSize = pageSizeValue(window.__PAGE_SIZE__);
 const selectedUrls = new Set();
+
+function invalidatePickerAsync() {
+  pickerContext += 1;
+  pickerListSeq += 1;
+  pickerAllSeq += 1;
+  pickerFilterSeq += 1;
+  pickerResolveSeq += 1;
+  clearTimeout(pickerFilterTimer);
+  pickerFilterTimer = null;
+  pickerFilteredState = null;
+  picker.classList.remove("filtering");
+}
+
+function closePicker() {
+  picker.hidden = true;
+  picker.classList.remove("loading", "filtering");
+  invalidatePickerAsync();
+}
 
 function showError(error) {
   statusEl.textContent = "Error: " + error.message;
@@ -368,15 +395,20 @@ function initPickerControls(url, preferredPreset, preferredSubfolder) {
 }
 
 async function listSxypix(url, page) {
-  pickerFilteredState = null;
   if (url) {
+    invalidatePickerAsync();
     pickerUrl = url;
     selectedUrls.clear();
     pickerBaseData = null;
     pickerAllData = null;
     $("pick-filter").value = "";
     initPickerControls(url, presetSelect.value, subfolderInput.value.trim());
+  } else {
+    pickerFilteredState = null;
   }
+  const context = pickerContext;
+  const requestedUrl = pickerUrl;
+  const seq = ++pickerListSeq;
   const firstLoad = picker.hidden;
   if (firstLoad) {
     statusEl.textContent = "Loading gallery list ...";
@@ -386,7 +418,7 @@ async function listSxypix(url, page) {
     $("pick-status").textContent = page ? "Loading page " + page + " ..." : "Loading ...";
   }
   try {
-    const body = { url: pickerUrl };
+    const body = { url: requestedUrl };
     if (page) body.page = page;
     if (currentPageSize !== null && currentPageSize !== undefined) {
       body.page_size = currentPageSize;
@@ -397,6 +429,8 @@ async function listSxypix(url, page) {
       body: JSON.stringify(body),
     });
     const data = await response.json();
+    if (context !== pickerContext || seq !== pickerListSeq ||
+        requestedUrl !== pickerUrl) return;
     if (!response.ok) throw new Error(data.error || response.statusText);
     statusEl.textContent = "";
     picker.classList.remove("loading");
@@ -404,6 +438,7 @@ async function listSxypix(url, page) {
     renderPicker(data);
     $("picker-entries").scrollTop = 0;
   } catch (error) {
+    if (context !== pickerContext || seq !== pickerListSeq) return;
     picker.classList.remove("loading");
     if (firstLoad) statusEl.textContent = "";
     $("pick-status").textContent = "";
@@ -546,15 +581,20 @@ function renderPicker(data) {
       updateSelection();
       return;
     }
+    const context = pickerContext;
+    const requestedUrl = pickerUrl;
+    const seq = ++pickerAllSeq;
     picker.classList.add("loading");
     $("pick-status").textContent = "Loading all galleries ...";
     try {
       const response = await fetch("/api/list-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: pickerUrl }),
+        body: JSON.stringify({ url: requestedUrl }),
       });
       const result = await response.json();
+      if (context !== pickerContext || seq !== pickerAllSeq ||
+          requestedUrl !== pickerUrl || picker.hidden) return;
       if (!response.ok) throw new Error(result.error || response.statusText);
       for (const entry of result.entries) selectedUrls.add(entry.url);
       for (const box of entries.querySelectorAll(".gallery-row input")) {
@@ -563,20 +603,23 @@ function renderPicker(data) {
       $("pick-status").textContent =
         "Selected " + selectedUrls.size + " galleries across " + result.pages + " page(s).";
     } catch (error) {
+      if (context !== pickerContext || seq !== pickerAllSeq) return;
       $("pick-status").textContent = "";
       showError(error);
     } finally {
-      picker.classList.remove("loading");
-      updateSelection();
+      if (context === pickerContext && seq === pickerAllSeq) {
+        picker.classList.remove("loading");
+        updateSelection();
+      }
     }
   };
-  $("pick-clear").onclick = () => { picker.hidden = true; };
+  $("pick-clear").onclick = closePicker;
   $("pick-download").onclick = async () => {
     const urls = [...selectedUrls];
     if (!urls.length) return;
     const subfolder = $("pick-subfolder").value.trim();
     const preset = $("pick-preset").value;
-    picker.hidden = true;
+    closePicker();
     let queued = 0, skipped = 0;
     for (const url of urls) {
       if (await add(url, subfolder, preset)) queued += 1;
@@ -598,7 +641,7 @@ function onPickerFilterInput() {
 
 function renderFilteredPage(page) {
   const state = pickerFilteredState;
-  if (!state) return;
+  if (!state || picker.hidden || pickerSingle) return;
   const totalMatches = state.matches.length;
   const pageSize = currentPageSize && currentPageSize > 0
     ? currentPageSize
@@ -691,15 +734,18 @@ function setPickerFilterStatus(text, active) {
 
 async function applyPickerFilter(query) {
   if (!pickerUrl || picker.hidden) return;
+  const context = pickerContext;
+  const requestedUrl = pickerUrl;
   const seq = ++pickerFilterSeq;
   if (!query) {
+    if (context !== pickerContext) return;
     pickerFilteredState = null;
     picker.classList.remove("filtering");
     setPickerFilterStatus("", false);
     if (pickerBaseData) listSxypix(null, pickerBaseData.page || 1);
     return;
   }
-  const needsLoad = !pickerAllData || pickerAllData.url !== pickerUrl;
+  const needsLoad = !pickerAllData || pickerAllData.url !== requestedUrl;
   if (needsLoad) {
     picker.classList.add("filtering");
     setPickerFilterStatus("Loading all entries for filtering ...", true);
@@ -709,16 +755,19 @@ async function applyPickerFilter(query) {
       const response = await fetch("/api/list-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: pickerUrl }),
+        body: JSON.stringify({ url: requestedUrl }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || response.statusText);
-      if (seq !== pickerFilterSeq) return;
-      pickerAllData = { ...result, url: pickerUrl };
+      if (seq !== pickerFilterSeq || context !== pickerContext ||
+          requestedUrl !== pickerUrl || picker.hidden) return;
+      pickerAllData = { ...result, url: requestedUrl };
     }
+    if (!pickerAllData || pickerAllData.url !== requestedUrl) return;
     const allEntries = pickerAllData.entries || [];
     const matches = allEntries.filter((entry) => filterEntryMatches(entry, query));
-    if (seq !== pickerFilterSeq) return;
+    if (seq !== pickerFilterSeq || context !== pickerContext ||
+        requestedUrl !== pickerUrl || picker.hidden) return;
     pickerFilteredState = {
       query,
       matches,
@@ -728,12 +777,15 @@ async function applyPickerFilter(query) {
     setPickerFilterStatus("", false);
     renderFilteredPage(1);
   } catch (error) {
-    if (seq === pickerFilterSeq) {
+    if (seq === pickerFilterSeq && context === pickerContext &&
+        requestedUrl === pickerUrl) {
       setPickerFilterStatus("", false);
       showError(error);
     }
   } finally {
-    if (seq === pickerFilterSeq) picker.classList.remove("filtering");
+    if (seq === pickerFilterSeq && context === pickerContext) {
+      picker.classList.remove("filtering");
+    }
   }
 }
 
@@ -747,12 +799,12 @@ function updateSelection() {
 }
 
 function openSinglePicker(url, presetGroup) {
+  invalidatePickerAsync();
   pickerUrl = url;
   selectedUrls.clear();
   selectedUrls.add(url);
   pickerBaseData = null;
   pickerAllData = null;
-  pickerFilteredState = null;
   $("pick-filter").value = "";
   initPickerControls(url, "", subfolderInput.value.trim());
   picker.classList.remove("loading");
@@ -772,6 +824,9 @@ function openSinglePicker(url, presetGroup) {
 }
 
 async function resolveUrl(url) {
+  invalidatePickerAsync();
+  const seq = ++pickerResolveSeq;
+  const context = pickerContext;
   statusEl.textContent = "Checking URL ...";
   statusEl.className = "hint";
   try {
@@ -781,9 +836,11 @@ async function resolveUrl(url) {
       body: JSON.stringify({ url, page_size: currentPageSize }),
     });
     const data = await response.json();
+    if (seq !== pickerResolveSeq || context !== pickerContext) return false;
     if (!response.ok) throw new Error(data.error || response.statusText);
     statusEl.textContent = "";
     if (data.kind === "list") {
+      invalidatePickerAsync();
       pickerUrl = url;
       selectedUrls.clear();
       pickerBaseData = data;
@@ -799,6 +856,7 @@ async function resolveUrl(url) {
     if (!presetSelect.value) return openSinglePicker(url, "ytdlp");
     return add(url);
   } catch (error) {
+    if (seq !== pickerResolveSeq || context !== pickerContext) return false;
     statusEl.textContent = "";
     showError(error);
     return false;
@@ -1278,17 +1336,22 @@ function renderListPager(container, data, pageKey, onPage) {
   );
 }
 
+let refreshSeq = 0;
+
 async function refresh() {
+  const seq = ++refreshSeq;
   try {
     const query = "active_page=" + activePage + "&history_page=" + historyPage +
       "&page_size=" + jobsPageSize + "&q=" + encodeURIComponent(jobFilter);
     const response = await fetch("/api/jobs?" + query);
+    if (seq !== refreshSeq) return;
     if (response.status === 401) {
       window.location.href = "/auth/login?next=" +
         encodeURIComponent(location.pathname + location.search);
       return;
     }
     const data = await response.json();
+    if (seq !== refreshSeq) return;
     activePage = data.active_page || 1;
     historyPage = data.history_page || 1;
     if (data.page_size != null && data.page_size !== jobsPageSize) {
@@ -1332,7 +1395,9 @@ async function refresh() {
       refresh();
     });
   } catch (error) {
-    statusEl.textContent = "Server unreachable: " + error.message;
+    if (seq === refreshSeq) {
+      statusEl.textContent = "Server unreachable: " + error.message;
+    }
   }
 }
 
@@ -2867,9 +2932,7 @@ if (given) {
   if (givenPreset && [...presetSelect.options].some((option) => option.value === givenPreset)) {
     presetSelect.value = givenPreset;
   }
-  input.value = "";
   history.replaceState(null, "", location.pathname);
-  submitUrl(given);
 } else if (givenPreset) {
   renderPresets();
   if ([...presetSelect.options].some((option) => option.value === givenPreset)) {

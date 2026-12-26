@@ -1,3 +1,4 @@
+import socket
 import unittest
 from unittest import mock
 
@@ -128,7 +129,11 @@ class VideoSiteTests(unittest.TestCase):
     def test_probe_ytdlp_parses_playlist(self):
         output = '{"_type":"playlist","title":"My List","entries":[{"title":"One","url":"https://example.test/video/1"},{"title":"Two","url":"https://example.test/video/2"}]}'
         fake = mock.Mock(returncode=0, stdout=output)
-        with mock.patch("subprocess.run", return_value=fake):
+        records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        with (
+            mock.patch("subprocess.run", return_value=fake),
+            mock.patch.object(yt_dlp.socket, "getaddrinfo", return_value=records),
+        ):
             result = yt_dlp.probe_ytdlp("https://example.test/playlist")
         self.assertEqual(result["kind"], "list")
         self.assertEqual(result["title"], "My List")
@@ -136,6 +141,101 @@ class VideoSiteTests(unittest.TestCase):
             [e["url"] for e in result["entries"]],
             ["https://example.test/video/1", "https://example.test/video/2"],
         )
+
+    def test_blocks_private_loopback_link_local_and_reserved_urls(self):
+        blocked = [
+            "http://127.0.0.1/video/1",
+            "http://10.0.0.1/video/1",
+            "http://169.254.169.254/latest/meta-data",
+            "http://192.168.1.10/video/1",
+            "http://172.16.0.1/video/1",
+            "http://100.64.0.1/video/1",
+            "http://0.0.0.0/video/1",
+            "http://224.0.0.1/video/1",
+            "http://192.0.2.1/video/1",
+            "http://[::1]/video/1",
+            "http://[fc00::1]/video/1",
+            "http://[fe80::1]/video/1",
+            "http://[::ffff:127.0.0.1]/video/1",
+            "file:///etc/passwd",
+            "ftp://example.test/video/1",
+            "gopher://example.test/video/1",
+        ]
+        for url in blocked:
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    yt_dlp.validate_public_url(url)
+                with self.assertRaises(ValueError):
+                    yt_dlp.video_list(url)
+
+    def test_blocks_hostname_resolving_to_private_address(self):
+        records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))]
+        with (
+            mock.patch.object(yt_dlp.socket, "getaddrinfo", return_value=records),
+            mock.patch.object(yt_dlp, "probe_ytdlp") as probe,
+            mock.patch.object(yt_dlp, "fetch_page") as fetch,
+            self.assertRaises(ValueError),
+        ):
+            yt_dlp.video_list("https://internal.example/video/1")
+        probe.assert_not_called()
+        fetch.assert_not_called()
+
+    def test_blocks_mixed_public_and_private_dns_answers(self):
+        records = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443)),
+        ]
+        with (
+            mock.patch.object(yt_dlp.socket, "getaddrinfo", return_value=records),
+            self.assertRaises(ValueError),
+        ):
+            yt_dlp.validate_public_url("https://mixed.example/page")
+
+    def test_dns_errors_become_value_error(self):
+        with (
+            mock.patch.object(yt_dlp.socket, "getaddrinfo", side_effect=OSError("no dns")),
+            self.assertRaises(ValueError),
+        ):
+            yt_dlp.validate_public_url("https://unresolved.example/page")
+
+    def test_public_host_and_literal_ip_are_allowed(self):
+        records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        with mock.patch.object(yt_dlp.socket, "getaddrinfo", return_value=records) as lookup:
+            self.assertEqual(
+                yt_dlp.validate_public_url("https://example.test/watch?v=1"),
+                "https://example.test/watch?v=1",
+            )
+        lookup.assert_called()
+        self.assertEqual(
+            yt_dlp.validate_public_url("https://93.184.216.34/video/1"),
+            "https://93.184.216.34/video/1",
+        )
+
+    def test_redirect_handler_rejects_loopback_target(self):
+        handler = yt_dlp._SafeRedirectHandler()
+        request = yt_dlp.urllib.request.Request("https://public.example/page")
+        with self.assertRaises(ValueError):
+            handler.redirect_request(request, None, 302, "Found", {}, "http://127.0.0.1/admin")
+        records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        with (
+            mock.patch.object(
+                yt_dlp.urllib.request.HTTPRedirectHandler, "redirect_request", return_value="ok"
+            ) as parent,
+            mock.patch.object(yt_dlp.socket, "getaddrinfo", return_value=records),
+        ):
+            result = handler.redirect_request(
+                request, None, 302, "Found", {}, "https://public.example/next"
+            )
+        self.assertEqual(result, "ok")
+        parent.assert_called_once()
+
+    def test_fetch_page_validates_initial_url_before_opening(self):
+        with (
+            mock.patch.object(yt_dlp.urllib.request, "build_opener") as opener,
+            self.assertRaises(ValueError),
+        ):
+            yt_dlp.fetch_page("http://127.0.0.1/secret")
+        opener.assert_not_called()
 
 
 class SxypixSiteTests(unittest.TestCase):
@@ -150,7 +250,7 @@ class SxypixSiteTests(unittest.TestCase):
             def fetch_listing(url, page_num=None, with_thumbs=False):
                 page = page_num or 1
                 start = (page - 1) * 36
-                return template[start : start + 36], page, 2, 40, "Overview"
+                return template[start : start + 36], page, 2, 40, "Overview", 36
 
         return Fake
 
@@ -181,6 +281,35 @@ class SxypixSiteTests(unittest.TestCase):
         self.assertEqual(result["pages"], 2)
         self.assertEqual(len(result["entries"]), 40)
         self.assertEqual(result["entries"][-1]["title"], "Gallery 40")
+
+    def test_list_sxypix_uses_actual_returned_gpp(self):
+        template = [
+            {"id": f"{i:032x}", "title": f"Gallery {i}", "thumb": f"https://thumb/{i}.jpg"}
+            for i in range(1, 51)
+        ]
+
+        class Fake:
+            @staticmethod
+            def fetch_listing(url, page_num=None, with_thumbs=False):
+                page = page_num if page_num is not None else 2
+                start = (page - 1) * 24
+                return template[start : start + 24], page, 3, 50, "Overview", 24
+
+        with mock.patch.object(sxypix, "_load_sxypix", return_value=Fake):
+            page = sxypix.list_sxypix("https://sxypix.com/s/Test", page=None, page_size=10)
+        self.assertEqual(page["page"], 3)
+        self.assertEqual(page["pages"], 5)
+        self.assertEqual(
+            [entry["title"] for entry in page["entries"]],
+            [f"Gallery {i}" for i in range(21, 31)],
+        )
+
+    def test_uppercase_gallery_hash_is_accepted_and_normalized(self):
+        upper = "ABCDEF0123456789ABCDEF0123456789"
+        url = "https://sxypix.com/w/" + upper
+        self.assertEqual(sxypix.check_url(url), url)
+        self.assertEqual(sxypix.resolve_url(url), {"kind": "single"})
+        self.assertIs(sites.match(url), sxypix)
 
 
 if __name__ == "__main__":

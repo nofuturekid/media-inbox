@@ -7,12 +7,14 @@ CHROME_CLIENT_SECRET (or --client-id/--client-secret).
 """
 
 import argparse
+import contextlib
 import getpass
 import html
 import json
 import os
 import secrets
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -63,6 +65,25 @@ def exchange_code(client_id, client_secret, code, redirect_uri):
     if not data.get("refresh_token"):
         raise RuntimeError("Google returned no refresh_token; try with prompt=consent again.")
     return data["refresh_token"]
+
+
+def write_token_file(path, token):
+    """Atomically write a token to a file with mode 0600."""
+    target = Path(path)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(token + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, target)
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 def main():
@@ -128,8 +149,7 @@ def main():
         print(f"OAuth failed: {result['error']}", file=sys.stderr)
         return 1
     if args.output:
-        args.output.write_text(result["refresh_token"] + "\n", encoding="utf-8")
-        args.output.chmod(0o600)
+        write_token_file(args.output, result["refresh_token"])
         print(f"Refresh token written to {args.output}")
     else:
         print(result["refresh_token"])

@@ -168,8 +168,16 @@ def write_kodi_nfo(path, *, title, plot="", date="", studio="", tags=None, websi
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def optional_string(value, label="Value"):
+    """Return an optional text value, rejecting non-string types."""
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{label} must be a string.")
+    return value
+
+
 def normalize_subfolder(value):
     """Validate, clean and normalize an optional relative subfolder."""
+    optional_string(value, "Subfolder")
     raw = (value or "").strip().replace("\\", "/")
     if not raw:
         return ""
@@ -188,17 +196,51 @@ def normalize_subfolder(value):
     return "/".join(parts)
 
 
+def _config_subfolder(value):
+    """Normalize a persisted subfolder, ignoring non-string values cleanly."""
+    if not isinstance(value, str):
+        return ""
+    return normalize_subfolder(value)
+
+
+def normalize_preset_args(value):
+    """Return yt-dlp extra arguments as a list of strings."""
+    if isinstance(value, str):
+        return [line.strip() for line in value.splitlines() if line.strip()]
+    if isinstance(value, list):
+        return [str(arg) for arg in value]
+    return []
+
+
+def resolve_contained_path(root, relative, message):
+    """Resolve a relative path under root and reject escapes via symlinks."""
+    base = Path(root).expanduser().resolve()
+    candidate = base / relative if relative else base
+    try:
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError):
+        resolved = candidate.absolute()
+    try:
+        resolved.relative_to(base)
+    except ValueError as error:
+        raise ValueError(message) from error
+    return resolved
+
+
 def _clean_bases(raw_bases):
-    bases = {}
     if not isinstance(raw_bases, dict):
-        return bases
+        raise ValueError("Base folders must be a JSON object.")
+    bases = {}
     for raw_id, item in raw_bases.items():
         if not isinstance(item, dict):
-            continue
+            raise ValueError(f"Base folder {raw_id!r} must be a JSON object.")
         name = str(raw_id).strip()
-        raw_path = str(item.get("path") or "").strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not raw_path:
-            continue
+        raw_path_value = item.get("path")
+        if not isinstance(raw_path_value, str) or not raw_path_value.strip():
+            raise ValueError(f"Base folder {name or raw_id!r} needs a string path.")
+        raw_path = raw_path_value.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError(f"Invalid base folder id: {raw_id!r}.")
         path = Path(raw_path).expanduser()
         try:
             path = path.resolve()
@@ -270,8 +312,8 @@ def _migrate_legacy_config(file_cfg, cfg):
         presets = default_presets()
         if file_cfg.get("yt_dlp_format"):
             presets["video"]["format"] = file_cfg["yt_dlp_format"]
-        if isinstance(file_cfg.get("yt_dlp_args"), list):
-            presets["video"]["args"] = list(file_cfg["yt_dlp_args"])
+        if file_cfg.get("yt_dlp_args") is not None:
+            presets["video"]["args"] = normalize_preset_args(file_cfg.get("yt_dlp_args"))
     else:
         presets = raw_presets
     migrated_presets = {}
@@ -304,13 +346,6 @@ def _preset_kind(item):
     return "audio" if item.get("audio_format") else "video"
 
 
-def _safe_subfolder(value):
-    try:
-        return normalize_subfolder(value)
-    except ValueError:
-        return ""
-
-
 def _clean_gallery_preset(name, item, base_id, preset_path, legacy_gallery_format):
     raw_format = (
         str(item.get("image_format") or item.get("format") or legacy_gallery_format or "webp")
@@ -325,7 +360,7 @@ def _clean_gallery_preset(name, item, base_id, preset_path, legacy_gallery_forma
         "base": base_id,
         "path": preset_path,
     }
-    subfolder = _safe_subfolder(item.get("subfolder", ""))
+    subfolder = _config_subfolder(item.get("subfolder", ""))
     if subfolder:
         gallery["subfolder"] = subfolder
     return gallery
@@ -362,10 +397,11 @@ def _clean_presets(raw_presets, bases, legacy_gallery_format="webp", ensure_gall
             item = dict(preset)
             item.setdefault("label", str(name))
             kind = _preset_kind(item)
-            base_id = str(item.get("base") or "")
+            raw_base = item.get("base")
+            base_id = raw_base.strip() if isinstance(raw_base, str) else ""
             if base_id and base_id not in bases:
-                base_id = ""
-            preset_path = _safe_subfolder(item.get("path", ""))
+                raise ValueError(f"Preset {name} uses an unknown base folder: {base_id}")
+            preset_path = _config_subfolder(item.get("path", ""))
             if kind == "gallery":
                 clean[str(name)] = _clean_gallery_preset(
                     name, item, base_id, preset_path, legacy_gallery_format
@@ -374,8 +410,13 @@ def _clean_presets(raw_presets, bases, legacy_gallery_format="webp", ensure_gall
             item["kind"] = kind
             item["base"] = base_id
             item["path"] = preset_path
+            subfolder = _config_subfolder(item.get("subfolder", ""))
+            if subfolder:
+                item["subfolder"] = subfolder
+            else:
+                item.pop("subfolder", None)
             item.pop("image_format", None)
-            item.setdefault("args", [])
+            item["args"] = normalize_preset_args(item.get("args"))
             clean[str(name)] = item
     if not clean:
         clean = default_presets()
@@ -578,18 +619,23 @@ def load_config(path):
         _migrate_legacy_config(file_cfg, cfg)
     bases = _clean_bases(cfg.get("bases"))
     if not bases:
+        if "bases" in file_cfg:
+            raise ValueError("At least one valid base folder is required.")
         bases = default_config()["bases"]
         cfg["output_base"] = "default"
         cfg["output_path"] = ""
     cfg["bases"] = bases
-    output_base = str(cfg.get("output_base") or "")
+    output_base = str(cfg.get("output_base") or "").strip()
     if output_base not in bases:
+        if file_version < 1 and not had_bases:
+            raise ValueError(f"Unknown default base folder: {output_base}")
+        if (isinstance(file_cfg.get("bases"), dict) and file_cfg.get("bases")) or (
+            "output_base" in file_cfg
+        ):
+            raise ValueError(f"Unknown default base folder: {output_base}")
         output_base = next(iter(bases))
     cfg["output_base"] = output_base
-    try:
-        cfg["output_path"] = normalize_subfolder(cfg.get("output_path", ""))
-    except ValueError:
-        cfg["output_path"] = ""
+    cfg["output_path"] = _config_subfolder(cfg.get("output_path", ""))
     cfg["clean_names"] = bool(cfg.get("clean_names", True))
     cfg["detect_lists"] = bool(cfg.get("detect_lists", True))
     for key in ("page_size", "jobs_page_size"):

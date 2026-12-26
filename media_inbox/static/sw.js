@@ -1,7 +1,6 @@
 "use strict";
-const CACHE_NAME = "media-inbox-shell-v1";
+const CACHE_NAME = "media-inbox-shell-v2";
 const SHELL = [
-  "/",
   "/app.css",
   "/app.js",
   "/favicon.png",
@@ -9,6 +8,11 @@ const SHELL = [
   "/icon-192.png",
   "/icon-512.png",
 ];
+
+function clearCaches() {
+  return caches.keys()
+    .then((keys) => Promise.all(keys.map((key) => caches.delete(key))));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -30,22 +34,30 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
-  if (url.pathname === "/share") return;
+  if (request.method === "POST" && url.pathname === "/auth/logout") {
+    event.waitUntil(clearCaches());
+    return;
+  }
+  if (request.method !== "GET") return;
+  if (url.pathname === "/auth/login") {
+    event.waitUntil(clearCaches());
+    return;
+  }
+  if (url.pathname === "/" || url.pathname.startsWith("/auth/") ||
+      url.pathname.startsWith("/api/") || url.pathname === "/share") return;
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok && new URL(response.url).origin === location.origin &&
+        if (response.ok && !response.redirected &&
+            new URL(response.url).origin === location.origin &&
             SHELL.includes(url.pathname)) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }
         return response;
       })
-      .catch(() =>
-        caches.match(request).then((cached) => cached || caches.match("/"))),
+      .catch(() => caches.match(request)),
   );
 });

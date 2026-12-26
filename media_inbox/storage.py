@@ -3,7 +3,7 @@
 import contextlib
 from pathlib import Path
 
-from .config import normalize_subfolder
+from .config import normalize_subfolder, optional_string, resolve_contained_path
 from .naming import clean_name
 
 
@@ -55,17 +55,29 @@ class StorageMixin:
         base_id = self._default_base_id()
         root = self._base_path(base_id)
         output_path = normalize_subfolder(self.config.get("output_path", ""))
-        return root / output_path if output_path else root
+        return resolve_contained_path(
+            root,
+            output_path,
+            "Output directory must be inside the selected base folder.",
+        )
 
     def _preset_base_dir(self, preset_cfg):
         base_id = str(preset_cfg.get("base") or "").strip()
         preset_path = normalize_subfolder(preset_cfg.get("path", ""))
         if base_id:
             root = self._base_path(base_id)
-            return root / preset_path if preset_path else root
+            return resolve_contained_path(
+                root,
+                preset_path,
+                "Preset path must stay inside its base folder.",
+            )
         if preset_path:
             root = self._base_path(self._default_base_id())
-            return root / preset_path
+            return resolve_contained_path(
+                root,
+                preset_path,
+                "Preset path must stay inside its base folder.",
+            )
         return self._global_output_dir()
 
     def _base_choices(self):
@@ -87,6 +99,8 @@ class StorageMixin:
         return normalize_subfolder(self.config.get("output_path", "")) or "."
 
     def _resolve_base_id(self, base, value=None):
+        optional_string(base, "Base folder")
+        optional_string(value, "Folder path")
         bases = self._bases()
         if not bases:
             raise ValueError("No base folder configured.")
@@ -104,6 +118,7 @@ class StorageMixin:
 
     def make_dir(self, parent, name, base=None):
         """Create a new directory inside a base folder."""
+        optional_string(name, "Folder name")
         base_id = self._resolve_base_id(base, parent)
         root = self._base_path(base_id)
         if not root.is_dir():
@@ -206,13 +221,25 @@ class StorageMixin:
             image_format = "webp"
         base_dir = self._preset_base_dir(preset_cfg) if preset_cfg else self.output_dir
         preset_sub = normalize_subfolder(preset_cfg.get("subfolder", "")) if preset_cfg else ""
+        subfolder = normalize_subfolder(subfolder)
         parts = [part for part in (preset_sub, subfolder) if part]
-        target_dir = base_dir.joinpath(*parts) if parts else base_dir
+        target = base_dir.joinpath(*parts) if parts else base_dir
+        base_id = ""
+        if preset_cfg:
+            base_id = str(preset_cfg.get("base") or "").strip()
+        root = self._base_path(base_id or self._default_base_id())
+        target_dir = resolve_contained_path(
+            root,
+            target,
+            "Gallery destination must stay inside its base folder.",
+        )
         return image_format, target_dir
 
     # pylint: disable-next=too-many-branches,too-many-statements
     def set_output_dir(self, value=None, base=None):
         """Change and persist the global output destination (base + relative path)."""
+        optional_string(value, "Output path")
+        optional_string(base, "Base folder")
         bases = self._bases()
         raw = (value or "").strip()
         base_id = None
@@ -238,7 +265,11 @@ class StorageMixin:
                 relative = self._relative_to(target, root) or ""
             else:
                 relative = normalize_subfolder(raw)
-                target = root / relative if relative else root
+                target = resolve_contained_path(
+                    root,
+                    relative,
+                    "Output directory must be inside the selected base folder.",
+                )
         elif raw and Path(raw).expanduser().is_absolute():
             candidate = Path(raw).expanduser()
             try:
@@ -259,7 +290,11 @@ class StorageMixin:
             if not root.is_dir():
                 raise ValueError(f"Base folder does not exist: {root}")
             relative = normalize_subfolder(raw)
-            target = root / relative if relative else root
+            target = resolve_contained_path(
+                root,
+                relative,
+                "Output directory must be inside the selected base folder.",
+            )
         try:
             target.mkdir(parents=True, exist_ok=True)
         except OSError as error:

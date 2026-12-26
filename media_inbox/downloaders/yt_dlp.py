@@ -6,8 +6,16 @@ import shutil
 import time
 from pathlib import Path
 
-from ..config import AUDIO_EXTS, VIDEO_EXTS, default_presets, normalize_subfolder, write_kodi_nfo
-from .common import read_json_file
+from ..config import default_presets, normalize_subfolder, write_kodi_nfo
+from .common import read_json_file, resolve_contained_path
+
+
+def _is_owned_output(path, started):
+    """Return whether path is a file written by the current download run."""
+    try:
+        return path.is_file() and path.stat().st_mtime >= started - 2
+    except OSError:
+        return False
 
 
 class YtDlpDownloaderMixin:
@@ -26,7 +34,15 @@ class YtDlpDownloaderMixin:
         base_dir = self._preset_base_dir(preset_cfg)
         preset_sub = normalize_subfolder(preset_cfg.get("subfolder", ""))
         parts = [part for part in (preset_sub, subfolder) if part]
-        target_dir = base_dir.joinpath(*parts) if parts else base_dir
+        if parts:
+            target_dir = resolve_contained_path(
+                base_dir,
+                str(Path(*parts)),
+            )
+            if target_dir is None:
+                raise ValueError("Output directory must stay inside its base folder.")
+        else:
+            target_dir = base_dir
         target_dir.mkdir(parents=True, exist_ok=True)
         output_template = str(target_dir / "%(title).150B - %(id)s.%(ext)s")
         format_str = (
@@ -35,7 +51,7 @@ class YtDlpDownloaderMixin:
             or default_presets()["video"]["format"]
         )
         env = os.environ.copy()
-        plugin_dir = Path(__file__).resolve().parent.parent
+        plugin_dir = Path(__file__).resolve().parents[2]
         clean_plugin = plugin_dir / "yt_dlp_plugins" / "postprocessor" / "clean_names.py"
         use_clean_names = bool(self.config.get("clean_names", True)) and clean_plugin.is_file()
         if use_clean_names:
@@ -73,9 +89,9 @@ class YtDlpDownloaderMixin:
             "--output",
             output_template,
             "--print",
-            "before_dl:filename",
+            "before_dl:media-inbox-before:%(filename)s",
             "--print",
-            "after_move:filepath",
+            "after_move:media-inbox-after:%(filepath)s",
             *list(preset_cfg.get("args") or []),
             "--",
             url,
@@ -85,6 +101,8 @@ class YtDlpDownloaderMixin:
         errors = []
         path = ""
         candidates = []
+        after_move_candidates = []
+        final_candidates = []
         for line in process.stdout:
             line = line.rstrip("\n")
             match = re.search(r"\[download\]\s+(\d+(?:\.\d+)?)%", line)
@@ -104,31 +122,40 @@ class YtDlpDownloaderMixin:
                 self.update(job_id, progress=fraction, message=message)
                 continue
             self._append_log(job_id, line)
-            candidate_text = line.strip().strip('"')
-            if candidate_text:
-                candidate_path = Path(candidate_text)
-                if (
-                    candidate_path.is_absolute()
-                    and (
-                        candidate_path.parent == target_dir
-                        or str(candidate_path).startswith(str(target_dir) + os.sep)
-                    )
-                    and candidate_path not in candidates
-                ):
-                    candidates.append(candidate_path)
-            destination = re.match(r"^\[(?:download|ExtractAudio)\] Destination:\s+(.+)$", line)
-            if destination:
-                candidates.append(Path(destination.group(1).strip()))
-            merger = re.match(r'^\[Merger\] Merging formats into "(.+)"$', line)
-            if merger:
-                candidates.append(Path(merger.group(1)))
             if line.startswith("ERROR:"):
                 errors.append(line.strip())
-            elif line.startswith("[ExtractAudio]"):
+                continue
+            if line.startswith("[ExtractAudio]"):
                 self.update(job_id, message="Extracting audio ...")
-            elif line and Path(line).is_file():
-                path = line
-                candidates.append(Path(line))
+            raw_candidate = ""
+            is_after_move = False
+            is_final = False
+            if line.startswith("media-inbox-before:"):
+                raw_candidate = line[len("media-inbox-before:") :]
+                is_final = True
+            elif line.startswith("media-inbox-after:"):
+                raw_candidate = line[len("media-inbox-after:") :]
+                is_after_move = True
+                is_final = True
+            else:
+                destination = re.match(r"^\[(?:download|ExtractAudio)\] Destination:\s+(.+)$", line)
+                merger = re.match(r'^\[Merger\] Merging formats into "(.+)"$', line)
+                if destination:
+                    raw_candidate = destination.group(1)
+                    is_final = True
+                elif merger:
+                    raw_candidate = merger.group(1)
+                    is_final = True
+            if raw_candidate:
+                resolved = resolve_contained_path(target_dir, raw_candidate)
+                if resolved is not None and not resolved.is_dir():
+                    if resolved not in candidates:
+                        candidates.append(resolved)
+                    if is_after_move:
+                        if resolved not in after_move_candidates:
+                            after_move_candidates.append(resolved)
+                    elif is_final and resolved not in final_candidates:
+                        final_candidates.append(resolved)
         canceled = self._finish_process(job_id, process)
         returncode = process.returncode
         if audio_format and audio_format not in ("best", "auto"):
@@ -136,8 +163,12 @@ class YtDlpDownloaderMixin:
                 converted = candidate.with_suffix("." + audio_format)
                 if converted not in candidates:
                     candidates.append(converted)
+                if converted not in final_candidates and converted not in after_move_candidates:
+                    final_candidates.append(converted)
         partial_files = self._candidate_files(candidates)
-        existing_partial = next((item for item in partial_files if Path(item).exists()), "")
+        existing_partial = next(
+            (item for item in partial_files if _is_owned_output(Path(item), started)), ""
+        )
         if canceled:
             existing_before = [item for item in partial_files if Path(item).exists()]
             for item in partial_files:
@@ -177,22 +208,41 @@ class YtDlpDownloaderMixin:
                 files=partial_files,
             )
             return
-        if not path:
-            files = [
-                f
-                for f in target_dir.iterdir()
-                if f.is_file()
-                and f.suffix.lower() in (VIDEO_EXTS | AUDIO_EXTS)
-                and f.stat().st_mtime >= started - 2
-            ]
-            path = str(max(files, key=lambda f: f.stat().st_mtime)) if files else ""
-        if path and not audio_format:
+        if after_move_candidates:
+            chosen = next(
+                (
+                    candidate
+                    for candidate in reversed(after_move_candidates)
+                    if _is_owned_output(candidate, started)
+                ),
+                None,
+            )
+        else:
+            chosen = next(
+                (
+                    candidate
+                    for candidate in reversed(final_candidates)
+                    if _is_owned_output(candidate, started)
+                ),
+                None,
+            )
+        if chosen is None:
+            detail = errors[-1] if errors else "yt-dlp finished without an output file."
+            self.update(
+                job_id,
+                status="error",
+                message=detail,
+                path=existing_partial,
+                files=partial_files,
+            )
+            return
+        path = str(chosen)
+        if not audio_format:
             try:
                 self.write_video_nfo(path, url)
             except OSError as error:
                 self._append_log(job_id, f"NFO warning: {error}")
-        message = f"Saved to {path}" if path else "Finished."
-        self.update(job_id, status="done", progress=1.0, path=path, message=message)
+        self.update(job_id, status="done", progress=1.0, path=path, message=f"Saved to {path}")
 
     def write_video_nfo(self, media_path, url=""):
         """Write a Kodi-compatible NFO for a finished video."""

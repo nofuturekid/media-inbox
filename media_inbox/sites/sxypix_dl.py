@@ -14,6 +14,7 @@ Examples:
 
 import argparse
 import concurrent.futures
+import contextlib
 import html
 import json
 import os
@@ -73,12 +74,13 @@ def sanitize(name, maxlen=150):
 
 
 def gallery_id_from_url(url):
-    """Extract the sxypix gallery hash from a URL."""
-    m = re.search(r"/w/([0-9a-f]{32})", url)
+    """Extract the normalized sxypix gallery hash from a URL."""
+    url_text = url.strip()
+    m = re.search(r"/w/([0-9a-f]{32})(?![0-9a-f])", url_text, re.IGNORECASE)
     if m:
-        return m.group(1)
-    if re.fullmatch(r"[0-9a-f]{32}", url.strip()):
-        return url.strip()
+        return m.group(1).lower()
+    if re.fullmatch(r"[0-9a-f]{32}", url_text, re.IGNORECASE):
+        return url_text.lower()
     raise ValueError(f"No gallery ID found in URL: {url}")
 
 
@@ -102,7 +104,7 @@ def fetch_gallery_info(url, ghash):
     )
     joined = "\n".join(apg.get("r", []))
     if not aid:
-        m = re.search(rf"/[0-9a-f]{{32}}/([0-9a-f]+)/{ghash}/", joined)
+        m = re.search(rf"/[0-9a-f]{{32}}/([0-9a-f]+)/{re.escape(ghash)}/", joined, re.IGNORECASE)
         if m:
             aid = m.group(1)
     m = re.search(r"data-photoid='([0-9a-f]+)'", joined)
@@ -132,39 +134,93 @@ def fetch_image_list(ghash, aid, first_pid, referer):
     return images
 
 
+def _unlink_quiet(path):
+    """Remove a temporary file without masking the original error."""
+    with contextlib.suppress(OSError):
+        os.unlink(path)
+
+
+def _convert_image(source, output, fmt):
+    """Convert an image file into output, keeping the final replace atomic."""
+    from PIL import Image  # pylint: disable=import-outside-toplevel
+
+    with Image.open(source) as image:
+        converted = image.convert("RGB")
+        if fmt == "jpg":
+            converted.save(output, "JPEG", quality=95)
+        else:
+            converted.save(output, "PNG")
+
+
 def download_one(task):
-    """Download and optionally convert a single image."""
+    """Download and optionally convert a single image atomically."""
     idx, _total, url, dest, referer, fmt = task
     if os.path.exists(dest) and os.path.getsize(dest) > 0:
         return idx, "skip", None
     for attempt in range(3):
+        tmp = dest + ".part"
+        converted_tmp = dest + ".converted.part"
         try:
             req = urllib.request.Request(url)
             req.add_header("Referer", referer)
             blob = http(req)
             if not blob:
                 raise RuntimeError("empty response")
-            tmp = dest + ".part"
             with open(tmp, "wb") as f:
                 f.write(blob)
             if fmt == "webp":
                 os.replace(tmp, dest)
             else:
-                from PIL import Image  # pylint: disable=import-outside-toplevel
-
-                with Image.open(tmp) as im:
-                    im = im.convert("RGB")
-                    if fmt == "jpg":
-                        im.save(dest, "JPEG", quality=95)
-                    else:
-                        im.save(dest, "PNG")
-                os.unlink(tmp)
+                _convert_image(tmp, converted_tmp, fmt)
+                os.replace(converted_tmp, dest)
             return idx, "ok", None
         except Exception as e:  # pylint: disable=broad-exception-caught
             if attempt == 2:
                 return idx, "fail", str(e)
             time.sleep(1 + attempt)
+        finally:
+            _unlink_quiet(tmp)
+            _unlink_quiet(converted_tmp)
     return idx, "fail", "unbekannt"
+
+
+def _sentinel_ghash(folder):
+    """Return the normalized ghash stored in a gallery sentinel, if readable."""
+    sentinel = os.path.join(folder, ".sxypix.json")
+    if not os.path.isfile(sentinel):
+        return None
+    try:
+        with open(sentinel, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = data.get("ghash")
+    return str(value).lower() if value else None
+
+
+def _suffixed_name(title, suffix):
+    """Return a safe folder name with a suffix that survives truncation."""
+    base = sanitize(title)
+    marker = " " + suffix
+    trimmed = base[: max(1, 150 - len(marker))].rstrip(" .-_")
+    return sanitize(trimmed + marker)
+
+
+def _gallery_folder(out_root, title, ghash):
+    """Pick a folder, reusing one only when its sentinel matches ghash."""
+    base = os.path.join(out_root, sanitize(title))
+    if _sentinel_ghash(base) == ghash:
+        return base
+    if not os.path.exists(base):
+        return base
+    candidate = os.path.join(out_root, _suffixed_name(title, ghash[:8]))
+    counter = 2
+    while os.path.exists(candidate) and _sentinel_ghash(candidate) != ghash:
+        candidate = os.path.join(out_root, _suffixed_name(title, ghash[:8] + " " + str(counter)))
+        counter += 1
+    return candidate
 
 
 def prepare_gallery(url, out_root, fmt):  # pylint: disable=too-many-locals
@@ -175,19 +231,8 @@ def prepare_gallery(url, out_root, fmt):  # pylint: disable=too-many-locals
     if not images:
         raise RuntimeError(f"No images found in {url}")
 
-    folder = os.path.join(out_root, sanitize(title))
+    folder = _gallery_folder(out_root, title, ghash)
     sentinel = os.path.join(folder, ".sxypix.json")
-    if os.path.exists(folder):
-        old = None
-        if os.path.exists(sentinel):
-            try:
-                with open(sentinel, encoding="utf-8") as handle:
-                    old = json.load(handle).get("ghash")
-            except Exception:  # pylint: disable=broad-exception-caught
-                old = None
-        if old and old != ghash:
-            folder = os.path.join(out_root, sanitize(title + " (" + ghash[:8] + ")"))
-            sentinel = os.path.join(folder, ".sxypix.json")
     os.makedirs(folder, exist_ok=True)
     with open(sentinel, "w", encoding="utf-8") as f:
         json.dump(
@@ -299,11 +344,16 @@ def fetch_listing(url, page_num=None, with_thumbs=False):  # pylint: disable=too
     data = json.loads(raw)
     entries = []
     for s in data.get("r", []):
-        m = re.search(r"<a href='/w/([0-9a-f]{32})[^']*'[^>]*title='([^']*)'", s)
+        m = re.search(
+            r"<a href='/w/([0-9a-f]{32})[^']*'[^>]*title='([^']*)'",
+            s,
+            re.IGNORECASE,
+        )
         if not m:
             continue
+        entry_id = m.group(1).lower()
         if not with_thumbs:
-            entries.append((m.group(1), html.unescape(m.group(2))))
+            entries.append((entry_id, html.unescape(m.group(2))))
             continue
         thumb = ""
         tm = re.search(r"data-src='([^']+)'", s)
@@ -313,17 +363,17 @@ def fetch_listing(url, page_num=None, with_thumbs=False):  # pylint: disable=too
             thumb = tm.group(1)
             if thumb.startswith("//"):
                 thumb = "https:" + thumb
-        entries.append({"id": m.group(1), "title": html.unescape(m.group(2)), "thumb": thumb})
+        entries.append({"id": entry_id, "title": html.unescape(m.group(2)), "thumb": thumb})
     info = data.get("info", {})
     total = int(info.get("total", cfg["total"]))
-    gpp = int(info.get("gpp", cfg["gpp"])) or cfg["gpp"] or 36
+    gpp = max(1, int(info.get("gpp") or cfg["gpp"] or 1))
     pp = cfg["param"]["page"]
     pages = max(1, (total + gpp - 1) // gpp)
     title = None
     mt = re.search(r"<title>(.*?)</title>", page, re.DOTALL)
     if mt:
         title = html.unescape(mt.group(1)).strip()
-    return entries, pp, pages, total, title
+    return entries, pp, pages, total, title, gpp
 
 
 def parse_selection(text, maxn):
@@ -351,12 +401,18 @@ def parse_selection(text, maxn):
     return out
 
 
+def _listing_page(url, page_num=None):
+    """Return overview listing entries without the unused page-size field."""
+    entries, page, pages, total, title, _gpp = fetch_listing(url, page_num)
+    return entries, page, pages, total, title
+
+
 def pick_mode(url, out_root, workers, fmt):  # pylint: disable=too-many-branches
     """Interactively select galleries from an overview."""
     page = 1
     while True:
         try:
-            entries, page, pages, total, title = fetch_listing(url, page)
+            entries, page, pages, total, title = _listing_page(url, page)
         except Exception as e:  # pylint: disable=broad-exception-caught
             print(f"Error: {e}", file=sys.stderr)
             return 1
@@ -408,7 +464,7 @@ def pick_mode(url, out_root, workers, fmt):  # pylint: disable=too-many-branches
 def all_mode(url, out_root, workers, fmt):
     """Download all galleries from every overview page."""
     try:
-        entries, _page, pages, total, title = fetch_listing(url, 1)
+        entries, _page, pages, total, title = _listing_page(url, 1)
     except Exception as e:  # pylint: disable=broad-exception-caught
         print(f"Error: {e}", file=sys.stderr)
         return 1
@@ -417,7 +473,7 @@ def all_mode(url, out_root, workers, fmt):
     rc = 0
     for p in range(1, pages + 1):
         try:
-            entries, _p2, pages, total, title = fetch_listing(url, p)
+            entries, _p2, pages, total, title = _listing_page(url, p)
         except Exception as e:  # pylint: disable=broad-exception-caught
             print(f"Error on page {p}: {e}", file=sys.stderr)
             rc = 1
@@ -503,9 +559,11 @@ def main():
     rc = 0
     direct = []
     for url in args.urls:
-        if re.search(r"/w/", url) or re.fullmatch(r"[0-9a-f]{32}", url):
-            if re.fullmatch(r"[0-9a-f]{32}", url):
-                url = f"{BASE}/w/{url}"
+        if re.search(r"/w/", url, re.IGNORECASE) or re.fullmatch(
+            r"[0-9a-f]{32}", url, re.IGNORECASE
+        ):
+            if re.fullmatch(r"[0-9a-f]{32}", url, re.IGNORECASE):
+                url = f"{BASE}/w/{url.lower()}"
             direct.append(url)
         elif args.all:
             rc |= all_mode(url, args.out, args.workers, args.fmt)
