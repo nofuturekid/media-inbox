@@ -4,9 +4,9 @@ Ready-to-paste material for publishing the Chrome extension as an **unlisted**
 Chrome Web Store item. Unlisted means it is not searchable in the store, but
 anyone with the item link can install it and receives automatic updates.
 
-**Status:** version `1.0.9` is approved and published as an unlisted item
-(2026-12-26); version `1.0.10` was submitted for review the same day. Install
-link: <https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk>
+**Status:** version `1.0.11` is approved and published as an unlisted item
+(2026-12-26). Install link:
+<https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk>
 (item ID `obieaaagnpapccafhnjbifdlenpgcdpk`).
 
 ## Before you start
