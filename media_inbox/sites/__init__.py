@@ -37,6 +37,16 @@ def list_sites():
     ]
 
 
+def validate_add_url(url):
+    """Validate a URL with its matching site module before queueing it."""
+    module = match(url)
+    if module is None:
+        raise ValueError("Unsupported URL.")
+    validator = getattr(module, "validate_add_url", None)
+    if validator:
+        validator(url)
+
+
 def preset_group_for_url(url):
     """Return the preset group for a URL according to its site module."""
     module = match(url)

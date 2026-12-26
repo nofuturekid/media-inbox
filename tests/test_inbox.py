@@ -1,5 +1,6 @@
 import io
 import json
+import socket
 import stat
 import tempfile
 import threading
@@ -39,6 +40,17 @@ class InboxTestCase(unittest.TestCase):
         )
         self.config_path = root / "config.json"
         self.config_path.write_text(json.dumps(self.config, indent=2))
+        real_getaddrinfo = socket.getaddrinfo
+        public_records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        def fake_getaddrinfo(host, port, *args, **kwargs):
+            if host == "example.test":
+                return public_records
+            return real_getaddrinfo(host, port, *args, **kwargs)
+
+        self.dns_patch = mock.patch.object(socket, "getaddrinfo", side_effect=fake_getaddrinfo)
+        self.dns_patch.start()
+        self.addCleanup(self.dns_patch.stop)
         self.inbox = Inbox(
             self.config,
             history_file=root / "history.json",
@@ -58,6 +70,13 @@ class InboxTestCase(unittest.TestCase):
 
 
 class QueueTests(InboxTestCase):
+    def test_add_rejects_private_destination(self):
+        with self.assertRaisesRegex(ValueError, "not allowed"):
+            self.inbox.add("http://127.0.0.1/video/1")
+        with self.inbox.lock:
+            self.assertEqual(self.inbox.jobs, {})
+            self.assertEqual(self.inbox.order, [])
+
     def test_active_duplicate_and_different_subfolder(self):
         started = threading.Event()
         release = threading.Event()

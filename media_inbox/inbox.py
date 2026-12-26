@@ -194,9 +194,7 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
         module = sites.match(url)
         if module is None:
             raise ValueError("Unsupported URL.")
-        validator = getattr(module, "validate_add_url", None)
-        if validator:
-            validator(url)
+        sites.validate_add_url(url)
         kind = module.SPEC.get("job_kind", "yt-dlp")
         preset = self.resolve_preset_id(kind, preset)
         with self.lock:
@@ -697,6 +695,7 @@ class Inbox(  # pylint: disable=too-many-instance-attributes,too-many-public-met
         subfolder = job.get("subfolder", "")
         preset = job.get("preset", "")
         try:
+            sites.validate_add_url(url)
             if kind == "sxypix":
                 self.run_sxypix(job_id, url, subfolder, preset)
             else:

@@ -295,3 +295,8 @@ def list_page(url, page=1, page_size=10, default_page_size=10):
 def list_all(url):
     """Return all picker entries for the generic yt-dlp fallback."""
     return list_video_all(url)
+
+
+def validate_add_url(url):
+    """Reject non-public destinations before queueing a generic download."""
+    validate_public_url(url)

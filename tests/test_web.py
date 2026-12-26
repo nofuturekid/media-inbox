@@ -1,6 +1,7 @@
 import http.client
 import json
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -44,6 +45,17 @@ class WebTests(unittest.TestCase):
         )
         self.config_path = self.root / "config.json"
         self.config_path.write_text(json.dumps(self.config, indent=2))
+        real_getaddrinfo = socket.getaddrinfo
+        public_records = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+        def fake_getaddrinfo(host, port, *args, **kwargs):
+            if host == "example.test":
+                return public_records
+            return real_getaddrinfo(host, port, *args, **kwargs)
+
+        self.dns_patch = mock.patch.object(socket, "getaddrinfo", side_effect=fake_getaddrinfo)
+        self.dns_patch.start()
+        self.addCleanup(self.dns_patch.stop)
 
         def fake_runner(inbox, job_id, url, subfolder="", preset=""):
             inbox.update(job_id, status="error", message="test")
@@ -626,6 +638,15 @@ class WebTests(unittest.TestCase):
         self.assertEqual(saved["output_base"], "default")
         self.assertEqual(saved["output_path"], "new-output")
         self.assertNotIn("output_dir", saved)
+
+    def test_add_private_url_is_rejected(self):
+        status, result = self.post(
+            "/api/add",
+            {"url": "http://127.0.0.1/video/1", "preset": "video"},
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("not allowed", result["error"])
+        self.assertEqual(self.inbox.jobs, {})
 
     def test_add_job_and_jobs_endpoint(self):
         status, job = self.post(
