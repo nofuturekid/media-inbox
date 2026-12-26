@@ -18,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CHROME_PUBLISHER_ID: 24aa8fbc-e62b-457a-ad7d-84759f4201a6
   CHROME_ITEM_ID: obieaaagnpapccafhnjbifdlenpgcdpk
 
 jobs:
@@ -53,5 +54,6 @@ jobs:
           CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
         run: |
           python3 scripts/publish_chrome_store.py \
+            --publisher-id "$CHROME_PUBLISHER_ID" \
             --item-id "$CHROME_ITEM_ID" \
             --package media-inbox-chrome-store.zip

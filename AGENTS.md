@@ -244,7 +244,8 @@ before treating an isolated failure as real.
   `media-inbox-chrome.zip` / `media-inbox-firefox.zip` and attaches them to the
   release (also uploads a workflow artifact on manual dispatch).
 - `.github/workflows/chrome-store.yml` publishes releases automatically via
-  `scripts/publish_chrome_store.py` (Chrome Web Store API item
+  `scripts/publish_chrome_store.py` (Chrome Web Store API v2, publisher
+  `24aa8fbc-e62b-457a-ad7d-84759f4201a6`, item
   `obieaaagnpapccafhnjbifdlenpgcdpk`, secrets `CHROME_CLIENT_ID`,
   `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`); `scripts/get_chrome_store_token.py`
   creates the refresh token via a Desktop OAuth client. If a review is pending,

@@ -5,8 +5,9 @@ Chrome Web Store item. Unlisted means it is not searchable in the store, but
 anyone with the item link can install it and receives automatic updates.
 
 **Status:** version `1.0.9` is approved and published as an unlisted item
-(2026-12-26). Install link:
-<https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk> (item ID `obieaaagnpapccafhnjbifdlenpgcdpk`).
+(2026-12-26); version `1.0.10` was submitted for review the same day. Install
+link: <https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk>
+(item ID `obieaaagnpapccafhnjbifdlenpgcdpk`).
 
 ## Before you start
 
@@ -97,8 +98,9 @@ The extension talks only to the server URL you configure. It has no analytics, t
 ## Future updates (CI/CD)
 
 `.github/workflows/chrome-store.yml` uploads and publishes a release package to
-the Chrome Web Store API (item `obieaaagnpapccafhnjbifdlenpgcdpk`) on every
-published GitHub release, or manually via `workflow_dispatch` with a tag.
+the Chrome Web Store API v2 (publisher `24aa8fbc-e62b-457a-ad7d-84759f4201a6`,
+item `obieaaagnpapccafhnjbifdlenpgcdpk`) on every published GitHub release, or
+manually via `workflow_dispatch` with a tag.
 
 One-time setup:
 
