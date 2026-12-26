@@ -6,7 +6,12 @@ The optional extension exists for Chrome/Chromium and Firefox.
 
 ### Install and update
 
-Release archives are attached to every GitHub release:
+**Chrome/Chromium:** install the extension from the unlisted Chrome Web Store
+listing: <https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk>. Chrome checks the store for updates automatically;
+the extension manifest version follows the Media Inbox release.
+
+**Firefox and unpacked development builds:** release archives are attached to
+every GitHub release:
 
 - `media-inbox-chrome.zip`
 - `media-inbox-firefox.zip`
@@ -19,17 +24,18 @@ python3 scripts/update_extension.py chrome
 # or: python3 scripts/update_extension.py firefox --tag v1.0.9
 ```
 
-First install:
+First install for unpacked/development builds:
 - Chrome/Brave: `chrome://extensions` → Developer mode → **Load unpacked** →
-  `~/.local/share/media-inbox-extension/chrome`
+  `~/.local/share/media-inbox-extension/chrome` (development fallback; the
+  Chrome Web Store install is preferred)
 - Firefox: `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** →
   `~/.local/share/media-inbox-extension/firefox/manifest.json` (temporary;
   permanent Firefox installs need signing through AMO)
 
-Later updates: run the script again, then click **Reload** in
-`chrome://extensions` (or reload the temporary add-on in Firefox). Without the
-script, download the zip from the release page, replace the folder contents and
-reload the same way. Loading unpacked directly from a repository checkout
+Later updates for unpacked builds: run the script again, then click **Reload**
+in `chrome://extensions` (or reload the temporary add-on in Firefox). Without
+the script, download the zip from the release page, replace the folder contents
+and reload the same way. Loading unpacked directly from a repository checkout
 (`browser_extension/chrome/` or `browser_extension/firefox/`) also works:
 `git pull` and reload.
 

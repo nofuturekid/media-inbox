@@ -242,10 +242,12 @@ before treating an isolated failure as real.
   `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`); `scripts/get_chrome_store_token.py`
   creates the refresh token via a Desktop OAuth client. If a review is pending,
   cancel it in the dashboard before uploading the next version.
+- Chrome Web Store (unlisted) listing live since 2026-12-26:
+  <https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk>.
 - `scripts/update_extension.py <chrome|firefox>` downloads the latest (or
   `--tag`) release zip and replaces
   `~/.local/share/media-inbox-extension/<browser>`; development/unpacked
-  fallback only once the store listing is live.
+  fallback for Firefox and local development.
 - Unraid template repo: `nofuturekid/unraid-templates`,
   `templates/media-inbox.xml` pointing to Docker Hub `:latest`.
 - Releases: bump `__version__` (and extension manifests) before tagging `vX.Y.Z`.

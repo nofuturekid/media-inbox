@@ -18,8 +18,8 @@ desktop or in a container on Unraid. Source:
 - persistent queue and history with pause/resume/cancel
 - typed presets (`video`, `audio`, `gallery`) with per-kind defaults
 - optional OIDC authentication (Authentik) and a non-expiring API token
-- browser extension (Chrome/Firefox), bookmarklets and installable PWA with
-  Android share target
+- browser extension (Chrome from the unlisted [Chrome Web Store](https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk),
+  Firefox unpacked), bookmarklets and installable PWA with Android share target
 - optional CleanNames postprocessor for DOS/Windows-safe file names
 
 ## Quick start
@@ -61,8 +61,10 @@ readable by Stash. If `/config` is not writable by `99:100`, either
 the container (the image exposes it and its healthcheck uses it) and map the
 host port as needed.
 
-Open `http://<host>:8787/` in the browser. Drag the bookmarklets you want to
-the bookmarks bar, or load the browser extension. The service resolves URLs
+Open `http://<host>:8787/` in the browser. Install the Chrome extension from
+the [Chrome Web Store](https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk), load the Firefox/unpacked build (see
+[Browser extension](docs/browser-extension.md)), or drag the bookmarklets you
+want to the bookmarks bar. The service resolves URLs
 through its bundled site modules and falls back to generic extraction for
 everything else. Without an explicit preset (the default **Ask in picker** in
 the web form, extension and PWA share), every URL opens the picker first so

@@ -4,6 +4,10 @@ Ready-to-paste material for publishing the Chrome extension as an **unlisted**
 Chrome Web Store item. Unlisted means it is not searchable in the store, but
 anyone with the item link can install it and receives automatic updates.
 
+**Status:** version `1.0.9` is approved and published as an unlisted item
+(2026-12-26). Install link:
+<https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk> (item ID `obieaaagnpapccafhnjbifdlenpgcdpk`).
+
 ## Before you start
 
 - Sign in at <https://chrome.google.com/webstore/devconsole> with the Google
@@ -84,9 +88,11 @@ The extension talks only to the server URL you configure. It has no analytics, t
 2. Set **Distribution → Visibility** to **Unlisted** (not Public, not Private).
 3. Save draft and submit for review. Unlisted items are still reviewed by
    Google; review can take hours to several days.
-4. After approval, copy the unlisted install link. Install it, remove the old
-   unpacked "Media Inbox" extension (the store item has its own extension ID),
-   and enter **Server URL** + **API token** once again in the new extension.
+4. After approval, use the unlisted install link
+   <https://chromewebstore.google.com/detail/media-inbox/obieaaagnpapccafhnjbifdlenpgcdpk>.
+   Remove any old unpacked "Media Inbox" extension (the store item has its own
+   extension ID) and enter **Server URL** + **API token** once again in the
+   store-installed extension.
 
 ## Future updates (CI/CD)
 
