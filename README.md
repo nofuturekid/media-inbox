@@ -3,8 +3,6 @@
 A self-hosted inbox for video, audio and image downloads, for one person or a household.
 Share a link, choose what you want, and the server downloads it.
 
-> **Version 2 is being tested.** Until it is released, the image is available with the tag `next`.
-
 ## What it does
 
 - **Downloads** of video, audio and images. Almost every site works through

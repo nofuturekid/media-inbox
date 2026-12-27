@@ -1,6 +1,6 @@
 services:
   media-inbox:
-    image: ghcr.io/nofuturekid/media-inbox:next
+    image: ghcr.io/nofuturekid/media-inbox:latest
     container_name: media-inbox
     restart: unless-stopped
     ports:

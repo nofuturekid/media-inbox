@@ -61,7 +61,7 @@ rely on these points. Do not change them without changing the template:
 
 The app has one workflow, `build.yml`.
 
-- **Every push** to `main` or `v2` is tested and published as image tag `next`.
+- **Every push** to `main` is tested and published as image tag `next`.
 - **Documentation and extension changes** do not start it.
 - **A release** is a button: *Actions → Build → Run workflow* on `main`, then choose patch, minor
   or major. Version number, image tags and release notes are created automatically.

@@ -4,7 +4,7 @@ name: Build
 
 on:
   push:
-    branches: [main, v2]
+    branches: [main]
     # Changes here never need a new image.
     paths-ignore: &not_in_image ["**.md", "docs/**", "extension/**", "LICENSE", "compose.yaml"]
   pull_request:
