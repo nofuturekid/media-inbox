@@ -79,10 +79,12 @@ jobs:
               patch) version="$major.$minor.$((patch + 1))" ;;
             esac
             names="latest $version"
+            # The release note is the section of this version, without its heading.
+            awk -v head="## [$version]" 'index($0, head) == 1 { on = 1; next } /^(## |\[)/ { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+            grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "::error::CHANGELOG.md has no section for $version."; exit 1; }
           fi
           {
             echo "version=$version"
-            echo "previous=$latest"
             echo "tags<<END"
             for name in $names; do
               echo "ghcr.io/nofuturekid/media-inbox:$name"
@@ -121,7 +123,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-          PREVIOUS: ${{ steps.version.outputs.previous }}
         run: |
-          git log --format='- %s' ${PREVIOUS:+"v$PREVIOUS..HEAD"} > notes.md
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --notes-file notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --notes-file "$RUNNER_TEMP/notes.md"

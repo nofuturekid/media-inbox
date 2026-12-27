@@ -7,4 +7,5 @@
 - User input never becomes free yt-dlp arguments. Options are fixed lists.
 - Never edit a released database migration; add a new one.
 - Keep it simple: no new dependency, workflow or setting without a clear need.
+- A change that people notice gets a line under *Unreleased* in `CHANGELOG.md`.
 - Before committing, run the commands in `docs/development.md`.

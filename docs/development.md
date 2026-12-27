@@ -64,7 +64,9 @@ The app has one workflow, `build.yml`.
 - **Every push** to `main` is tested and published as image tag `next`.
 - **Documentation and extension changes** do not start it.
 - **A release** is a button: *Actions → Build → Run workflow* on `main`, then choose patch, minor
-  or major. Version number, image tags and release notes are created automatically.
+  or major. Version number and image tags are created automatically. The release note is the section
+  of that version in `CHANGELOG.md`; without it the release stops before anything is built. Rename
+  *Unreleased* to the new version before a release, and add a new empty one.
 
 ## Browser extension
 

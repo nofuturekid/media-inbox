@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [2.0.0] - 2026-12-27
+
+Version 2 is a complete rewrite and starts from zero. Coming from version 1, start it with an
+empty config folder. Files that were downloaded already are not touched.
+
+### Added
+
+- Accounts for a household, with a password or without any sign-in. Everybody sees all downloads
+  or only their own.
+- An external provider with OpenID Connect, such as Authentik, can be linked to an account. The
+  password keeps working when the provider is down, and groups of the provider can decide who is
+  an administrator.
+- Phones are connected with a one-time code. On Android the app appears in the share menu.
+- An inbox for links to decide on later, and categories to sort downloads.
+- Site packages add sites with special needs from a Git repository.
+- Presets with a fixed audio bitrate, which older car radios need, and with a subfolder.
+- yt-dlp updates itself without a new image and can be rolled back.
+- Something urgent can overtake the rest of the queue.
+
+### Changed
+
+- The web page is new, in English and German, for phone and desktop.
+- Downloads that were running continue after a restart.
+- The browser extension opens the page of the server in a small window. After its update it needs
+  the address of the server again.
+
+### Removed
+
+- Settings, history, presets and API tokens of version 1 are not read.
+- Bookmarklets; the share menu and the browser extension replace them.
+
+[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/nofuturekid/media-inbox/releases/tag/v2.0.0
