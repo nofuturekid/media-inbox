@@ -315,13 +315,23 @@ h3 {
 }
 /* Something is happening, but nobody knows how long it takes. */
 .bar.busy i {
-  width: 40%;
-  animation: busy 1.4s ease-in-out infinite alternate;
+  width: 100%;
+  opacity: 0.75;
+  animation: busy 1.8s ease-in-out infinite alternate;
 }
 @keyframes busy {
   to {
-    transform: translateX(150%);
+    opacity: 0.3;
   }
+}
+/* The text changes all the time; with its own width, the columns beside it stand still. */
+.col > .st:has(.bar) {
+  width: 230px;
+}
+.col > .st:has(.bar) [data-pt] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .av {
   width: 28px;
