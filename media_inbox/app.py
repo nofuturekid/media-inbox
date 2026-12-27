@@ -203,6 +203,27 @@ class JobBody(LinkBody):
     again: bool = False
 
 
+class EntryBody(LinkBody):
+    """One entry of a group."""
+
+    title: str = ""
+
+
+class GroupBody(JobBody):
+    """Several downloads from one playlist or overview."""
+
+    entries: list[EntryBody] = Field(min_length=1, max_length=20_000)
+
+
+class OrderBody(BaseModel):
+    """Moves downloads or whole groups before another one, or to the end."""
+
+    jobs: list[int] = []
+    groups: list[int] = []
+    before_job: int | None = None
+    before_group: int | None = None
+
+
 class SettingsBody(BaseModel):
     """Settings for everyone."""
 
@@ -593,10 +614,11 @@ def add_download_routes(app: FastAPI) -> None:
     @app.get("/api/jobs")
     def jobs(
         app: App, current: Full, view: Literal["queue", "history"] = "queue", search: str = "",
-        before: int | None = None,
+        before: int | None = None, group: int | None = None,
     ) -> list[dict[str, Any]]:  # fmt: skip
-        statuses, limit = (ACTIVE, 1000) if view == "queue" else (FINISHED, 100)
-        return app.queue.find(statuses, only_user(app, current), search, limit, before)
+        """List downloads. ``group`` selects one group, 0 only downloads without one."""
+        statuses, limit = (ACTIVE, 20_000) if view == "queue" else (FINISHED, 100)
+        return app.queue.find(statuses, only_user(app, current), search, limit, before, group)
 
     @app.get("/api/jobs/{job_id}/log")
     def job_log(job_id: int, app: App, current: Full) -> dict[str, str]:
@@ -605,12 +627,16 @@ def add_download_routes(app: FastAPI) -> None:
 
     @app.post("/api/jobs/{job_id}/{action}")
     def job_action(
-        job_id: int, action: Literal["pause", "resume", "cancel", "front"], app: App, current: Full
+        job_id: int,
+        action: Literal["pause", "resume", "cancel", "front", "now"],
+        app: App,
+        current: Full,
     ) -> dict[str, Any]:
         visible_job(app, current, job_id)
         actions = {
             "pause": app.queue.pause, "resume": app.queue.resume,
             "cancel": app.queue.cancel, "front": app.queue.move_to_front,
+            "now": app.queue.load_now,
         }  # fmt: skip
         return actions[action](job_id)
 
@@ -620,6 +646,54 @@ def add_download_routes(app: FastAPI) -> None:
     ) -> None:
         visible_job(app, current, job_id)
         app.queue.delete(job_id, files, forget)
+
+    def visible_group(app: Services, current: Session, group_id: int) -> dict[str, Any]:
+        group = app.queue.group(group_id)
+        if only_user(app, current) not in (None, group["user_id"]):
+            raise LookupError("Group not found.")
+        return group
+
+    @app.get("/api/groups")
+    def groups(app: App, current: Full) -> list[dict[str, Any]]:
+        return app.queue.groups(only_user(app, current))
+
+    @app.post("/api/groups", status_code=201)
+    def add_group(body: GroupBody, app: App, current: Adding) -> dict[str, Any]:
+        folder = "/".join(part for part in (current.user.folder, body.folder) if part)
+        entries = [(entry.url, entry.title) for entry in body.entries]
+        return app.queue.add_group(
+            current.user.id, body.url, body.title, entries, body.kind, body.options, folder,
+            body.again,
+        )  # fmt: skip
+
+    @app.post("/api/groups/{group_id}/{action}")
+    def group_action(
+        group_id: int, action: Literal["pause", "resume", "retry", "cancel", "front"], app: App,
+        current: Full,
+    ) -> dict[str, Any]:  # fmt: skip
+        visible_group(app, current, group_id)
+        return app.queue.change_group(group_id, action)
+
+    @app.delete("/api/groups/{group_id}")
+    def delete_group(
+        group_id: int, app: App, current: Full, files: bool = False, forget: bool = False
+    ) -> None:
+        visible_group(app, current, group_id)
+        app.queue.delete_group(group_id, files, forget)
+
+    @app.put("/api/queue/order")
+    def change_order(body: OrderBody, app: App, current: Full) -> None:
+        jobs = list(body.jobs)
+        for group_id in body.groups:
+            visible_group(app, current, group_id)
+            jobs += app.queue.group_jobs(group_id)
+        before = body.before_job
+        if body.before_group is not None:
+            visible_group(app, current, body.before_group)
+            before = app.queue.first_waiting(body.before_group)
+        for job_id in [*body.jobs, *([before] if before is not None else [])]:
+            visible_job(app, current, job_id)
+        app.queue.move(jobs, before)
 
     @app.get("/api/stats")
     def stats(app: App, current: Full, since: str = "") -> list[dict[str, Any]]:
@@ -647,7 +721,10 @@ def add_download_routes(app: FastAPI) -> None:
                     except HTTPException:
                         return
                     checked = time.monotonic()
-                if event and only_user(app, current) in (None, event["user_id"]):
+                if event and only_user(app, current) in (
+                    None,
+                    event.get("user_id", current.user.id),
+                ):
                     yield ServerSentEvent(data=event)
         finally:
             unsubscribe()

@@ -117,6 +117,18 @@ MIGRATIONS = [
         PRIMARY KEY (day, user_id, site_id, kind)
     );
     """,
+    """
+    -- Downloads that were added together, for example from a playlist.
+    CREATE TABLE groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        created_at REAL NOT NULL
+    );
+    ALTER TABLE jobs ADD COLUMN group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL;
+    CREATE INDEX jobs_group ON jobs(group_id);
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {

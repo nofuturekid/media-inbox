@@ -8,7 +8,7 @@ import pytest
 from media_inbox.config import Config
 from media_inbox.db import Database
 from media_inbox.events import EventHub
-from media_inbox.jobs import AlreadyLoaded, JobQueue
+from media_inbox.jobs import ACTIVE, FINISHED, AlreadyLoaded, JobQueue
 from media_inbox.loaders import Task
 from media_inbox.sites import Context, SiteRegistry
 from media_inbox.users import Users
@@ -208,3 +208,78 @@ def test_invalid_downloads(make: Any) -> None:
         add(queue, folder="../x")
     with pytest.raises(ValueError):
         queue.add(1, "https://soundcloud.com/x", "video")
+
+
+def add_playlist(queue: JobQueue, count: int = 4, name: str = "p") -> dict[str, Any]:
+    entries = [(f"{URL}{name}{number}", f"Part {number}") for number in range(count)]
+    return queue.add_group(1, URL + name, "Playlist", entries, "video")
+
+
+def order(queue: JobQueue) -> list[int]:
+    return [job["id"] for job in queue.find(ACTIVE)]
+
+
+def test_group_is_one_line_with_a_summary(make: Any, loader: FakeLoader) -> None:
+    loader.hold = True
+    queue = make()
+    done = add(queue, "p0")
+    loader.hold = False
+    wait_for(status(queue, done, "done"))
+    loader.hold = True
+    result = add_playlist(queue)
+    assert result["skipped"] == 1
+    group = result["group"]["id"]
+    wait_for(lambda: queue.group(group)["running"] == 3)
+    assert queue.group(group)["total"] == 3
+    assert queue.find(ACTIVE, group=0) == []
+    assert [job["title"] for job in queue.find(ACTIVE, group=group)]
+    queue.change_group(group, "pause")
+    wait_for(lambda: queue.group(group)["paused"] == 3 and not queue._runs)
+    loader.hold = False
+    queue.change_group(group, "resume")
+    wait_for(lambda: queue.group(group)["done"] == 3 and not queue._runs)
+    assert queue.group(group)["progress"] == 1
+    # The history shows the same group and its parts.
+    assert queue.group(group)["finished_at"]
+    assert len(queue.find(FINISHED, group=group)) == 3
+    queue.delete_group(group)
+    assert queue.groups() == []
+
+
+def test_load_now_makes_room(make: Any, loader: FakeLoader, db: Database) -> None:
+    db.save_setting("parallel", 2)
+    loader.hold = True
+    queue = make()
+    group = add_playlist(queue)["group"]["id"]
+    wait_for(lambda: queue.group(group)["running"] == 2)
+    jobs = order(queue)
+    urgent = add(queue, "urgent")
+    queue.load_now(urgent["id"])
+    wait_for(lambda: urgent["id"] in queue._runs and len(queue._runs) == 2)
+    # The later of the two made room, and is the next one to continue.
+    assert queue.get(jobs[0])["status"] == "running"
+    assert queue.get(jobs[1])["status"] == "queued"
+    assert order(queue) == [urgent["id"], *jobs]
+    loader.hold = False
+    wait_for(lambda: queue.group(group)["done"] == 4 and not queue._runs)
+    assert 1 in loader.resumed_at
+
+
+def test_order_can_be_changed(make: Any, loader: FakeLoader, db: Database) -> None:
+    db.save_setting("parallel", 1)
+    loader.hold = True
+    queue = make()
+    first = add(queue, "first")["id"]
+    group = add_playlist(queue, 3)["group"]["id"]
+    last = add(queue, "last")["id"]
+    parts = queue.group_jobs(group)
+    queue.move([last], before=queue.first_waiting(group))
+    assert order(queue) == [first, last, *parts]
+    queue.move([parts[2]], before=parts[0])
+    assert order(queue) == [first, last, parts[2], parts[0], parts[1]]
+    queue.move([last])
+    assert order(queue)[-1] == last
+    queue.change_group(group, "front")
+    assert order(queue) == [parts[2], parts[0], parts[1], first, last]
+    with pytest.raises(LookupError):
+        queue.move([999])

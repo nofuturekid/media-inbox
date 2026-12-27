@@ -10,6 +10,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from . import net
 from .config import Config
@@ -119,35 +120,80 @@ class JobQueue:
         folder: str = "", title: str = "", again: bool = False,
     ) -> dict[str, Any]:  # fmt: skip
         """Queue a download. Raises AlreadyLoaded unless ``again`` is set."""
-        if kind not in KINDS:
-            raise ValueError("Please choose video, audio or images.")
-        options = check_options(kind, options or {})
-        folder = net.clean_folder(folder)
+        options, folder = self._check_request(kind, options, folder)
         url = net.check_url(url, self.config.allow_private_urls)
-        site = self.registry.find(url)
-        if kind not in site.kinds:
-            raise ValueError(f"{site.name or 'This site'} does not offer this kind.")
-        if not again:
-            self._check_known(url, kind)
+        site_id = self._site_id(url, kind)
+        if not again and (known := self._known(url, kind)):
+            raise AlreadyLoaded(known["name"] or "", known["created_at"])
         with self._wake:
-            job_id = self.db.insert(
-                "INSERT INTO jobs (work_id, user_id, url, site_id, kind, options, folder, title, "
-                "status, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?)",
-                uuid.uuid4().hex, user_id, url, site.id, kind, json.dumps(options), folder,
-                title.strip()[:500], QUEUED, time.time(),
-            )  # fmt: skip
+            job_id = self._insert(user_id, url, site_id, kind, options, folder, title, None)
             self._wake.notify_all()
         return self._changed(job_id)
 
-    def _check_known(self, url: str, kind: str) -> None:
-        known = self.db.one(
+    def add_group(
+        self, user_id: int, url: str, title: str, entries: list[tuple[str, str]], kind: str,
+        options: dict[str, Any] | None = None, folder: str = "", again: bool = False,
+    ) -> dict[str, Any]:  # fmt: skip
+        """Queue several entries (address, title) as one group; known ones are skipped."""
+        options, folder = self._check_request(kind, options, folder)
+        new: dict[str, tuple[str, str]] = {}
+        hosts: set[str] = set()
+        for entry_url, entry_title in entries:
+            # A playlist repeats the same host, so its address is looked up only once.
+            host = urlsplit(entry_url.strip()).netloc
+            clean = net.check_url(entry_url, self.config.allow_private_urls or host in hosts)
+            hosts.add(host)
+            site_id = self._site_id(clean, kind)
+            if again or not self._known(clean, kind):
+                new[clean] = (site_id, entry_title)
+        result: dict[str, Any] = {"group": None, "skipped": len(entries) - len(new)}
+        if new:
+            with self._wake, self.db.transaction():
+                group_id = self.db.insert(
+                    "INSERT INTO groups (user_id, title, url, created_at) VALUES (?, ?, ?, ?)",
+                    user_id, title.strip()[:500] or url, url, time.time(),
+                )  # fmt: skip
+                for clean, (site_id, entry_title) in new.items():
+                    self._insert(
+                        user_id, clean, site_id, kind, options, folder, entry_title, group_id
+                    )
+                self._wake.notify_all()
+            result["group"] = self.group(group_id)
+            self._queue_changed()
+        return result
+
+    @staticmethod
+    def _check_request(
+        kind: str, options: dict[str, Any] | None, folder: str
+    ) -> tuple[dict[str, Any], str]:
+        if kind not in KINDS:
+            raise ValueError("Please choose video, audio or images.")
+        return check_options(kind, options or {}), net.clean_folder(folder)
+
+    def _site_id(self, url: str, kind: str) -> str:
+        site = self.registry.find(url)
+        if kind not in site.kinds:
+            raise ValueError(f"{site.name or 'This site'} does not offer this kind.")
+        return site.id
+
+    def _insert(
+        self, user_id: int, url: str, site_id: str, kind: str, options: dict[str, Any],
+        folder: str, title: str, group_id: int | None,
+    ) -> int:  # fmt: skip
+        return self.db.insert(
+            "INSERT INTO jobs (work_id, user_id, url, site_id, kind, options, folder, title, "
+            "status, position, created_at, group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?)",
+            uuid.uuid4().hex, user_id, url, site_id, kind, json.dumps(options), folder,
+            title.strip()[:500], QUEUED, time.time(), group_id,
+        )  # fmt: skip
+
+    def _known(self, url: str, kind: str) -> sqlite3.Row | None:
+        return self.db.one(
             "SELECT m.created_at, u.name FROM memory m LEFT JOIN users u ON u.id = m.user_id "
             "WHERE m.url = ? AND m.kind = ? ORDER BY m.created_at DESC",
             url, kind,
         )  # fmt: skip
-        if known is not None:
-            raise AlreadyLoaded(known["name"] or "", known["created_at"])
 
     def pause(self, job_id: int) -> dict[str, Any]:
         """Pause a download and keep its partial files."""
@@ -193,12 +239,133 @@ class JobQueue:
         return self._changed(job_id)
 
     def move_to_front(self, job_id: int) -> dict[str, Any]:
-        """Download this job next."""
+        """Download this job as soon as a place is free."""
         self._row(job_id)
+        self._to_front(job_id)
+        return self._changed(job_id)
+
+    def _to_front(self, job_id: int) -> None:
         self.db.run(
             "UPDATE jobs SET position = (SELECT MIN(position) - 1 FROM jobs) WHERE id = ?", job_id
         )
+
+    def load_now(self, job_id: int) -> dict[str, Any]:
+        """Start a job immediately.
+
+        If every place is taken, the running download that is last in the order makes room. It
+        goes back to the queue and later continues where it stopped.
+        """
+        with self._wake:
+            if job_id not in self._runs:
+                if self._row(job_id)["status"] != QUEUED:
+                    self.resume(job_id)
+                self._to_front(job_id)
+                self._make_room()
+                self._wake.notify_all()
         return self._changed(job_id)
+
+    def _make_room(self) -> None:
+        if len(self._runs) < self.db.setting("parallel"):
+            return
+        rows = self.db.all("SELECT id FROM jobs WHERE status = ? ORDER BY position DESC", RUNNING)
+        for row in rows:
+            run = self._runs.get(row["id"])
+            if run is not None and not run.stop.is_set():
+                run.stop.set()  # The default for a stopped run is to be queued again.
+                return
+
+    def move(self, job_ids: list[int], before: int | None = None) -> None:
+        """Move unfinished jobs, in the given order, before another one or to the end."""
+        with self._wake, self.db.transaction():
+            order = [
+                row["id"]
+                for row in self.db.all(
+                    f"SELECT id FROM jobs WHERE status IN ({_marks(ACTIVE)}) ORDER BY position, id",
+                    *ACTIVE,
+                )
+            ]
+            moved = list(dict.fromkeys(job_ids))
+            if before in moved:
+                return
+            if not set(moved) <= set(order) or (before is not None and before not in order):
+                raise LookupError("One of the downloads is already finished.")
+            rest = [job_id for job_id in order if job_id not in set(moved)]
+            index = len(rest) if before is None else rest.index(before)
+            for position, job_id in enumerate([*rest[:index], *moved, *rest[index:]], 1):
+                self.db.run("UPDATE jobs SET position = ? WHERE id = ?", position, job_id)
+        self._queue_changed()
+
+    # Groups
+
+    def group(self, group_id: int) -> dict[str, Any]:
+        """Return a summary of one group."""
+        found = self.groups(group_id=group_id)
+        if not found:
+            raise LookupError("Group not found.")
+        return found[0]
+
+    def groups(
+        self, user_id: int | None = None, group_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Summarize groups, so a long playlist is one line until it is opened."""
+        rows = self.db.all(
+            "SELECT g.*, COUNT(*) AS total, AVG(CASE j.status WHEN 'done' THEN 1 ELSE j.progress "
+            "END) AS progress, SUM(j.size) AS size, "
+            "MAX(j.finished_at) AS finished_at, "
+            + ", ".join(f"SUM(j.status = '{name}') AS {name}" for name in (*ACTIVE, *FINISHED))
+            + ", MIN(CASE WHEN j.status IN ('queued', 'paused') THEN j.position END) AS position "
+            "FROM groups g JOIN jobs j ON j.group_id = g.id "
+            "WHERE (?1 IS NULL OR g.user_id = ?1) AND (?2 IS NULL OR g.id = ?2) "
+            "GROUP BY g.id ORDER BY g.id",
+            user_id, group_id,
+        )  # fmt: skip
+        return [dict(row) for row in rows]
+
+    def group_jobs(self, group_id: int, statuses: tuple[str, ...] = ACTIVE) -> list[int]:
+        """Return the job ids of a group in download order."""
+        rows = self.db.all(
+            f"SELECT id FROM jobs WHERE group_id = ? AND status IN ({_marks(statuses)}) "
+            "ORDER BY position, id",
+            group_id, *statuses,
+        )  # fmt: skip
+        return [row["id"] for row in rows]
+
+    def first_waiting(self, group_id: int) -> int:
+        """Return the job that marks the place of a group in the queue."""
+        jobs = self.group_jobs(group_id, (QUEUED, PAUSED)) or self.group_jobs(group_id)
+        if not jobs:
+            raise LookupError("This group is already finished.")
+        return jobs[0]
+
+    def change_group(self, group_id: int, action: str) -> dict[str, Any]:
+        """Apply an action to every job of a group it fits."""
+        with self._wake, self.db.transaction():
+            if action == "front":
+                jobs = self.group_jobs(group_id, (QUEUED, PAUSED))
+                for job_id in reversed(jobs):
+                    self._to_front(job_id)
+            else:
+                command, statuses = {
+                    "pause": (self.pause, (QUEUED, RUNNING)),
+                    "resume": (self.resume, (PAUSED,)),
+                    "retry": (self.resume, (FAILED,)),
+                    "cancel": (self.cancel, (QUEUED, RUNNING, PAUSED)),
+                }[action]
+                for job_id in self.group_jobs(group_id, statuses):
+                    if statuses == (PAUSED,) and job_id in self._runs:
+                        continue
+                    command(job_id)
+        self._queue_changed()
+        return self.group(group_id)
+
+    def delete_group(self, group_id: int, files: bool = False, forget: bool = False) -> None:
+        """Remove the finished jobs of a group from the history."""
+        for job_id in self.group_jobs(group_id, FINISHED):
+            self.delete(job_id, files, forget)
+
+    def _queue_changed(self) -> None:
+        """Tell browsers to load the queue again; cheaper than one event per job."""
+        self.events.publish({"type": "queue"})
 
     def delete(self, job_id: int, files: bool = False, forget: bool = False) -> None:
         """Remove a finished job from the history, optionally with its files."""
@@ -215,6 +382,11 @@ class JobQueue:
                     row["kind"], row["url"], row["site_id"], row["media_id"],
                 )  # fmt: skip
             self.db.run("DELETE FROM jobs WHERE id = ?", job_id)
+            self.db.run(
+                "DELETE FROM groups WHERE id = ? AND id NOT IN "
+                "(SELECT group_id FROM jobs WHERE group_id IS NOT NULL)",
+                row["group_id"],
+            )
             shutil.rmtree(self.config.work_dir / row["work_id"], ignore_errors=True)
         self.events.publish({"type": "deleted", "id": job_id, "user_id": row["user_id"]})
 
@@ -258,10 +430,13 @@ class JobQueue:
 
     def find(
         self, statuses: tuple[str, ...], user_id: int | None = None, search: str = "",
-        limit: int = 100, before: int | None = None,
+        limit: int = 100, before: int | None = None, group: int | None = None,
     ) -> list[dict[str, Any]]:  # fmt: skip
-        """Return jobs; the queue in download order, the history newest first."""
-        where = [f"status IN ({','.join('?' * len(statuses))})"]
+        """Return jobs; the queue in download order, the history newest first.
+
+        ``group`` limits the list to one group; 0 means jobs without a group.
+        """
+        where = [f"status IN ({_marks(statuses)})"]
         args: list[Any] = [*statuses]
         if user_id is not None:
             where.append("user_id = ?")
@@ -269,6 +444,9 @@ class JobQueue:
         if search:
             where.append("(instr(lower(title), lower(?)) OR instr(lower(url), lower(?)))")
             args += [search, search]
+        if group is not None:
+            where.append("COALESCE(group_id, 0) = ?")
+            args.append(group)
         if before is not None:
             where.append("id < ?")
             args.append(before)
@@ -286,6 +464,7 @@ class JobQueue:
             for key in (
                 "id", "user_id", "url", "site_id", "kind", "folder", "title", "status",
                 "progress", "size", "seconds", "error", "created_at", "finished_at",
+                "group_id", "position",
             )
         }  # fmt: skip
         result["options"] = json.loads(row["options"])
@@ -482,6 +661,10 @@ class JobQueue:
             date.today().isoformat(), row["user_id"], row["site_id"], row["kind"],
             0 if failed else 1, failed, size, seconds,
         )  # fmt: skip
+
+
+def _marks(values: tuple[str, ...]) -> str:
+    return ",".join("?" * len(values))
 
 
 def _move(source: Path, target: Path) -> None:

@@ -12,7 +12,7 @@ MODULE = """
 from media_inbox.sites import Item
 
 def inspect(context, url):
-    return Item(title="{title}", images=[url + "/1.jpg"])
+    return Item(title="{title}", images=[url + context.settings["suffix"]])
 """
 
 
@@ -22,6 +22,7 @@ def write_package(folder: Path, title: str = "One", api: int = 1, name: str = "d
     (folder / "package.toml").write_text(f'id = "{name}"\nversion = "{title}"\napi = {api}\n')
     (site / "site.toml").write_text(
         'name = "Photos"\nurls = ["photos.example"]\nkinds = ["images"]\n'
+        '[settings]\nsuffix = "/1.jpg"\n'
     )
     (site / "module.py").write_text(MODULE.format(title=title))
 
@@ -120,3 +121,11 @@ def test_ytdlp_metadata() -> None:
     entries = [{"url": "https://a.example/1", "title": "A"}, None]
     playlist = Context(False, lambda _: {"_type": "playlist", "entries": entries})
     assert [entry.title for entry in read_with_ytdlp(playlist, "x").entries] == ["A"]
+
+
+def test_settings_reach_the_module(packages: PackageManager, registry: SiteRegistry) -> None:
+    write_package(packages.local / "demo")
+    packages.reload()
+    url = "https://photos.example/a"
+    item = registry.find(url).inspect(Context(False, lambda _: {}), url)
+    assert item.images == ["https://photos.example/a/1.jpg"]

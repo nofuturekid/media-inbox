@@ -9,7 +9,7 @@ import json
 import re
 import tomllib
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -63,6 +63,8 @@ class Context:
     ytdlp: Callable[[str], dict[str, Any]]
     # The requested page of an overview, starting at 1.
     page: int = 1
+    # The [settings] of site.toml.
+    settings: dict[str, Any] = field(default_factory=dict)
 
     def fetch(
         self,
@@ -84,6 +86,7 @@ class Site:
     kinds: tuple[str, ...]
     package: str = ""
     module: ModuleType | None = None
+    settings: dict[str, Any] = field(default_factory=dict, compare=False)
 
     def match(self, url: str) -> int:
         """Return how specific this site matches a URL; 0 means not at all."""
@@ -102,7 +105,7 @@ class Site:
     def inspect(self, context: Context, url: str) -> Item:
         """Read a link. Raises an exception with a readable message on failure."""
         if self.module is not None and hasattr(self.module, "inspect"):
-            item = self.module.inspect(context, url)
+            item = self.module.inspect(replace(context, settings=self.settings), url)
             if not isinstance(item, Item):
                 raise TypeError(f"The module of {self.name} did not return an Item.")
         else:
@@ -177,6 +180,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
         data = tomllib.loads((folder / "site.toml").read_text("utf-8"))
         urls = tuple(str(url).lower() if "/" not in url else str(url) for url in data["urls"])
         kinds = tuple(data["kinds"])
+        settings = dict(data.get("settings", {}))
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(f"{name}/site.toml is not valid: {error}") from error
     if not _ID.fullmatch(name):
@@ -196,7 +200,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
             raise ValueError(f"{name}/module.py failed: {error}") from error
     return Site(
         f"{package_id}/{name}" if package_id != "builtin" else name,
-        str(data.get("name", name)), urls, kinds, package_id, module,
+        str(data.get("name", name)), urls, kinds, package_id, module, settings,
     )  # fmt: skip
 
 

@@ -31,9 +31,12 @@ class EventHub:
         """Send an event to every client. Safe to call from any thread."""
 
         def put(queue: asyncio.Queue[Event]) -> None:
-            # A stalled client drops events and reloads the list when it reconnects.
-            if not queue.full():
-                queue.put_nowait(event)
+            if queue.full():
+                # Too many changes to follow one by one: tell the client to load the list again.
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait({"type": "queue"})
+            queue.put_nowait(event)
 
         with self._lock:
             for queue, loop in self._clients.items():

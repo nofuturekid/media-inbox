@@ -177,3 +177,34 @@ def test_inspect_reports_readable_errors(
     answer = client.post("/api/inspect", json={"url": "https://videos.example/"})
     assert answer.status_code == 502
     assert "Unsupported URL" in answer.json()["detail"]
+
+
+def test_groups_and_order(client: TestClient) -> None:
+    client.app.state.services.queue._closing = True  # type: ignore[attr-defined]
+    base = "https://videos.example/"
+    entries = [{"url": f"{base}{number}"} for number in range(3)]
+    body = {"url": base, "title": "List", "kind": "video", "entries": entries}
+    group = client.post("/api/groups", json=body).json()["group"]
+    single = client.post("/api/jobs", json={"url": base + "x", "kind": "video"}).json()
+    order = {"jobs": [single["id"]], "before_group": group["id"]}
+    assert client.put("/api/queue/order", json=order).status_code == 200
+    jobs = client.get("/api/jobs").json()
+    assert [job["group_id"] for job in jobs] == [None, *[group["id"]] * 3]
+    assert len(client.get(f"/api/jobs?group={group['id']}").json()) == 3
+    assert client.post(f"/api/groups/{group['id']}/cancel").json()["canceled"] == 3
+    assert client.delete(f"/api/groups/{group['id']}").status_code == 200
+    assert client.get("/api/groups").json() == []
+
+
+def test_groups_respect_visibility(signed_in: TestClient) -> None:
+    signed_in.app.state.services.queue._closing = True  # type: ignore[attr-defined]
+    signed_in.post("/api/users", json={"name": "Sam", "password": PASSWORD})
+    signed_in.patch("/api/settings", json={"visibility": "own"})
+    base = "https://videos.example/"
+    body = {"url": base, "kind": "video", "entries": [{"url": base + "1"}]}
+    group = signed_in.post("/api/groups", json=body).json()["group"]["id"]
+    sam = other(signed_in)
+    sam.post("/api/login", json={"name": "Sam", "password": PASSWORD})
+    assert sam.get("/api/groups").json() == []
+    assert sam.post(f"/api/groups/{group}/pause").status_code == 404
+    assert sam.put("/api/queue/order", json={"groups": [group]}).status_code == 404
