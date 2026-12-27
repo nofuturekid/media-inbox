@@ -6,7 +6,7 @@ COPY web .
 RUN npm run build
 
 FROM python:3.13-slim AS build
-RUN pip install --no-cache-dir uv
+RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 # Without compiled files, every start of yt-dlp takes seconds longer.
@@ -14,7 +14,7 @@ RUN uv sync --frozen --no-dev --no-install-project --no-cache --compile-bytecode
 
 FROM python:3.13-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg git \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg git \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /config /downloads \
     && chown 99:100 /config /downloads
