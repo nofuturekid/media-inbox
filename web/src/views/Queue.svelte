@@ -163,7 +163,13 @@
       {#if row.category_id}
         <span class="tag"><Icon name="folder" />{categoryName(row.category_id)}</span>
       {/if}
-    {:else if key === 'status'}<StatusCell {row} />
+    {:else if key === 'status'}<StatusCell
+        {row}
+        onfailed={(group) => {
+          app.failedOf = group;
+          app.go('/history');
+        }}
+      />
     {:else}<Avatar id={row.user_id} />{/if}
   {/snippet}
   {#snippet primary(row)}

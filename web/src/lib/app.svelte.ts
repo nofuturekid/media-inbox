@@ -30,6 +30,8 @@ class App {
   online = $state(true);
   path = $state(location.pathname);
   toast = $state<Toast | null>(null);
+  /** The group whose failed downloads the history shows when it opens. */
+  failedOf: number | null = null;
 
   users = $state<User[]>([]);
   settings = $state<Settings | null>(null);

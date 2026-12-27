@@ -6,7 +6,13 @@
   import type { IconName } from '../lib/icons';
   import Icon from './Icon.svelte';
 
-  let { row, history = false }: { row: DownloadRow; history?: boolean } = $props();
+  interface Props {
+    row: DownloadRow;
+    history?: boolean;
+    /** Show the failed downloads of a group. */
+    onfailed: (group: number) => void;
+  }
+  let { row, history = false, onfailed }: Props = $props();
 
   const states: Record<Status, { look: string; icon: IconName; text: string }> = $derived({
     queued: { look: 'wait', icon: 'clock', text: T.stateQueued },
@@ -39,7 +45,9 @@
       </span>
     {/if}
     {#if group.failed}
-      <span class="st error"><Icon name="warning" />{T.groupFailed(group.failed)}</span>
+      <button class="st error failed" onclick={() => onfailed(group.id)}>
+        <Icon name="warning" />{T.groupFailed(group.failed)}
+      </button>
     {/if}
     {#if !history}{@render bar(group.progress)}{/if}
   </div>
@@ -67,5 +75,13 @@
 <style>
   .block {
     display: block;
+  }
+  .failed {
+    padding: 0;
+    border: 0;
+    background: none;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
   }
 </style>

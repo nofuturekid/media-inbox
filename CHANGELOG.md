@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A click on "2 failed" of a playlist shows exactly these downloads, and "Retry all" repeats them.
 - A playlist has a box above the list that selects everything or nothing. The button "None" did not
   say what it does.
 - A long playlist scrolls by itself, so the buttons for video and audio stay visible.

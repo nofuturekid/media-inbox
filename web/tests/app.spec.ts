@@ -131,6 +131,40 @@ test('entries of a list are chosen and stay together', async ({ page }) => {
   expect(await order(page)).toEqual([title(name), 'Part 2', 'Part 12', 'Part 20']);
 });
 
+test('the failed entries of a list are one click away', async ({ page }) => {
+  const name = unique('partly');
+  const entry = (part: string) => ({ url: `https://clips.example/${name}/${part}`, title: part });
+  await addVideo(page, unique('broken-other'));
+  await api(page, 'POST', '/groups', {
+    url: `https://clips.example/${name}`,
+    title: title(name),
+    kind: 'video',
+    entries: ['broken-1', 'fast-2', 'broken-3', 'slow-4'].map(entry),
+  });
+  await page.goto('/downloads');
+  await page.getByRole('button', { name: say(page, '2 failed', '2 fehlgeschlagen') }).click();
+  await expect(page).toHaveURL('/history');
+  await expect
+    .poll(async () => (await order(page)).sort())
+    .toEqual([title(name), 'broken-1', 'broken-3'].sort());
+
+  // Only this list is repeated, not everything that ever failed.
+  const groups: { id: number; title: string }[] = await api(page, 'GET', '/groups');
+  const { id } = groups.find((group) => group.title === title(name))!;
+  const retried: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') retried.push(new URL(request.url()).pathname);
+  });
+  await page.getByRole('button', { name: say(page, 'Retry all', 'Alle wiederholen') }).click();
+  await expect.poll(() => retried).toEqual([`/api/groups/${id}/retry`]);
+
+  await page
+    .getByRole('button', { name: title(name), exact: true })
+    .first()
+    .click();
+  await expect(page.getByLabel(say(page, 'Status', 'Status'), { exact: true })).toHaveValue('');
+});
+
 test('something urgent overtakes a long list', async ({ page }) => {
   await api(page, 'PATCH', '/settings', { parallel: 2 });
   const [list, urgent] = [unique('course'), unique('urgent')];

@@ -19,7 +19,10 @@
   const PAGE = 100;
 
   let search = $state('');
-  let filters = $state({ user: '', status: '', kind: '', category: '' });
+  const noFilters = { user: '', status: '', kind: '', category: '', group: '' };
+  const failedOf = (group: number) => ({ ...noFilters, status: 'failed', group: String(group) });
+  let filters = $state(app.failedOf === null ? { ...noFilters } : failedOf(app.failedOf));
+  app.failedOf = null;
   let showFilters = $state(false);
 
   /** Without filters: jobs without a group. With filters: everything that matches. */
@@ -47,9 +50,16 @@
     const time = (row: DownloadRow) => row.group?.finished_at ?? row.job?.finished_at ?? 0;
     return [...jobs.map(jobRow), ...groups].sort((a, b) => time(b) - time(a));
   });
+  /** Exactly the failed downloads of one group; it may have more than are loaded here. */
+  const failedGroup = $derived(
+    JSON.stringify(filters) === JSON.stringify(failedOf(Number(filters.group))) && !search.trim()
+      ? app.groups.find((group) => String(group.id) === filters.group)
+      : undefined,
+  );
   const failed = $derived(
-    jobs.filter((job) => job.status === 'failed').length +
-      (filtered ? 0 : app.groups.reduce((sum, group) => sum + group.failed, 0)),
+    failedGroup?.failed ??
+      jobs.filter((job) => job.status === 'failed').length +
+        (filtered ? 0 : app.groups.reduce((sum, group) => sum + group.failed, 0)),
   );
 
   function query(extra: Record<string, string>): string {
@@ -135,6 +145,10 @@
 
   async function retryAll() {
     await app.try(async () => {
+      if (failedGroup) {
+        await api('POST', `/groups/${failedGroup.id}/retry`);
+        return;
+      }
       for (const job of jobs.filter((job) => job.status === 'failed')) {
         await api('POST', `/jobs/${job.id}/resume`);
       }
@@ -208,6 +222,13 @@
     {/if}
   </div>
 </div>
+{#if filters.group}
+  <p>
+    <button class="b" title={T.resetFilters} onclick={() => (filters = { ...noFilters })}>
+      {app.groups.find((group) => String(group.id) === filters.group)?.title}<Icon name="x" />
+    </button>
+  </p>
+{/if}
 {#if failed}
   <div class="note flex">
     <span style="flex:1">{T.failedNote(failed)}</span>
@@ -257,7 +278,14 @@
         {#if row.category_id}
           <span class="tag"><Icon name="folder" />{categoryName(row.category_id)}</span>
         {/if}
-      {:else if key === 'status'}<StatusCell {row} history />
+      {:else if key === 'status'}<StatusCell
+          {row}
+          history
+          onfailed={(group) => {
+            search = '';
+            filters = failedOf(group);
+          }}
+        />
       {:else if key === 'when'}
         <span class="sm">{ago(row.group?.finished_at ?? row.job?.finished_at ?? 0)}</span>
       {:else}<Avatar id={row.user_id} />{/if}
@@ -269,7 +297,7 @@
             class="b"
             onclick={() => {
               search = '';
-              filters = { user: '', status: '', kind: '', category: '' };
+              filters = { ...noFilters };
             }}
           >
             {T.resetFilters}
