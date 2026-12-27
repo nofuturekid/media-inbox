@@ -1,0 +1,53 @@
+# Media Inbox
+
+A self-hosted inbox for video, audio and image downloads, for one person or a household.
+Share a link, choose what you want, and the server downloads it.
+
+> **Version 2 is under construction.** The server and its API work, the web interface does not
+> exist yet. Until then, use version 1.
+
+## What works today
+
+- **Downloads** of video, audio and images. Almost every site works through
+  [yt-dlp](https://github.com/yt-dlp/yt-dlp); sites with special needs are added as
+  [packages](docs/site-packages.md).
+- **A queue that survives restarts**, including downloads that were running.
+- **yt-dlp updates without a new image**: automatic or on request, tested before use, and
+  reversible.
+- **Users and devices**: sign-in is optional. Phones are connected with a one-time code and
+  stay signed in until you remove them.
+
+## Start
+
+```sh
+docker compose up -d
+```
+
+[`compose.yaml`](compose.yaml) uses the folders `config` and `downloads` next to it. The
+container runs as user 99 and group 100; both folders must be writable for them, or set `user:`.
+The API is described at `http://<server>:8787/api/docs`.
+
+Sign-in is off at first: everyone who can reach the server can use it. Do not expose it to the
+internet that way.
+
+## Configuration
+
+Almost everything is a setting inside the app. Only what is needed at startup, or must not be
+changed remotely, is in `config/config.toml`. All entries are optional:
+
+| Setting | Meaning |
+| --- | --- |
+| `public_url` | Address behind a reverse proxy, for example `https://inbox.example.com` |
+| `allowed_hosts` | More host names. IP addresses and local names always work |
+| `allow_private_urls` | Allow downloads from the local network. Default: `false` |
+| `package_sources` | [Site packages](docs/site-packages.md) to install |
+| `host`, `port`, `download_dir` | Also available as `MEDIA_INBOX_HOST`, `_PORT` and `_DOWNLOAD_DIR` |
+
+Locked out? These commands run inside the container:
+
+```sh
+python -m media_inbox login-off
+python -m media_inbox set-password admin
+```
+
+[Development](docs/development.md) · [License](LICENSE)

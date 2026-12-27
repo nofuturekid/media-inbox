@@ -1,0 +1,222 @@
+"""Sites: which kinds a link offers and how to read it.
+
+Every link works through yt-dlp. A site only describes what differs from that. Sites come
+in packages; docs/site-packages.md describes the format.
+"""
+
+import importlib.util
+import json
+import re
+import tomllib
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+from urllib.parse import urlsplit
+
+from . import net
+
+# Raise this only when existing packages would break.
+API_VERSION = 1
+KINDS = ("video", "audio", "images")
+_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,49}")
+
+
+@dataclass
+class Entry:
+    """One entry of a playlist or overview page."""
+
+    url: str
+    title: str = ""
+    id: str = ""
+
+
+@dataclass
+class Item:
+    """What a site knows about a link. Only the fields that apply are filled."""
+
+    title: str = ""
+    id: str = ""
+    kinds: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
+    entries: list[Entry] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)
+    # A direct address for yt-dlp, if it cannot read the page itself.
+    media_url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return plain data for the API."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Context:
+    """Everything a site module gets from the app."""
+
+    allow_private: bool
+    # Reads a link with yt-dlp and returns its JSON.
+    ytdlp: Callable[[str], dict[str, Any]]
+
+    def fetch(self, url: str, headers: dict[str, str] | None = None) -> str:
+        """Download a page as text."""
+        return net.fetch_text(url, headers, self.allow_private)
+
+
+@dataclass(frozen=True)
+class Site:
+    """One site of a package."""
+
+    id: str
+    name: str
+    urls: tuple[str, ...]
+    kinds: tuple[str, ...]
+    package: str = ""
+    module: ModuleType | None = None
+
+    def match(self, url: str) -> int:
+        """Return how specific this site matches a URL; 0 means not at all."""
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".")
+        best = 0
+        for pattern in self.urls:
+            domain, slash, path = pattern.partition("/")
+            if host != domain and not host.endswith("." + domain):
+                continue
+            if slash and not parts.path.startswith("/" + path):
+                continue
+            best = max(best, len(pattern))
+        return best
+
+    def inspect(self, context: Context, url: str) -> Item:
+        """Read a link. Raises an exception with a readable message on failure."""
+        if self.module is not None and hasattr(self.module, "inspect"):
+            item = self.module.inspect(context, url)
+            if not isinstance(item, Item):
+                raise TypeError(f"The module of {self.name} did not return an Item.")
+        else:
+            item = read_with_ytdlp(context, url)
+        offered = item.kinds or list(self.kinds)
+        item.kinds = [kind for kind in self.kinds if kind in offered] or list(self.kinds)
+        return item
+
+
+GENERIC = Site("generic", "", (), ("video", "audio"))
+
+
+def read_with_ytdlp(context: Context, url: str) -> Item:
+    """Turn yt-dlp metadata into an Item."""
+    data = context.ytdlp(url)
+    item = Item(
+        title=str(data.get("title") or ""),
+        id=str(data.get("id") or ""),
+        tags=[str(tag) for tag in data.get("tags") or []],
+    )
+    if data.get("_type") in ("playlist", "multi_video"):
+        item.entries = [
+            Entry(
+                str(entry.get("webpage_url") or entry.get("url")),
+                str(entry.get("title") or ""),
+                str(entry.get("id") or ""),
+            )
+            for entry in data.get("entries") or []
+            if entry and (entry.get("webpage_url") or entry.get("url"))
+        ]
+        return item
+    formats = data.get("formats") or []
+    if formats and all(entry.get("vcodec") == "none" for entry in formats):
+        item.kinds = ["audio"]
+    return item
+
+
+@dataclass(frozen=True)
+class Package:
+    """A loaded package folder."""
+
+    id: str
+    name: str
+    version: str
+    sites: tuple[Site, ...]
+
+
+def load_package(folder: Path) -> Package:
+    """Load a package folder. Raises ValueError with a readable message."""
+    try:
+        data = tomllib.loads((folder / "package.toml").read_text("utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"package.toml cannot be read: {error}") from error
+    package_id = str(data.get("id", ""))
+    if not _ID.fullmatch(package_id):
+        raise ValueError("The package needs an id of lowercase letters, digits and hyphens.")
+    if data.get("api") != API_VERSION:
+        raise ValueError(
+            f"The package is made for interface {data.get('api')}, this app provides {API_VERSION}."
+        )
+    sites = [
+        _load_site(path.parent, package_id) for path in sorted(folder.glob("sites/*/site.toml"))
+    ]
+    return Package(
+        package_id, str(data.get("name", package_id)), str(data.get("version", "")), tuple(sites)
+    )
+
+
+def _load_site(folder: Path, package_id: str) -> Site:
+    name = folder.name
+    try:
+        data = tomllib.loads((folder / "site.toml").read_text("utf-8"))
+        urls = tuple(str(url).lower() if "/" not in url else str(url) for url in data["urls"])
+        kinds = tuple(data["kinds"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"{name}/site.toml is not valid: {error}") from error
+    if not _ID.fullmatch(name):
+        raise ValueError(f"{name}: use lowercase letters, digits and hyphens.")
+    if not urls or not kinds or not set(kinds) <= set(KINDS):
+        raise ValueError(f"{name}/site.toml needs urls and kinds ({', '.join(KINDS)}).")
+    module = None
+    if (path := folder / "module.py").exists():
+        spec = importlib.util.spec_from_file_location(
+            f"media_inbox_site_{package_id}_{name}".replace("-", "_"), path
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            raise ValueError(f"{name}/module.py failed: {error}") from error
+    return Site(
+        f"{package_id}/{name}" if package_id != "builtin" else name,
+        str(data.get("name", name)), urls, kinds, package_id, module,
+    )  # fmt: skip
+
+
+class SiteRegistry:
+    """Finds the site for a link. Added packages win over built-in sites."""
+
+    def __init__(self) -> None:
+        self._builtin = load_package(Path(__file__).parent / "builtin").sites
+        self._added: tuple[Site, ...] = ()
+
+    def set_packages(self, packages: list[Package]) -> None:
+        """Replace all added packages at once."""
+        self._added = tuple(site for package in packages for site in package.sites)
+
+    def all(self) -> list[Site]:
+        """Return every known site."""
+        return [*self._added, *self._builtin]
+
+    def find(self, url: str) -> Site:
+        """Return the most specific site for a URL, or the generic one."""
+        for group in (self._added, self._builtin):
+            best = max(group, key=lambda site: site.match(url), default=None)
+            if best is not None and best.match(url):
+                return best
+        return GENERIC
+
+
+def parse_json(text: str) -> dict[str, Any]:
+    """Parse yt-dlp output and insist on an object."""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("yt-dlp returned unexpected data.")
+    return data

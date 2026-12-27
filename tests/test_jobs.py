@@ -1,0 +1,210 @@
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from media_inbox.config import Config
+from media_inbox.db import Database
+from media_inbox.events import EventHub
+from media_inbox.jobs import AlreadyLoaded, JobQueue
+from media_inbox.loaders import Task
+from media_inbox.sites import Context, SiteRegistry
+from media_inbox.users import Users
+
+from .conftest import wait_for
+
+URL = "https://videos.example/"
+
+
+class FakeLoader:
+    """Writes one byte per step and waits while ``hold`` is set."""
+
+    def __init__(self) -> None:
+        self.hold = False
+        self.error = ""
+        self.resumed_at: list[int] = []
+
+    def load(self, task: Task) -> list[Path]:
+        path = task.work / "media.mp4"
+        self.resumed_at.append(path.stat().st_size if path.exists() else 0)
+        task.report(title="A: title", media_id=task.url)
+        with path.open("ab") as file:
+            file.write(b"x")
+        while self.hold:
+            task.stop.wait(0.01)
+            task.check_stop()
+        if self.error:
+            raise RuntimeError(self.error)
+        return [path]
+
+
+@pytest.fixture
+def loader() -> FakeLoader:
+    return FakeLoader()
+
+
+@pytest.fixture
+def make(db: Database, config: Config, loader: FakeLoader) -> Any:
+    Users(db)
+    queues = []
+
+    def create() -> JobQueue:
+        queue = JobQueue(
+            db, config, SiteRegistry(), Context(False, lambda _: {}), EventHub(),
+            {"video": loader, "audio": loader, "images": loader},
+        )  # fmt: skip
+        queues.append(queue)
+        queue.start()
+        return queue
+
+    yield create
+    for queue in queues:
+        queue.close()
+
+
+def status(queue: JobQueue, job: dict[str, Any], expected: str) -> Callable[[], bool]:
+    return lambda: queue.get(job["id"])["status"] == expected and job["id"] not in queue._runs
+
+
+def add_finishing(db: Database) -> None:
+    """A job that was interrupted between planning and moving its file."""
+    db.run(
+        "INSERT INTO jobs (id, work_id, user_id, url, site_id, kind, title, status, position, "
+        "moves, created_at) "
+        "VALUES (1, 'w1', 1, 'u', 'generic', 'video', 'T', 'finishing', 1, ?, 1)",
+        json.dumps([["media.mp4", "T.mp4"]]),
+    )
+
+
+def add(queue: JobQueue, name: str = "a", **kwargs: Any) -> dict[str, Any]:
+    return queue.add(1, URL + name, kwargs.pop("kind", "video"), **kwargs)
+
+
+def test_download(make: Any, config: Config, db: Database) -> None:
+    queue = make()
+    job = add(queue, folder="Films")
+    wait_for(status(queue, job, "done"))
+    done = queue.get(job["id"])
+    assert done["files"] == ["Films/A title.mp4"]
+    assert (config.download_dir / "Films/A title.mp4").read_bytes() == b"x"
+    assert list(config.work_dir.iterdir()) == []
+    assert tuple(db.one("SELECT downloads, failed, bytes FROM stats")) == (1, 0, 1)
+    with pytest.raises(AlreadyLoaded):
+        add(queue)
+    second = add(queue, folder="Films", again=True)
+    wait_for(status(queue, second, "done"))
+    assert queue.get(second["id"])["files"] == ["Films/A title (2).mp4"]
+
+
+def test_restart_continues_running_and_keeps_paused(
+    make: Any, loader: FakeLoader, db: Database
+) -> None:
+    db.save_setting("parallel", 1)
+    loader.hold = True
+    queue = make()
+    first, second, third = add(queue, "1"), add(queue, "2"), add(queue, "3")
+    queue.pause(second["id"])
+    wait_for(lambda: loader.resumed_at)
+    queue.close()
+    assert queue.get(first["id"])["status"] == "queued"
+    loader.hold = False
+    queue = make()
+    wait_for(status(queue, third, "done"))
+    assert loader.resumed_at[:2] == [0, 1]
+    assert queue.get(first["id"])["finished_at"] < queue.get(third["id"])["finished_at"]
+    assert queue.get(second["id"])["status"] == "paused"
+    queue.resume(second["id"])
+    wait_for(status(queue, second, "done"))
+
+
+def test_pause_resume_cancel(make: Any, loader: FakeLoader, config: Config) -> None:
+    loader.hold = True
+    queue = make()
+    job = add(queue)
+    wait_for(lambda: loader.resumed_at)
+    queue.pause(job["id"])
+    wait_for(status(queue, job, "paused"))
+    queue.resume(job["id"])
+    wait_for(lambda: loader.resumed_at == [0, 1])
+    queue.cancel(job["id"])
+    wait_for(status(queue, job, "canceled"))
+    assert list(config.work_dir.iterdir()) == []
+    with pytest.raises(ValueError):
+        queue.pause(job["id"])
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_crash_while_moving(make: Any, config: Config, db: Database, moved: bool) -> None:
+    """The plan was stored, but the app died before or after the file was moved."""
+    work = config.work_dir / "w1"
+    work.mkdir(parents=True)
+    (config.download_dir / "T.mp4").write_bytes(b"data" if moved else b"")
+    if not moved:
+        (work / "media.mp4").write_bytes(b"data")
+    add_finishing(db)
+    queue = make()
+    assert queue.get(1)["status"] == "done"
+    assert [p.name for p in config.download_dir.iterdir() if p.is_file()] == ["T.mp4"]
+    assert (config.download_dir / "T.mp4").read_bytes() == b"data"
+
+
+def test_existing_files_are_never_overwritten(make: Any, config: Config, db: Database) -> None:
+    work = config.work_dir / "w1"
+    work.mkdir(parents=True)
+    (work / "media.mp4").write_bytes(b"new")
+    (config.download_dir / "T.mp4").write_bytes(b"old")
+    add_finishing(db)
+    queue = make()
+    assert queue.get(1)["files"] == ["T (2).mp4"]
+    assert (config.download_dir / "T.mp4").read_bytes() == b"old"
+
+
+def test_failure_and_retry(make: Any, loader: FakeLoader, db: Database) -> None:
+    loader.error = "Access denied"
+    queue = make()
+    job = add(queue)
+    wait_for(status(queue, job, "failed"))
+    assert queue.get(job["id"])["error"] == "Access denied"
+    loader.error = ""
+    queue.resume(job["id"])
+    wait_for(status(queue, job, "done"))
+    assert tuple(db.one("SELECT downloads, failed FROM stats")) == (1, 1)
+
+
+def test_delete(make: Any, config: Config) -> None:
+    queue = make()
+    jobs = [add(queue, name) for name in "abc"]
+    for job in jobs:
+        wait_for(status(queue, job, "done"))
+    queue.delete(jobs[0]["id"])
+    queue.delete(jobs[1]["id"], files=True)
+    queue.delete(jobs[2]["id"], forget=True)
+    assert len([p for p in config.download_dir.iterdir() if p.is_file()]) == 2
+    with pytest.raises(AlreadyLoaded):
+        add(queue, "a")
+    add(queue, "c")
+
+
+def test_order(make: Any, loader: FakeLoader, db: Database) -> None:
+    db.save_setting("parallel", 1)
+    loader.hold = True
+    queue = make()
+    jobs = [add(queue, name) for name in "abc"]
+    wait_for(lambda: loader.resumed_at)
+    queue.move_to_front(jobs[2]["id"])
+    loader.hold = False
+    for job in jobs:
+        wait_for(status(queue, job, "done"))
+    assert queue.get(jobs[2]["id"])["finished_at"] < queue.get(jobs[1]["id"])["finished_at"]
+
+
+def test_invalid_downloads(make: Any) -> None:
+    queue = make()
+    with pytest.raises(ValueError):
+        add(queue, options={"exec": "id"})
+    with pytest.raises(ValueError):
+        add(queue, folder="../x")
+    with pytest.raises(ValueError):
+        queue.add(1, "https://soundcloud.com/x", "video")

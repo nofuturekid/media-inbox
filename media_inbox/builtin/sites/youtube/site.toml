@@ -1,0 +1,3 @@
+name = "YouTube"
+urls = ["youtube.com", "youtu.be"]
+kinds = ["video", "audio"]

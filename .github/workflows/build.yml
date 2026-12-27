@@ -1,0 +1,110 @@
+# The only workflow. Every push is tested and built; a release is one button:
+# Actions > Build > Run workflow, then choose patch, minor or major.
+name: Build
+
+on:
+  push:
+    branches: [main, v2]
+    # Changes here never need a new image.
+    paths-ignore: &not_in_image ["**.md", "docs/**", "extension/**", "LICENSE", "compose.yaml"]
+  pull_request:
+    paths-ignore: *not_in_image
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release a new version"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
+      - run: pipx install uv
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+  image:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Choose version and tags
+        id: version
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          latest="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          IFS=. read -r major minor patch <<< "${latest:-0.0.0}"
+          if [ -z "$RELEASE" ]; then
+            version="$major.$minor.$patch.post0.dev$GITHUB_RUN_NUMBER"
+            names="next"
+          else
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases are made from main."; exit 1; }
+            case "$RELEASE" in
+              major) version="$((major + 1)).0.0" ;;
+              minor) version="$major.$((minor + 1)).0" ;;
+              patch) version="$major.$minor.$((patch + 1))" ;;
+            esac
+            names="latest $version"
+          fi
+          {
+            echo "version=$version"
+            echo "tags<<END"
+            for name in $names; do
+              echo "ghcr.io/nofuturekid/media-inbox:$name"
+              echo "docker.io/nofuturekid/media-inbox:$name"
+            done
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/login-action@v3
+        with:
+          username: nofuturekid
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.version.outputs.tags }}
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/nofuturekid/media-inbox
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Create the GitHub release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --generate-notes

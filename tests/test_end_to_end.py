@@ -1,0 +1,187 @@
+"""Runs the real server with the real yt-dlp against a local web server."""
+
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from .conftest import wait_for
+
+pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+
+
+class Media(ThreadingHTTPServer):
+    daemon_threads = True
+    video = b""
+    slow = False
+    ranges: list[int]
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: Media
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
+
+    def do_GET(self) -> None:
+        image = self.path.endswith(".png")
+        body = PNG if image else self.server.video
+        found = re.match(r"bytes=(\d+)-", self.headers.get("Range", ""))
+        start = int(found[1]) if found else 0
+        self.send_response(206 if found else 200)
+        self.send_header("Content-Type", "image/png" if image else "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(len(body) - start))
+        if found:
+            self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        if start:
+            self.server.ranges.append(start)
+        try:
+            for position in range(start, len(body), 8192):
+                self.wfile.write(body[position : position + 8192])
+                if self.server.slow:
+                    time.sleep(0.03)
+        except OSError:
+            pass
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def media(tmp_path: Path) -> Iterator[Media]:
+    path = tmp_path / "source.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=8",
+         "-f", "lavfi", "-i", "sine=d=8", "-shortest", "-b:v", "1500k", str(path)],
+        check=True,
+    )  # fmt: skip
+    server = Media(("127.0.0.1", 0), Handler)
+    server.video, server.ranges = path.read_bytes(), []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+
+
+class App:
+    """The server as its own process."""
+
+    def __init__(self, root: Path):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.root = root
+        (root / "config").mkdir()
+        (root / "config/config.toml").write_text(
+            f'download_dir = "{root / "downloads"}"\nport = {self.port}\n'
+            "allow_private_urls = true\n"
+        )
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> None:
+        self.process = subprocess.Popen(
+            [sys.executable, "-m", "media_inbox", "--config-dir", str(self.root / "config")]
+        )
+        wait_for(self.healthy, 20)
+
+    def healthy(self) -> bool:
+        try:
+            return bool(self.call("GET", "/health"))
+        except OSError:
+            return False
+
+    def stop(self, number: int) -> None:
+        assert self.process is not None
+        self.process.send_signal(number)
+        self.process.wait(20)
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )  # fmt: skip
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+
+    def job(self, view: str = "queue") -> Any:
+        jobs = self.call("GET", f"/api/jobs?view={view}")
+        return jobs[0] if jobs else None
+
+
+@pytest.fixture
+def app(tmp_path: Path) -> Iterator[App]:
+    server = App(tmp_path)
+    server.start()
+    server.call("PATCH", "/api/settings", {"ytdlp_auto_update": "off"})
+    yield server
+    if server.process and server.process.poll() is None:
+        server.stop(signal.SIGTERM)
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGKILL])
+def test_download_continues_after_restart(app: App, media: Media, number: int) -> None:
+    media.slow = True
+    url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
+    app.call("POST", "/api/jobs", {"url": url, "kind": "video"})
+    wait_for(lambda: app.job()["progress"] > 0.2, 40)
+    app.stop(number)
+    media.slow = False
+    app.start()
+    job = wait_for(lambda: app.job("history"), 40)
+    assert job["status"] == "done", job
+    assert media.ranges and media.ranges[0] > 0
+    target = app.root / "downloads" / job["files"][0]
+    subprocess.run(["ffprobe", "-v", "error", str(target)], check=True)
+    assert target.stat().st_size > len(media.video) * 0.9
+    assert os.listdir(app.root / "downloads/.media-inbox") == []
+
+
+def test_audio(app: App, media: Media) -> None:
+    url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
+    app.call("POST", "/api/jobs", {"url": url, "kind": "audio"})
+    job = wait_for(lambda: app.job("history"), 40)
+    assert job["files"] == ["clip.mp3"], job
+
+
+def test_images_from_a_package(app: App, media: Media) -> None:
+    site = app.root / "config/packages/demo/sites/photos"
+    site.mkdir(parents=True)
+    (site.parent.parent / "package.toml").write_text('id = "demo"\napi = 1\n')
+    (site / "site.toml").write_text('name = "Photos"\nurls = ["127.0.0.1"]\nkinds = ["images"]\n')
+    (site / "module.py").write_text(
+        "from media_inbox.sites import Item\n"
+        "def inspect(context, url):\n"
+        "    return Item(title='Album', images=[f'{url}/{n}.png' for n in range(3)])\n"
+    )
+    app.call("POST", "/api/packages/reload")
+    url = f"http://127.0.0.1:{media.server_port}/album"
+    app.call("POST", "/api/jobs", {"url": url, "kind": "images"})
+    job = wait_for(lambda: app.job("history"), 20)
+    assert job["files"] == ["Album/001.png", "Album/002.png", "Album/003.png"], job
+
+
+def test_events(app: App, media: Media) -> None:
+    with urllib.request.urlopen(f"http://127.0.0.1:{app.port}/api/events", timeout=20) as stream:
+        assert b"ready" in stream.readline() + stream.readline()
+        url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
+        app.call("POST", "/api/jobs", {"url": url, "kind": "video"})
+        while b'"job"' not in (line := stream.readline()):
+            assert line

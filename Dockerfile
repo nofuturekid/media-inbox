@@ -1,0 +1,32 @@
+FROM python:3.13-slim AS build
+RUN pip install --no-cache-dir uv
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --no-cache
+
+FROM python:3.13-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg git \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /config /downloads \
+    && chown 99:100 /config /downloads
+WORKDIR /app
+COPY --from=build /app/.venv .venv
+COPY media_inbox media_inbox
+
+ARG VERSION=
+ENV PATH=/app/.venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/config \
+    MEDIA_INBOX_VERSION=$VERSION \
+    MEDIA_INBOX_CONFIG_DIR=/config \
+    MEDIA_INBOX_DOWNLOAD_DIR=/downloads \
+    MEDIA_INBOX_HOST=0.0.0.0
+
+USER 99:100
+EXPOSE 8787
+VOLUME ["/config", "/downloads"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD ["python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8787/health', timeout=3)"]
+CMD ["python", "-m", "media_inbox"]

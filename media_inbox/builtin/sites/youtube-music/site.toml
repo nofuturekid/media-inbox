@@ -1,0 +1,3 @@
+name = "YouTube Music"
+urls = ["music.youtube.com"]
+kinds = ["audio", "video"]

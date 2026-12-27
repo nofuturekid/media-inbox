@@ -1,0 +1,727 @@
+"""HTTP API."""
+
+import asyncio
+import ipaddress
+import threading
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, Field
+
+from . import __version__, net
+from .config import Config, PackageSource
+from .db import Database
+from .events import EventHub
+from .jobs import ACTIVE, FINISHED, AlreadyLoaded, JobQueue
+from .loaders.images import ImageLoader
+from .loaders.video import VideoLoader
+from .packages import PackageManager, check_source_url
+from .sites import Context, SiteRegistry
+from .users import FRESH_SECONDS, Device, User, Users
+from .ytdlp import YtDlp
+
+COOKIE = "media_inbox"
+COOKIE_SECONDS = 400 * 86400  # The longest time browsers accept; renewed on every start.
+LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost")
+
+
+class Services:
+    """Creates and connects all parts of the app."""
+
+    def __init__(self, config: Config):
+        self.config = config
+        self.db = Database(config.config_dir / "media-inbox.db")
+        self.users = Users(self.db)
+        self.events = EventHub()
+        self.ytdlp = YtDlp(self.db, config.config_dir)
+        self.registry = SiteRegistry()
+        self.packages = PackageManager(self.db, self.registry, config.config_dir)
+        self.context = Context(config.allow_private_urls, self.ytdlp.read)
+        video = VideoLoader(self.ytdlp)
+        self.queue = JobQueue(
+            self.db, config, self.registry, self.context, self.events,
+            {"video": video, "audio": video, "images": ImageLoader()},
+        )  # fmt: skip
+        self._stop = threading.Event()
+
+    def start(self) -> None:
+        """Start background work."""
+        self.queue.start()
+        threading.Thread(target=self._maintain, name="maintenance", daemon=True).start()
+
+    def close(self) -> None:
+        """Stop background work."""
+        self._stop.set()
+        self.queue.close()
+        self.db.close()
+
+    def _maintain(self) -> None:
+        for error in self.packages.install_configured(self.config.package_sources):
+            print(f"Package source: {error}", flush=True)
+        while not self._stop.is_set():
+            try:
+                self.ytdlp.update_if_due()
+                self.packages.check()
+            except ValueError as error:
+                print(f"Update check: {error}", flush=True)
+            self._stop.wait(3600)
+
+
+class LoginGuard:
+    """Slows down password guessing."""
+
+    def __init__(self, attempts: int = 5, seconds: int = 300):
+        self.attempts, self.seconds = attempts, seconds
+        self._failures: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, client: str) -> None:
+        """Raise an error if this client failed too often."""
+        limit = time.monotonic() - self.seconds
+        with self._lock:
+            self._failures = {
+                key: recent
+                for key, times in self._failures.items()
+                if (recent := [moment for moment in times if moment > limit])
+            }
+            if len(self._failures.get(client, [])) >= self.attempts:
+                raise HTTPException(429, "Too many attempts. Please wait a few minutes.")
+
+    def failed(self, client: str) -> None:
+        """Remember a failed attempt."""
+        with self._lock:
+            self._failures.setdefault(client, []).append(time.monotonic())
+
+
+@dataclass(frozen=True)
+class Session:
+    """Who is making a request. ``device`` is None while sign-in is turned off."""
+
+    user: User
+    device: Device | None
+
+
+# Request bodies
+
+
+class LoginBody(BaseModel):
+    """Name and password."""
+
+    name: str
+    password: str
+    device: str = "Browser"
+
+
+class LoginModeBody(BaseModel):
+    """Turns sign-in on or off."""
+
+    mode: Literal["off", "password"]
+    password: str = ""
+
+
+class PasswordBody(BaseModel):
+    """A password change or confirmation."""
+
+    password: str
+    new_password: str = ""
+
+
+class ProfileBody(BaseModel):
+    """Personal settings."""
+
+    language: Literal["auto", "en", "de"] | None = None
+    theme: Literal["auto", "light", "dark"] | None = None
+    folder: str | None = None
+
+
+class UserBody(BaseModel):
+    """A new user."""
+
+    name: str
+    password: str
+    is_admin: bool = False
+
+
+class UserChangeBody(BaseModel):
+    """Changes to a user by an administrator."""
+
+    name: str | None = None
+    is_admin: bool | None = None
+    disabled: bool | None = None
+    new_password: str | None = None
+
+
+class TokenBody(BaseModel):
+    """A new API token."""
+
+    name: str
+    scope: Literal["full", "add"] = "add"
+
+
+class DeviceBody(BaseModel):
+    """Changes to a device."""
+
+    name: str | None = Field(None, min_length=1, max_length=60)
+    scope: Literal["full", "add"] | None = None
+    locked: bool | None = None
+
+
+class PairBody(BaseModel):
+    """Redeems a pairing code."""
+
+    code: str
+    name: str = "Device"
+    kind: Literal["browser", "key"] = "browser"
+
+
+class LinkBody(BaseModel):
+    """A link."""
+
+    url: str = Field(max_length=4000)
+
+
+class JobBody(LinkBody):
+    """A new download."""
+
+    kind: Literal["video", "audio", "images"]
+    options: dict[str, str] = {}
+    folder: str = ""
+    title: str = ""
+    again: bool = False
+
+
+class SettingsBody(BaseModel):
+    """Settings for everyone."""
+
+    parallel: int | None = Field(None, ge=1, le=10)
+    visibility: Literal["all", "own"] | None = None
+    ytdlp_auto_update: Literal["off", "daily", "weekly"] | None = None
+    ytdlp_channel: Literal["stable", "nightly"] | None = None
+
+
+class SourceBody(BaseModel):
+    """A package source."""
+
+    url: str
+    ref: str = ""
+    token: str = ""
+
+
+class EnabledBody(BaseModel):
+    """Turns something on or off."""
+
+    enabled: bool
+
+
+# Security
+
+
+def host_allowed(config: Config, header: str) -> bool:
+    """Accept addresses and local names, plus configured names.
+
+    Other names are refused, because a website could point its own name at this server
+    (DNS rebinding) and then use the app from a visitor's browser.
+    """
+    try:
+        host = (urlsplit(f"//{header}").hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    own = urlsplit(config.public_url).hostname
+    return (
+        "." not in host
+        or host.endswith(LOCAL_SUFFIXES)
+        or host == own
+        or host in config.allowed_hosts
+    )
+
+
+def origin_allowed(config: Config, request: Request) -> bool:
+    """Refuse changes that another website triggers in the browser."""
+    origin = request.headers.get("origin")
+    if request.method in ("GET", "HEAD", "OPTIONS") or origin is None:
+        return True
+    return origin == config.public_url or urlsplit(origin).netloc == request.headers.get("host")
+
+
+def services(request: Request) -> Services:
+    """Return the shared services."""
+    result: Services = request.app.state.services
+    return result
+
+
+App = Annotated[Services, Depends(services)]
+
+
+def session(request: Request, app: App) -> Session:
+    """Identify the caller by device key, cookie or, without sign-in, as the main user."""
+    scheme, _, key = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        if app.db.setting("login") == "off":
+            return Session(app.users.main(), None)
+        key = request.cookies.get(COOKIE, "")
+    found = app.users.authenticate(key.strip()) if key else None
+    if found is None:
+        raise HTTPException(401, "Please sign in.")
+    return Session(*found)
+
+
+Adding = Annotated[Session, Depends(session)]
+
+
+def full_session(current: Adding) -> Session:
+    """Refuse devices that may only add links."""
+    if current.device is not None and current.device.scope != "full":
+        raise HTTPException(403, "This device may only add links.")
+    return current
+
+
+Full = Annotated[Session, Depends(full_session)]
+
+
+def admin_session(current: Full) -> Session:
+    """Allow administrators only."""
+    if not current.user.is_admin:
+        raise HTTPException(403, "Only administrators can do this.")
+    return current
+
+
+Admin = Annotated[Session, Depends(admin_session)]
+
+
+def confirmed_session(current: Full) -> Session:
+    """Require sign-in and a recently entered password for sensitive changes."""
+    if current.device is None:
+        raise HTTPException(403, "Please turn on sign-in first.")
+    if not current.device.fresh:
+        raise HTTPException(403, "Please confirm your password.", {"X-Confirm": "password"})
+    return current
+
+
+Confirmed = Annotated[Session, Depends(confirmed_session)]
+
+
+def confirmed_admin_session(current: Confirmed) -> Session:
+    """Combine both checks."""
+    return admin_session(current)
+
+
+ConfirmedAdmin = Annotated[Session, Depends(confirmed_admin_session)]
+
+
+def is_secure(app: Services, request: Request) -> bool:
+    """Whether the browser reaches the app through HTTPS."""
+    return request.url.scheme == "https" or app.config.public_url.startswith("https://")
+
+
+def set_cookie(app: Services, request: Request, response: Response, key: str) -> None:
+    """Keep the browser signed in."""
+    response.set_cookie(
+        COOKIE, key, max_age=COOKIE_SECONDS, httponly=True, samesite="lax",
+        secure=is_secure(app, request),
+    )  # fmt: skip
+
+
+def profile(app: Services, current: Session) -> dict[str, Any]:
+    """Describe the caller."""
+    return {
+        "user": asdict(current.user),
+        "device": device_data(current.device) if current.device else None,
+        "login": app.db.setting("login"),
+        "version": __version__,
+    }
+
+
+def device_data(device: Device) -> dict[str, Any]:
+    """Describe a device."""
+    return {key: value for key, value in asdict(device).items() if key != "fresh_until"}
+
+
+def given(body: BaseModel) -> dict[str, Any]:
+    """Return only the fields that were sent."""
+    return body.model_dump(exclude_none=True)
+
+
+def create_app(config: Config) -> FastAPI:
+    """Create the web application."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.services = Services(config)
+        app.state.guard = LoginGuard()
+        app.state.services.start()
+        yield
+        await asyncio.to_thread(app.state.services.close)
+
+    app = FastAPI(
+        title="Media Inbox", version=__version__, lifespan=lifespan,
+        docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json",
+    )  # fmt: skip
+
+    @app.middleware("http")
+    async def protect(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if not host_allowed(config, request.headers.get("host", "")):
+            return JSONResponse(
+                {"detail": "Unknown host name. Add it to allowed_hosts in config.toml."}, 421
+            )
+        if not origin_allowed(config, request):
+            return JSONResponse({"detail": "Requests from other websites are refused."}, 403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.exception_handler(ValueError)
+    async def invalid(_: Request, error: ValueError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, 400)
+
+    @app.exception_handler(LookupError)
+    async def missing(_: Request, error: LookupError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, 404)
+
+    @app.exception_handler(AlreadyLoaded)
+    async def known(_: Request, error: AlreadyLoaded) -> JSONResponse:
+        return JSONResponse(
+            {"detail": str(error), "user": error.user_name, "created_at": error.created_at}, 409
+        )
+
+    add_account_routes(app)
+    add_download_routes(app)
+    add_admin_routes(app)
+    return app
+
+
+def add_account_routes(app: FastAPI) -> None:
+    """Sign-in, profile and devices."""
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/login")
+    def login_mode(app: App) -> dict[str, str]:
+        return {"mode": app.db.setting("login")}
+
+    @app.post("/api/login")
+    def login(body: LoginBody, request: Request, response: Response, app: App) -> dict[str, Any]:
+        client = request.client.host if request.client else ""
+        request.app.state.guard.check(client)
+        user = app.users.check_password(body.name, body.password)
+        if user is None:
+            request.app.state.guard.failed(client)
+            raise HTTPException(401, "Name or password is wrong.")
+        device, key = app.users.add_device(user.id, body.device, fresh=True)
+        set_cookie(app, request, response, key)
+        return profile(app, Session(user, device))
+
+    @app.put("/api/login")
+    def change_login(
+        body: LoginModeBody, request: Request, response: Response, app: App, current: Admin
+    ) -> dict[str, Any]:
+        if current.device is None:
+            if body.mode == "off":
+                return profile(app, current)
+            app.users.set_password(current.user.id, body.password)
+            device, key = app.users.add_device(current.user.id, "Browser", fresh=True)
+            set_cookie(app, request, response, key)
+            current = Session(app.users.get(current.user.id), device)
+        else:
+            confirmed_session(current)
+        app.db.save_setting("login", body.mode)
+        return profile(app, current)
+
+    @app.post("/api/logout")
+    def logout(response: Response, app: App, current: Full) -> None:
+        if current.device is not None:
+            app.users.remove_device(current.device.id)
+        response.delete_cookie(COOKIE)
+
+    @app.post("/api/confirm")
+    def confirm(body: PasswordBody, request: Request, app: App, current: Full) -> None:
+        if current.device is None:
+            return
+        client = request.client.host if request.client else ""
+        request.app.state.guard.check(client)
+        if app.users.check_password(current.user.name, body.password) is None:
+            request.app.state.guard.failed(client)
+            raise HTTPException(403, "The password is wrong.")
+        app.users.update_device(current.device.id, fresh_until=time.time() + FRESH_SECONDS)
+
+    @app.get("/api/me")
+    def me(request: Request, response: Response, app: App, current: Adding) -> dict[str, Any]:
+        if current.device is not None and (key := request.cookies.get(COOKIE)):
+            set_cookie(app, request, response, key)
+        return profile(app, current)
+
+    @app.patch("/api/me")
+    def change_me(body: ProfileBody, app: App, current: Full) -> dict[str, Any]:
+        changes = given(body)
+        if "folder" in changes:
+            changes["folder"] = net.clean_folder(changes["folder"])
+        return asdict(app.users.update(current.user.id, **changes))
+
+    @app.put("/api/me/password")
+    def change_password(body: PasswordBody, app: App, current: Confirmed) -> None:
+        app.users.set_password(current.user.id, body.new_password)
+
+    @app.get("/api/devices")
+    def devices(app: App, current: Full) -> list[dict[str, Any]]:
+        own = current.device.id if current.device else None
+        return [
+            {**device_data(device), "current": device.id == own}
+            for device in app.users.devices(current.user.id)
+        ]
+
+    def own_device(app: Services, current: Session, device_id: int) -> Device:
+        device = app.users.device(device_id)
+        if device.user_id != current.user.id:
+            raise LookupError("Device not found.")
+        return device
+
+    @app.post("/api/devices/tokens")
+    def add_token(body: TokenBody, app: App, current: Confirmed) -> dict[str, Any]:
+        device, key = app.users.add_device(current.user.id, body.name, "token", body.scope)
+        return {**device_data(device), "key": key}
+
+    @app.patch("/api/devices/{device_id}")
+    def change_device(device_id: int, body: DeviceBody, app: App, current: Full) -> dict[str, Any]:
+        device = own_device(app, current, device_id)
+        if body.scope == "full" and device.scope != "full":
+            confirmed_session(current)
+        return device_data(app.users.update_device(device_id, **given(body)))
+
+    @app.delete("/api/devices/{device_id}")
+    def remove_device(device_id: int, app: App, current: Full) -> None:
+        own_device(app, current, device_id)
+        app.users.remove_device(device_id)
+
+    @app.post("/api/pairings")
+    def start_pairing(request: Request, app: App, current: Full) -> dict[str, Any]:
+        if current.device is None:
+            raise HTTPException(400, "Without sign-in, devices do not need to be connected.")
+        if current.device.kind == "token":
+            raise HTTPException(403, "API tokens cannot connect other devices.")
+        pairing_id, code, expires = app.users.start_pairing(current.user.id)
+        base = app.config.public_url or str(request.base_url).rstrip("/")
+        # The part after # is never sent to a server, so the code stays out of access logs.
+        return {
+            "id": pairing_id, "code": code, "url": f"{base}/pair#{code}", "expires_at": expires
+        }  # fmt: skip
+
+    @app.get("/api/pairings/{pairing_id}")
+    def pairing(pairing_id: int, app: App, current: Full) -> dict[str, Any]:
+        device = app.users.paired_device(pairing_id, current.user.id)
+        return {"device": device_data(device) if device else None}
+
+    @app.post("/api/pair")
+    def pair(body: PairBody, request: Request, response: Response, app: App) -> dict[str, Any]:
+        device, key = app.users.redeem_pairing(body.code, body.name, body.kind)
+        if body.kind == "browser":
+            set_cookie(app, request, response, key)
+            return {"device": device_data(device)}
+        return {"device": device_data(device), "key": key}
+
+
+def add_download_routes(app: FastAPI) -> None:
+    """Links, queue, history and live events."""
+
+    def only_user(app: Services, current: Session) -> int | None:
+        """Return the user a list is limited to, or None for everyone."""
+        return current.user.id if app.db.setting("visibility") == "own" else None
+
+    def visible_job(app: Services, current: Session, job_id: int) -> dict[str, Any]:
+        job = app.queue.get(job_id)
+        if only_user(app, current) not in (None, job["user_id"]):
+            raise LookupError("Download not found.")
+        return job
+
+    @app.get("/api/sites")
+    def sites(app: App, _: Full) -> list[dict[str, Any]]:
+        return [
+            {"id": s.id, "name": s.name, "urls": s.urls, "kinds": s.kinds, "package": s.package}
+            for s in app.registry.all()
+        ]
+
+    @app.post("/api/match")
+    def match(body: LinkBody, app: App, _: Adding) -> dict[str, Any]:
+        """Tell immediately which site handles a link, without contacting it."""
+        site = app.registry.find(body.url)
+        return {"site": site.id, "name": site.name, "kinds": site.kinds}
+
+    @app.post("/api/inspect")
+    def inspect(body: LinkBody, app: App, _: Adding) -> dict[str, Any]:
+        """Read title, kinds and entries of a link."""
+        url = net.check_url(body.url, app.config.allow_private_urls)
+        site = app.registry.find(url)
+        try:
+            item = site.inspect(app.context, url)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            raise HTTPException(502, f"The link cannot be read: {error}") from error
+        result = item.to_dict()
+        del result["headers"]
+        return {**result, "site": site.id, "name": site.name, "url": url}
+
+    @app.post("/api/jobs", status_code=201)
+    def add_job(body: JobBody, app: App, current: Adding) -> dict[str, Any]:
+        folder = "/".join(part for part in (current.user.folder, body.folder) if part)
+        return app.queue.add(
+            current.user.id, body.url, body.kind, body.options, folder, body.title, body.again
+        )
+
+    @app.get("/api/jobs")
+    def jobs(
+        app: App, current: Full, view: Literal["queue", "history"] = "queue", search: str = "",
+        before: int | None = None,
+    ) -> list[dict[str, Any]]:  # fmt: skip
+        statuses, limit = (ACTIVE, 1000) if view == "queue" else (FINISHED, 100)
+        return app.queue.find(statuses, only_user(app, current), search, limit, before)
+
+    @app.get("/api/jobs/{job_id}/log")
+    def job_log(job_id: int, app: App, current: Full) -> dict[str, str]:
+        visible_job(app, current, job_id)
+        return {"log": app.queue.log(job_id)}
+
+    @app.post("/api/jobs/{job_id}/{action}")
+    def job_action(
+        job_id: int, action: Literal["pause", "resume", "cancel", "front"], app: App, current: Full
+    ) -> dict[str, Any]:
+        visible_job(app, current, job_id)
+        actions = {
+            "pause": app.queue.pause, "resume": app.queue.resume,
+            "cancel": app.queue.cancel, "front": app.queue.move_to_front,
+        }  # fmt: skip
+        return actions[action](job_id)
+
+    @app.delete("/api/jobs/{job_id}")
+    def delete_job(
+        job_id: int, app: App, current: Full, files: bool = False, forget: bool = False
+    ) -> None:
+        visible_job(app, current, job_id)
+        app.queue.delete(job_id, files, forget)
+
+    @app.get("/api/stats")
+    def stats(app: App, current: Full, since: str = "") -> list[dict[str, Any]]:
+        where, args = "day >= ?", [since]
+        if (user_id := only_user(app, current)) is not None:
+            where, args = where + " AND user_id = ?", [since, user_id]  # type: ignore[list-item]
+        rows = app.db.all(f"SELECT * FROM stats WHERE {where} ORDER BY day", *args)
+        return [dict(row) for row in rows]
+
+    @app.get("/api/events", response_class=EventSourceResponse)
+    async def events(request: Request, app: App, current: Full) -> AsyncIterator[ServerSentEvent]:
+        queue, unsubscribe = app.events.subscribe()
+        checked = time.monotonic()
+        try:
+            yield ServerSentEvent(data={"type": "ready"})
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), 15)
+                except TimeoutError:
+                    event = None
+                if time.monotonic() - checked > 15:
+                    # A device that was locked or removed must not keep listening.
+                    try:
+                        current = await asyncio.to_thread(session, request, app)
+                    except HTTPException:
+                        return
+                    checked = time.monotonic()
+                if event and only_user(app, current) in (None, event["user_id"]):
+                    yield ServerSentEvent(data=event)
+        finally:
+            unsubscribe()
+
+
+def add_admin_routes(app: FastAPI) -> None:
+    """Users, settings, yt-dlp and packages."""
+
+    @app.get("/api/users")
+    def users(app: App, _: Full) -> list[dict[str, Any]]:
+        return [asdict(user) for user in app.users.all()]
+
+    @app.post("/api/users", status_code=201)
+    def add_user(body: UserBody, app: App, _: ConfirmedAdmin) -> dict[str, Any]:
+        return asdict(app.users.create(body.name, body.password, body.is_admin))
+
+    @app.patch("/api/users/{user_id}")
+    def change_user(
+        user_id: int, body: UserChangeBody, app: App, _: ConfirmedAdmin
+    ) -> dict[str, Any]:
+        changes = given(body)
+        password = changes.pop("new_password", None)
+        user = app.users.update(user_id, **changes)
+        if password is not None:
+            app.users.set_password(user_id, password)
+        return asdict(user)
+
+    @app.get("/api/settings")
+    def settings(app: App, _: Full) -> dict[str, Any]:
+        return {name: app.db.setting(name) for name in SettingsBody.model_fields}
+
+    @app.patch("/api/settings")
+    def change_settings(body: SettingsBody, app: App, _: Admin) -> dict[str, Any]:
+        for name, value in given(body).items():
+            app.db.save_setting(name, value)
+        app.queue.wake()
+        return {name: app.db.setting(name) for name in SettingsBody.model_fields}
+
+    @app.get("/api/ytdlp")
+    def ytdlp(app: App, _: Full) -> dict[str, Any]:
+        return app.ytdlp.status()
+
+    @app.post("/api/ytdlp/{action}")
+    def ytdlp_action(
+        action: Literal["check", "update", "rollback"], app: App, _: Admin
+    ) -> dict[str, Any]:
+        actions: dict[str, Callable[[], object]] = {
+            "check": app.ytdlp.check, "update": app.ytdlp.update, "rollback": app.ytdlp.roll_back
+        }  # fmt: skip
+        actions[action]()
+        return app.ytdlp.status()
+
+    @app.get("/api/packages")
+    def packages(app: App, _: Full) -> list[dict[str, Any]]:
+        return app.packages.all()
+
+    # Packages are programs that run on the server, so a new source needs a confirmed sign-in.
+    @app.post("/api/packages", status_code=201)
+    def add_package(body: SourceBody, app: App, _: ConfirmedAdmin) -> dict[str, str]:
+        source = PackageSource(check_source_url(body.url), body.ref.strip(), body.token.strip())
+        return {"id": app.packages.install(source)}
+
+    @app.post("/api/packages/reload")
+    def reload_packages(app: App, _: Admin) -> list[dict[str, Any]]:
+        app.packages.check()
+        return app.packages.all()
+
+    @app.post("/api/packages/{package_id}/{action}")
+    def package_action(
+        package_id: str, action: Literal["update", "rollback"], app: App, _: Admin
+    ) -> None:
+        if action == "update":
+            app.packages.update(package_id)
+        else:
+            app.packages.roll_back(package_id)
+
+    @app.patch("/api/packages/{package_id}")
+    def enable_package(package_id: str, body: EnabledBody, app: App, _: Admin) -> None:
+        app.packages.set_enabled(package_id, body.enabled)
+
+    @app.delete("/api/packages/{package_id}")
+    def remove_package(package_id: str, app: App, _: Admin) -> None:
+        app.packages.remove(package_id)

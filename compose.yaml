@@ -1,0 +1,10 @@
+services:
+  media-inbox:
+    image: ghcr.io/nofuturekid/media-inbox:next
+    container_name: media-inbox
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads

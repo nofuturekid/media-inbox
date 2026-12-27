@@ -1,0 +1,3 @@
+name = "Dailymotion"
+urls = ["dailymotion.com", "dai.ly"]
+kinds = ["video", "audio"]

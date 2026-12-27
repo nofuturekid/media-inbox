@@ -1,0 +1,54 @@
+[project]
+name = "media-inbox"
+description = "A self-hosted inbox for video, audio and image downloads"
+license = "MIT"
+requires-python = ">=3.12"
+dynamic = ["version"]
+dependencies = [
+    "fastapi>=0.135",
+    "packaging",
+    "pip",
+    "uvicorn>=0.30",
+    # Only the starting version; the app updates yt-dlp on its own.
+    "yt-dlp[default,curl-cffi,deno]",
+]
+
+[project.scripts]
+media-inbox = "media_inbox.__main__:main"
+
+[dependency-groups]
+dev = ["httpx2", "mypy", "pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "code"
+path = "media_inbox/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["media_inbox"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "D", "E", "F", "I", "PL", "UP", "W"]
+ignore = ["B008", "D105", "D107", "D203", "D213", "PLR0913", "PLR2004", "PLR0911", "PLR0915", "PLR0917"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D", "PL"]
+"media_inbox/app.py" = ["D103"]
+
+[tool.mypy]
+strict = true
+packages = ["media_inbox"]
+
+[[tool.mypy.overrides]]
+module = "yt_dlp"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

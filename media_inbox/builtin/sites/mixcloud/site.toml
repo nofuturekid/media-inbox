@@ -1,0 +1,3 @@
+name = "Mixcloud"
+urls = ["mixcloud.com"]
+kinds = ["audio"]

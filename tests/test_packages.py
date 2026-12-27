@@ -1,0 +1,122 @@
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from media_inbox.config import Config, PackageSource
+from media_inbox.db import Database
+from media_inbox.packages import PackageManager, check_source_url
+from media_inbox.sites import Context, SiteRegistry, read_with_ytdlp
+
+MODULE = """
+from media_inbox.sites import Item
+
+def inspect(context, url):
+    return Item(title="{title}", images=[url + "/1.jpg"])
+"""
+
+
+def write_package(folder: Path, title: str = "One", api: int = 1, name: str = "demo") -> None:
+    site = folder / "sites" / "photos"
+    site.mkdir(parents=True, exist_ok=True)
+    (folder / "package.toml").write_text(f'id = "{name}"\nversion = "{title}"\napi = {api}\n')
+    (site / "site.toml").write_text(
+        'name = "Photos"\nurls = ["photos.example"]\nkinds = ["images"]\n'
+    )
+    (site / "module.py").write_text(MODULE.format(title=title))
+
+
+def commit(folder: Path) -> None:
+    git = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t.example"]
+    if not (folder / ".git").exists():
+        subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], check=True)
+
+
+@pytest.fixture
+def registry() -> SiteRegistry:
+    return SiteRegistry()
+
+
+@pytest.fixture
+def packages(db: Database, config: Config, registry: SiteRegistry) -> PackageManager:
+    return PackageManager(db, registry, config.config_dir)
+
+
+def title(registry: SiteRegistry) -> str:
+    url = "https://photos.example/a"
+    return registry.find(url).inspect(Context(False, lambda _: {}), url).title
+
+
+def test_builtin_sites(registry: SiteRegistry) -> None:
+    assert registry.find("https://soundcloud.com/a").kinds == ("audio",)
+    assert registry.find("https://music.youtube.com/watch?v=1").id == "youtube-music"
+    assert registry.find("https://www.youtube.com/watch?v=1").id == "youtube"
+    assert registry.find("https://notyoutube.com/").id == "generic"
+
+
+def test_local_package(packages: PackageManager, registry: SiteRegistry) -> None:
+    write_package(packages.local / "demo")
+    packages.reload()
+    assert title(registry) == "One"
+    packages.set_enabled("demo", False)
+    assert registry.find("https://photos.example/a").id == "generic"
+
+
+def test_incompatible_and_broken_packages_are_only_reported(
+    packages: PackageManager, registry: SiteRegistry
+) -> None:
+    write_package(packages.local / "good", name="good")
+    write_package(packages.local / "new", api=99, name="new")
+    write_package(packages.local / "broken", name="broken")
+    (packages.local / "broken/sites/photos/module.py").write_text("import does_not_exist")
+    packages.reload()
+    errors = {entry["id"]: entry["error"] for entry in packages.all()}
+    assert errors["good"] == ""
+    assert "interface 99" in errors["new"]
+    assert "does_not_exist" in errors["broken"]
+    assert title(registry) == "One"
+
+
+def test_git_package_update_and_rollback(
+    packages: PackageManager, registry: SiteRegistry, tmp_path: Path
+) -> None:
+    repository = tmp_path / "repository"
+    write_package(repository)
+    commit(repository)
+    source = PackageSource(f"file://{repository}", token="secret")
+    assert packages.install(source) == "demo"
+    assert title(registry) == "One"
+    write_package(repository, "Two")
+    commit(repository)
+    packages.check()
+    assert packages.all()[0]["update_available"]
+    assert title(registry) == "One"
+    packages.update("demo")
+    assert title(registry) == "Two"
+    packages.roll_back("demo")
+    assert title(registry) == "One"
+    assert "secret" not in str(packages.all())
+    # A broken update leaves the working version in place.
+    write_package(repository, "Three", api=99)
+    commit(repository)
+    with pytest.raises(ValueError):
+        packages.update("demo")
+    assert title(registry) == "One"
+    packages.remove("demo")
+    assert registry.find("https://photos.example/a").id == "generic"
+
+
+def test_source_addresses() -> None:
+    for bad in ("ext::sh -c id", "file:///x", "http://git.example/x", "https://a:b@git.example/x"):
+        with pytest.raises(ValueError):
+            check_source_url(bad)
+
+
+def test_ytdlp_metadata() -> None:
+    audio = Context(False, lambda _: {"title": "T", "id": "1", "formats": [{"vcodec": "none"}]})
+    assert read_with_ytdlp(audio, "x").kinds == ["audio"]
+    entries = [{"url": "https://a.example/1", "title": "A"}, None]
+    playlist = Context(False, lambda _: {"_type": "playlist", "entries": entries})
+    assert [entry.title for entry in read_with_ytdlp(playlist, "x").entries] == ["A"]

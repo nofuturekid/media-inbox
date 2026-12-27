@@ -1,0 +1,162 @@
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from media_inbox.app import create_app
+from media_inbox.config import Config
+from media_inbox.db import Database
+
+PASSWORD = "correct horse"
+
+
+@pytest.fixture
+def client(config: Config, db: Database) -> Iterator[TestClient]:
+    db.save_setting("ytdlp_auto_update", "off")
+    with TestClient(create_app(config)) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def signed_in(client: TestClient) -> TestClient:
+    answer = client.put("/api/login", json={"mode": "password", "password": PASSWORD})
+    assert answer.status_code == 200
+    return client
+
+
+def bearer(key: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {key}"}
+
+
+def other(client: TestClient) -> TestClient:
+    """A second browser on the same server."""
+    return TestClient(client.app)
+
+
+def test_works_without_sign_in(client: TestClient) -> None:
+    me = client.get("/api/me").json()
+    assert me["user"]["is_admin"] and me["login"] == "off"
+    assert client.get("/api/jobs").json() == []
+    assert client.patch("/api/me", json={"language": "de"}).json()["language"] == "de"
+
+
+@pytest.mark.parametrize(
+    ("host", "status"),
+    [
+        ("192.168.1.4:8787", 200), ("[::1]:8787", 200), ("nas", 200), ("nas.local", 200),
+        ("evil.example", 421), ("evil.example:8787", 421), ("", 421),
+    ],
+)  # fmt: skip
+def test_host_names(client: TestClient, host: str, status: int) -> None:
+    assert client.get("/api/me", headers={"Host": host}).status_code == status
+
+
+def test_other_websites_cannot_change_anything(client: TestClient) -> None:
+    for origin in ("https://evil.example", "null"):
+        answer = client.patch("/api/settings", json={}, headers={"Origin": origin})
+        assert answer.status_code == 403
+    own = client.patch("/api/settings", json={}, headers={"Origin": "http://testserver"})
+    assert own.status_code == 200
+
+
+def test_sensitive_changes_need_sign_in(client: TestClient) -> None:
+    source = {"url": "https://git.example/x"}
+    assert client.post("/api/packages", json=source).status_code == 403
+    user = {"name": "Eve", "password": PASSWORD}
+    assert client.post("/api/users", json=user).status_code == 403
+    assert client.post("/api/devices/tokens", json={"name": "x"}).status_code == 403
+
+
+def test_sign_in(signed_in: TestClient) -> None:
+    browser = other(signed_in)
+    assert browser.get("/api/jobs").status_code == 401
+    wrong = {"name": "admin", "password": "wrong"}
+    assert browser.post("/api/login", json=wrong).status_code == 401
+    right = {"name": "admin", "password": PASSWORD}
+    answer = browser.post("/api/login", json=right)
+    assert "HttpOnly" in answer.headers["set-cookie"]
+    assert browser.get("/api/jobs").status_code == 200
+    browser.post("/api/logout")
+    assert browser.get("/api/jobs").status_code == 401
+
+
+def test_guessing_is_slowed_down(signed_in: TestClient) -> None:
+    browser = other(signed_in)
+    for _ in range(5):
+        browser.post("/api/login", json={"name": "admin", "password": "wrong"})
+    right = {"name": "admin", "password": PASSWORD}
+    assert browser.post("/api/login", json=right).status_code == 429
+
+
+def test_password_confirmation(signed_in: TestClient, db: Database) -> None:
+    user = {"name": "Sam", "password": PASSWORD}
+    db.run("UPDATE devices SET fresh_until = 0")
+    answer = signed_in.post("/api/users", json=user)
+    assert answer.status_code == 403 and answer.headers["X-Confirm"] == "password"
+    assert signed_in.put("/api/login", json={"mode": "off"}).status_code == 403
+    signed_in.post("/api/confirm", json={"password": PASSWORD})
+    assert signed_in.post("/api/users", json=user).status_code == 201
+
+
+def test_add_only_token(signed_in: TestClient) -> None:
+    key = signed_in.post("/api/devices/tokens", json={"name": "Shortcut"}).json()["key"]
+    script = other(signed_in)
+    job = {"url": "http://127.0.0.1/x", "kind": "video"}
+    # Allowed to try; the link itself is refused.
+    assert script.post("/api/jobs", json=job, headers=bearer(key)).status_code == 400
+    assert script.get("/api/jobs", headers=bearer(key)).status_code == 403
+    assert script.get("/api/devices", headers=bearer(key)).status_code == 403
+
+
+def test_pairing(signed_in: TestClient) -> None:
+    pairing = signed_in.post("/api/pairings").json()
+    assert pairing["url"].endswith("/pair#" + pairing["code"])
+    phone = other(signed_in)
+    answer = phone.post("/api/pair", json={"code": pairing["code"], "name": "Phone"})
+    assert "key" not in answer.json()
+    assert phone.get("/api/jobs").status_code == 200
+    assert signed_in.get(f"/api/pairings/{pairing['id']}").json()["device"]["name"] == "Phone"
+    device = answer.json()["device"]["id"]
+    signed_in.patch(f"/api/devices/{device}", json={"locked": True})
+    assert phone.get("/api/jobs").status_code == 401
+
+
+def test_users_are_separate(signed_in: TestClient, db: Database) -> None:
+    signed_in.post("/api/users", json={"name": "Sam", "password": PASSWORD})
+    sam = other(signed_in)
+    sam.post("/api/login", json={"name": "Sam", "password": PASSWORD})
+    assert sam.patch("/api/settings", json={"parallel": 1}).status_code == 403
+    own = signed_in.get("/api/devices").json()[0]["id"]
+    assert sam.delete(f"/api/devices/{own}").status_code == 404
+    db.run(
+        "INSERT INTO jobs (work_id, user_id, url, site_id, kind, status, position, created_at) "
+        "VALUES ('w', 1, 'u', 'generic', 'video', 'done', 1, 1)"
+    )
+    history = "/api/jobs?view=history"
+    assert len(sam.get(history).json()) == 1
+    signed_in.patch("/api/settings", json={"visibility": "own"})
+    assert sam.get(history).json() == []
+    assert sam.delete("/api/jobs/1").status_code == 404
+
+
+def test_known_link(client: TestClient, db: Database) -> None:
+    url = "https://videos.example/a"
+    db.run("INSERT INTO memory VALUES ('generic', '1', 'video', ?, 1, 5)", url)
+    answer = client.post("/api/jobs", json={"url": url, "kind": "video"})
+    assert answer.status_code == 409
+    assert answer.json()["user"] == "admin"
+
+
+def test_inspect_reports_readable_errors(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_: Any) -> Any:
+        raise ValueError("Unsupported URL")
+
+    context = client.app.state.services.context  # type: ignore[attr-defined]
+    monkeypatch.setattr(type(context), "ytdlp", fail, raising=False)
+    object.__setattr__(context, "ytdlp", fail)
+    answer = client.post("/api/inspect", json={"url": "https://videos.example/"})
+    assert answer.status_code == 502
+    assert "Unsupported URL" in answer.json()["detail"]

@@ -1,0 +1,5 @@
+*
+!media_inbox/
+!pyproject.toml
+!uv.lock
+**/__pycache__/

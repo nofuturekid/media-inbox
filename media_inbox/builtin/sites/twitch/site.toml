@@ -1,0 +1,3 @@
+name = "Twitch"
+urls = ["twitch.tv"]
+kinds = ["video", "audio"]
