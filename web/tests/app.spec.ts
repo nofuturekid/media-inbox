@@ -110,13 +110,17 @@ test('entries of a list are chosen and stay together', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: /Load all pages|Alle Seiten laden/ }).click();
   await expect(dialog.getByText(/20 (of|von) 20/)).toBeVisible();
-  await dialog
-    .getByRole('button', { name: say(page, 'None', 'Keine'), exact: true })
-    .first()
-    .click();
+  const all = dialog.getByRole('checkbox', { name: say(page, 'Select all', 'Alle markieren') });
+  await expect(all).toBeChecked();
+  await all.click();
+  await expect(dialog.getByText(/0 (of|von) 20/)).toBeVisible();
   for (const part of ['Part 2', 'Part 12', 'Part 20']) {
     await dialog.getByLabel(part, { exact: true }).check();
   }
+  await expect(all).toBeChecked({ indeterminate: true });
+  // Nobody has to scroll past a long list to choose what to load.
+  await expect(all).toBeInViewport();
+  await expect(dialog.getByRole('button', { name: /^Video/ })).toBeInViewport();
   await dialog.getByRole('button', { name: /^Video/ }).click();
   await page.goto('/downloads');
   await expect(page.locator('tbody tr')).toHaveCount(1);

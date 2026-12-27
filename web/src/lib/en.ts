@@ -84,8 +84,6 @@ export const en = {
   presetHelp: 'Used for the matching type.',
   extraFolder: 'Additional subfolder',
   optional: 'optional',
-  all: 'All',
-  none: 'None',
   chosen: (n: number, total: number) => `${n} of ${total} selected`,
   itemCount: (n: number) => plural(n, 'item', 'items'),
   loadMore: 'Load more',

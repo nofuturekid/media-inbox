@@ -949,6 +949,23 @@ dialog.at::backdrop {
 .ents div {
   flex: 1;
 }
+/* A long list scrolls by itself, so the buttons below stay in reach. */
+.ents:not(.all) {
+  max-height: 42vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* The box above the list chooses everything in it. */
+.ents.all {
+  border-top: 0;
+  font-weight: 600;
+}
+.ents.all label {
+  border-bottom: 0;
+}
+.ents.all .mut {
+  font-weight: 400;
+}
 .toast {
   position: fixed;
   z-index: 40;

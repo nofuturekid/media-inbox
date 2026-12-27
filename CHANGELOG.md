@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- A playlist has a box above the list that selects everything or nothing. The button "None" did not
+  say what it does.
+- A long playlist scrolls by itself, so the buttons for video and audio stay visible.
+
 ## [2.0.1] - 2026-12-27
 
 ### Changed

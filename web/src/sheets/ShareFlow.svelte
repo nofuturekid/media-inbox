@@ -168,18 +168,20 @@
   {/if}
 {:else}
   {#if entries.length}
-    <div class="flex" style="margin-bottom:12px">
-      <b style="flex:1 1 100%">{details.title}</b>
-      <span class="mut" style="flex:1">{T.chosen(selected.length, entries.length)}</span>
-      <button
-        class="b"
-        onclick={() => {
-          const on = selected.length < entries.length;
-          for (const entry of entries) chosen[entry.url] = on;
-        }}
-      >
-        {selected.length === entries.length ? T.none : T.all}
-      </button>
+    <b>{details.title}</b>
+    <div class="ents all">
+      <label>
+        <input
+          type="checkbox"
+          checked={selected.length === entries.length}
+          indeterminate={selected.length > 0 && selected.length < entries.length}
+          onchange={(event) => {
+            for (const entry of entries) chosen[entry.url] = event.currentTarget.checked;
+          }}
+        />
+        <div>{T.selectAll}</div>
+        <span class="mut">{T.chosen(selected.length, entries.length)}</span>
+      </label>
     </div>
     <div class="ents">
       {#each entries as entry (entry.url)}
