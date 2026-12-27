@@ -54,9 +54,20 @@ rely on these points. Do not change them without changing the template:
 
 ## Builds and releases
 
-There is one workflow, `build.yml`.
+The app has one workflow, `build.yml`.
 
 - **Every push** to `main` or `v2` is tested and published as image tag `next`.
 - **Documentation and extension changes** do not start it.
 - **A release** is a button: *Actions → Build → Run workflow* on `main`, then choose patch, minor
   or major. Version number, image tags and release notes are created automatically.
+
+## Browser extension
+
+The folder `extension` contains the extension for Chrome. It only opens the share page of the
+server in a small window, so changes to the app need no new version of it.
+
+- To try it: open `chrome://extensions`, turn on developer mode, *Load unpacked*, choose the folder.
+- The workflow `extension.yml` tests and packs it when it changes. Versions are assigned
+  automatically. The store is only touched by the button *Actions → Extension → Run workflow*, with
+  a choice other than *package only*.
+- Texts and pictures of the store entry are in `extension/store`.

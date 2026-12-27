@@ -216,7 +216,7 @@ def test_invalid_downloads(make: Any) -> None:
 
 
 def add_playlist(queue: JobQueue, count: int = 4, name: str = "p") -> dict[str, Any]:
-    entries = [(f"{URL}{name}{number}", f"Part {number}") for number in range(count)]
+    entries = [(f"{URL}{name}{number}", f"Part {number}", "") for number in range(count)]
     return queue.add_group(1, URL + name, "Playlist", entries, "video")
 
 
@@ -320,7 +320,7 @@ def test_same_link_twice_in_a_row(make: Any, loader: FakeLoader) -> None:
         if state == "running":
             queue.pause(first["id"])
     assert add_playlist(queue, 1, name="a")["skipped"] == 0
-    assert queue.add_group(1, URL, "x", [(URL + "a", "")], "video")["group"] is None
+    assert queue.add_group(1, URL, "x", [(URL + "a", "", "")], "video")["group"] is None
     assert add(queue, kind="audio")["id"]
     assert add(queue, again=True)["id"]
 

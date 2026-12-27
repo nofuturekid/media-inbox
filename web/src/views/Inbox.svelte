@@ -32,7 +32,8 @@
     if (rows.length === 1 && !direct.length) return choose(rows[0]!);
     await app.try(async () => {
       for (const { entry } of direct) {
-        const body = { url: entry.url, title: entry.title, kind: entry.kinds[0], inbox: entry.id };
+        const { url, title, thumbnail, kinds, id } = entry;
+        const body = { url, title, thumbnail, kind: kinds[0], inbox: id };
         await api('POST', '/jobs', { ...body, again: true });
       }
     }, T.startedMany(direct.length));

@@ -115,7 +115,8 @@
     try {
       if (!entries.length) {
         const again = details.known.length > 0;
-        const body = { ...common, url: details.url, title: details.title, always, again };
+        const { url: address, title, thumbnail } = details;
+        const body = { ...common, url: address, title, thumbnail, always, again };
         const job = await api<Job>('POST', '/jobs', body);
         await app.loadLibrary();
         ondone(T.started(details.title || host(url)), job);
@@ -124,7 +125,7 @@
           ...common,
           url: details.url,
           title: details.title || host(url),
-          entries: selected.map(({ url, title }) => ({ url, title })),
+          entries: selected.map(({ url, title, thumbnail }) => ({ url, title, thumbnail })),
           again: selected.some((entry) => entry.known.length > 0),
         };
         const result = await api<{ group: Group | null }>('POST', '/groups', body);

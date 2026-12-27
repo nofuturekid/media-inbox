@@ -188,6 +188,15 @@ def test_inbox(client: TestClient) -> None:
     client.post("/api/inbox", json={"url": "https://clips.example/1"})
     entries = client.get("/api/inbox").json()
     assert len(entries) == 2 and entries[0]["id"] != first
+    queue = client.app.state.services.queue  # type: ignore[attr-defined]
+    client.patch("/api/settings", json={"parallel": 1})
+    waiting = {
+        "url": "https://clips.example/9",
+        "kind": "video",
+        "thumbnail": "https://a.example/t",
+    }
+    assert client.post("/api/jobs", json=waiting).json()["thumbnail"] == "https://a.example/t"
+    wait_for(lambda: not queue._runs)
     load(client, inbox=entries[0]["id"])
     assert len(client.get("/api/inbox").json()) == 1
 

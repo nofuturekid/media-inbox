@@ -131,7 +131,7 @@ class JobQueue:
     def add(
         self, user_id: int, url: str, kind: str, options: dict[str, Any] | None = None,
         folder: str = "", title: str = "", again: bool = False,
-        category_id: int | None = None, subfolder: str = "",
+        category_id: int | None = None, subfolder: str = "", thumbnail: str = "",
     ) -> dict[str, Any]:  # fmt: skip
         """Queue a download. Raises AlreadyLoaded unless ``again`` is set."""
         options, folder = self._check_request(kind, options, folder)
@@ -153,26 +153,27 @@ class JobQueue:
                 category_id,
                 subfolder,
                 again,
+                thumbnail,
             )
             self._wake.notify_all()
         return self._changed(job_id)
 
     def add_group(
-        self, user_id: int, url: str, title: str, entries: list[tuple[str, str]], kind: str,
+        self, user_id: int, url: str, title: str, entries: list[tuple[str, str, str]], kind: str,
         options: dict[str, Any] | None = None, folder: str = "", again: bool = False,
         category_id: int | None = None, subfolder: str = "",
     ) -> dict[str, Any]:  # fmt: skip
-        """Queue several entries (address, title) as one group; known ones are skipped."""
+        """Queue several entries (address, title, picture) as one group; known ones are skipped."""
         options, folder = self._check_request(kind, options, folder)
-        new: dict[str, tuple[str, str]] = {}
+        new: dict[str, tuple[str, str, str]] = {}
         hosts: set[str] = set()
-        for entry_url, entry_title in entries:
+        for entry_url, entry_title, thumbnail in entries:
             # A playlist repeats the same host, so its address is looked up only once.
             host = urlsplit(entry_url.strip()).netloc
             clean = self.registry.check(entry_url, self.config.allow_private_urls or host in hosts)
             hosts.add(host)
             site_id = self._site_id(clean, kind)
-            new[clean] = (site_id, entry_title)
+            new[clean] = (site_id, entry_title, thumbnail)
         result: dict[str, Any] = {"group": None}
         with self._wake, self.db.transaction():
             if not again:
@@ -184,10 +185,10 @@ class JobQueue:
                 "INSERT INTO groups (user_id, title, url, created_at) VALUES (?, ?, ?, ?)",
                 user_id, title.strip()[:500] or url, url, time.time(),
             )  # fmt: skip
-            for clean, (site_id, entry_title) in new.items():
+            for clean, (site_id, entry_title, thumbnail) in new.items():
                 self._insert(
                     user_id, clean, site_id, kind, options, folder, entry_title, group_id,
-                    category_id, subfolder, again,
+                    category_id, subfolder, again, thumbnail,
                 )  # fmt: skip
             self._wake.notify_all()
         result["group"] = self.group(group_id)
@@ -211,15 +212,17 @@ class JobQueue:
     def _insert(
         self, user_id: int, url: str, site_id: str, kind: str, options: dict[str, Any],
         folder: str, title: str, group_id: int | None, category_id: int | None, subfolder: str,
-        again: bool,
+        again: bool, thumbnail: str,
     ) -> int:  # fmt: skip
         return self.db.insert(
             "INSERT INTO jobs (work_id, user_id, url, site_id, kind, options, folder, title, "
-            "status, position, created_at, group_id, category_id, subfolder, again) "
+            "status, position, created_at, group_id, category_id, subfolder, again, "
+            "details) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?, ?)",
+            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?, ?, ?)",
             uuid.uuid4().hex, user_id, url, site_id, kind, json.dumps(options), folder,
             title.strip()[:500], QUEUED, time.time(), group_id, category_id, subfolder, again,
+            json.dumps({"thumbnail": thumbnail} if thumbnail else {}),
         )  # fmt: skip
 
     def known_kinds(self, urls: list[str]) -> dict[str, list[str]]:

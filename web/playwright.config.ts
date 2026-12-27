@@ -17,7 +17,11 @@ export default defineConfig({
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'phone', use: { ...devices['Pixel 7'], locale: 'de-DE' } },
+    {
+      name: 'phone',
+      testIgnore: 'extension.spec.ts',
+      use: { ...devices['Pixel 7'], locale: 'de-DE' },
+    },
   ],
   webServer: {
     command: 'uv run python web/tests/server.py',

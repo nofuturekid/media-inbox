@@ -21,6 +21,7 @@ Share a link, choose what you want, and the server downloads it.
   reversible.
 - **For phone and desktop**, in English and German. On Android it can be installed and appears in
   the share menu.
+- **From the browser**: a small extension sends the current page or a link.
 - **Users and devices**: sign-in is optional, also with an external provider such as Authentik.
   Phones are connected with a one-time code and stay signed in until you remove them.
 

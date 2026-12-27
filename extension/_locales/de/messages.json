@@ -1,0 +1,14 @@
+{
+  "description": { "message": "Schickt die geöffnete Seite an Deinen eigenen Media-Inbox-Server." },
+  "send": { "message": "An Media Inbox senden" },
+  "setupTitle": { "message": "Mit Media Inbox verbinden" },
+  "setupText": {
+    "message": "Welche Adresse hat Dein Media-Inbox-Server? Ist er in einem Tab geöffnet, klicke dort auf die Erweiterung, dann ist die Adresse schon eingetragen."
+  },
+  "address": { "message": "Adresse" },
+  "connect": { "message": "Verbinden" },
+  "connected": {
+    "message": "Verbunden. Klicke auf einer beliebigen Seite auf die Erweiterung, um sie zu senden."
+  },
+  "invalid": { "message": "Bitte gib eine Adresse wie http://server:8787 ein." }
+}

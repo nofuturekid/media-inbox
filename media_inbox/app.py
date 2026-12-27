@@ -245,6 +245,8 @@ class JobBody(LinkBody):
     category: int | None = None
     subfolder: str = ""
     title: str = ""
+    # Shown until the download has read the page itself.
+    thumbnail: str = Field("", max_length=4000)
     again: bool = False
     # Never ask again for this site; None keeps the current choice.
     always: bool | None = None
@@ -299,6 +301,7 @@ class EntryBody(LinkBody):
     """One entry of a group."""
 
     title: str = ""
+    thumbnail: str = Field("", max_length=4000)
 
 
 class GroupBody(JobBody):
@@ -920,7 +923,7 @@ def add_link_routes(app: FastAPI) -> None:
         plan = app.library.plan(current.user, site, kind, category_id=category)
         job = app.queue.add(
             current.user.id, url, kind, plan.options, plan.folder, item.title,
-            category_id=category,
+            category_id=category, thumbnail=item.thumbnail,
         )  # fmt: skip
         return {"action": "started", "job": job, "always": details["always"]}
 
@@ -1023,7 +1026,7 @@ def add_download_routes(app: FastAPI) -> None:
         site, plan = plan_download(app, current, body)
         job = app.queue.add(
             current.user.id, body.url, body.kind, plan.options, plan.folder, body.title,
-            body.again, plan.category_id, plan.subfolder,
+            body.again, plan.category_id, plan.subfolder, body.thumbnail,
         )  # fmt: skip
         after_download(app, current, body, site)
         return job
@@ -1082,7 +1085,7 @@ def add_download_routes(app: FastAPI) -> None:
     @app.post("/api/groups", status_code=201)
     def add_group(body: GroupBody, app: App, current: Adding) -> dict[str, Any]:
         site, plan = plan_download(app, current, body)
-        entries = [(entry.url, entry.title) for entry in body.entries]
+        entries = [(entry.url, entry.title, entry.thumbnail) for entry in body.entries]
         result = app.queue.add_group(
             current.user.id, body.url, body.title, entries, body.kind, plan.options, plan.folder,
             body.again, plan.category_id, plan.subfolder,

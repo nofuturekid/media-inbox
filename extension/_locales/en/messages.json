@@ -1,0 +1,12 @@
+{
+  "description": { "message": "Send the page you are looking at to your own Media Inbox server." },
+  "send": { "message": "Send to Media Inbox" },
+  "setupTitle": { "message": "Connect to Media Inbox" },
+  "setupText": {
+    "message": "Which address does your Media Inbox server have? If it is open in a tab, click the extension there and the address is filled in."
+  },
+  "address": { "message": "Address" },
+  "connect": { "message": "Connect" },
+  "connected": { "message": "Connected. Click the extension on any page to send it." },
+  "invalid": { "message": "Please enter an address such as http://server:8787." }
+}

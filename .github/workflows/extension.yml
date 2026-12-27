@@ -1,0 +1,83 @@
+# The browser extension has its own versions, because it hardly ever changes.
+# Changes are tested and packed. The store is only touched by the button:
+# Actions > Extension > Run workflow, with a choice other than "package only".
+name: Extension
+
+on:
+  push:
+    branches: [main, v2]
+    paths: ["extension/**", ".github/workflows/extension.yml"]
+  workflow_dispatch:
+    inputs:
+      store:
+        description: "Chrome Web Store"
+        type: choice
+        options:
+          - package only
+          - submit for review, publish by hand later
+          - submit for review and publish
+        default: package only
+
+concurrency:
+  group: extension
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
+      - run: pipx install uv
+      - name: Test with the real server and browser
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
+          npx playwright test extension
+
+      - name: Pack
+        run: |
+          version="2.0.$GITHUB_RUN_NUMBER"
+          cd extension
+          jq --arg version "$version" '.version = $version' manifest.json > new.json
+          mv new.json manifest.json
+          zip -qr "$RUNNER_TEMP/media-inbox-extension.zip" . -x "store/*"
+          echo "Version $version" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-inbox-extension
+          path: ${{ runner.temp }}/media-inbox-extension.zip
+
+      - name: Send to the Chrome Web Store
+        if: startsWith(inputs.store, 'submit')
+        env:
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          PUBLISH: ${{ inputs.store == 'submit for review and publish' && 'DEFAULT_PUBLISH' || 'STAGED_PUBLISH' }}
+        run: |
+          item="publishers/24aa8fbc-e62b-457a-ad7d-84759f4201a6/items/obieaaagnpapccafhnjbifdlenpgcdpk"
+          store="https://chromewebstore.googleapis.com"
+          token="$(curl -sS --fail-with-body https://oauth2.googleapis.com/token \
+            -d "client_id=$CLIENT_ID" -d "client_secret=$CLIENT_SECRET" \
+            -d "refresh_token=$REFRESH_TOKEN" -d grant_type=refresh_token | jq -r .access_token)"
+          echo "::add-mask::$token"
+          call() { curl -sS --fail-with-body -H "Authorization: Bearer $token" "$@"; }
+
+          state="$(call -X POST -T "$RUNNER_TEMP/media-inbox-extension.zip" \
+            "$store/upload/v2/$item:upload" | tee /dev/stderr | jq -r .uploadState)"
+          for _ in $(seq 30); do
+            case "$state" in *IN_PROGRESS) ;; *) break ;; esac
+            sleep 5
+            state="$(call "$store/v2/$item:fetchStatus" | jq -r .lastAsyncUploadState)"
+          done
+          case "$state" in SUCCEEDED | SUCCESS) ;; *) echo "::error::Upload: $state"; exit 1 ;; esac
+          call -H "Content-Type: application/json" -d "{\"publishType\": \"$PUBLISH\"}" \
+            "$store/v2/$item:publish"

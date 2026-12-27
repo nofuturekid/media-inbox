@@ -1344,7 +1344,7 @@ a.b {
   display: contents;
 }
 
-.it > span:last-child {
+.it > span:last-child:not(.it) {
   display: grid;
 }
 .st .st {
