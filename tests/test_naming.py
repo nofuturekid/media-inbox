@@ -37,7 +37,7 @@ def name(title: str, performers: list[str], height: int | None = 1080) -> str:
 @pytest.mark.parametrize(
     ("title", "performers", "expected"),
     [
-        ("A Day Out", [ANN, BOB], "Ann Example, Bob Sample - A Day Out [1080p]"),
+        ("A Day Out", [ANN, BOB], "Ann Example and Bob Sample - A Day Out [1080p]"),
         ("A Day Out", [], "A Day Out [1080p]"),
         ("A Day Out", [ANN, "ann example", " "], "Ann Example - A Day Out [1080p]"),
         # The title already begins with the performer.
@@ -45,8 +45,8 @@ def name(title: str, performers: list[str], height: int | None = 1080) -> str:
         ("ann example: A Day Out", [ANN], "Ann Example - A Day Out [1080p]"),
         ("Ann Example goes out", [ANN], "Ann Example goes out [1080p]"),
         ("Ann Example", [ANN], "Ann Example [1080p]"),
-        ("Ann Example - A Day Out", [ANN, BOB], "Ann Example, Bob Sample - A Day Out [1080p]"),
-        ("Bob Sample & Ann Example - Out", [ANN, BOB], "Ann Example, Bob Sample - Out [1080p]"),
+        ("Ann Example - A Day Out", [ANN, BOB], "Ann Example and Bob Sample - A Day Out [1080p]"),
+        ("Bob Sample & Ann Example - Out", [ANN, BOB], "Ann Example and Bob Sample - Out [1080p]"),
         ("Ann Example and Bob Sample eat", [ANN, BOB], "Ann Example and Bob Sample eat [1080p]"),
         ("Ann Example goes out", [ANN, BOB], "Bob Sample - Ann Example goes out [1080p]"),
         # Only whole names count.
@@ -55,6 +55,8 @@ def name(title: str, performers: list[str], height: int | None = 1080) -> str:
         # A resolution in the title is not repeated, and the file decides.
         ("A Day Out [720p]", [], "A Day Out [1080p]"),
         ("What? A: Day/Out \U0001f525", ["Ann/Example"], "Ann Example - What A Day Out [1080p]"),
+        ("Ann Example, Bob Sample - Out", [ANN, BOB], "Ann Example and Bob Sample - Out [1080p]"),
+        ("Don't stop, (part 2) & more!", [], "Dont stop part 2 more [1080p]"),
         ("", [ANN], "Ann Example [1080p]"),
         ("", [], "download [1080p]"),
     ],
@@ -70,9 +72,9 @@ def test_unknown_height_has_no_brackets() -> None:
 def test_long_titles_end_with_a_whole_word() -> None:
     words = [f"wörd{number}" for number in range(100)]
     result = name(" ".join(words), [ANN, BOB])
-    assert result.startswith("Ann Example, Bob Sample - wörd0 ")
+    assert result.startswith("Ann Example and Bob Sample - wörd0 ")
     assert result.endswith(" [1080p]")
-    title = result.removeprefix("Ann Example, Bob Sample - ").removesuffix(" [1080p]")
+    title = result.removeprefix("Ann Example and Bob Sample - ").removesuffix(" [1080p]")
     assert title.split() == words[: len(title.split())]
     assert 150 < len(title.encode()) <= 180
     assert len(result.encode()) <= MAX_BYTES
@@ -83,7 +85,7 @@ def test_many_performers_are_only_shortened_by_whole_names() -> None:
     result = name("A title that has to stay readable in any case, always", people)
     assert len(result.encode()) <= MAX_BYTES
     prefix, title = result.split(" - ")
-    assert prefix.split(", ") == people[: len(prefix.split(", "))]
+    assert prefix.split(" and ") == people[: len(prefix.split(" and "))]
     assert title == "A title that has to stay readable in any [1080p]" or title.startswith(
         "A title"
     )
@@ -178,7 +180,7 @@ def add(queue: JobQueue, site: str = "clips", kind: str = "video") -> dict[str, 
     )
 
 
-GOOD = "Ann Example, Bob Sample - A Day Out [720p]"
+GOOD = "Ann Example and Bob Sample - A Day Out [720p]"
 
 
 def test_name_and_nfo(setup: Any, config: Config) -> None:

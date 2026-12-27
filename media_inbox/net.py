@@ -85,21 +85,27 @@ def fetch_text(
         return content.decode(response.headers.get_content_charset() or "utf-8", "replace")
 
 
-# Symbols such as emoji, modifiers and everything invisible or unassigned. Car radios and
-# some network shares cannot handle them.
-_UNWANTED = {"So", "Sk", "Cc", "Cf", "Cs", "Co", "Cn"}
+# Typographic characters that have a plain counterpart.
+_PLAIN = str.maketrans({char: "-" for char in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"})
+_APOSTROPHES = re.compile("['`\u00b4\u2018\u2019\u201b]")
 
 
 def clean_name(name: str) -> str:
-    """Keep only characters that work on Linux, Windows, SMB shares and car radios."""
+    """Reduce a title to letters, digits, spaces, dots, hyphens and underscores.
+
+    Such names work everywhere: on Windows, SMB shares, car radios and in scripts.
+    """
+    name = _APOSTROPHES.sub("", name.translate(_PLAIN))
     name = "".join(
-        " " if unicodedata.category(char) in _UNWANTED else char
+        # Letters include their marks, which some scripts cannot do without.
+        char if char in " -_." or unicodedata.category(char)[0] in "LMN" else " "
         for char in unicodedata.normalize("NFKC", name)
         # Variation selectors and the keycap frame belong to emoji.
         if not "\ufe00" <= char <= "\ufe0f" and char != "\u20e3"
     )
-    name = re.sub(r'[<>:"/\\|?*]+', " ", name)
-    return re.sub(r"\s+", " ", name).strip(" .")
+    name = re.sub(r"\.{2,}", ".", re.sub(r"\s+", " ", name))
+    # A removed character may leave a lonely space in front of a dot.
+    return re.sub(r" +\.(?= |$)", "", name).strip(" .-_")
 
 
 def avoid_reserved(name: str) -> str:
@@ -115,6 +121,13 @@ def safe_name(name: str, fallback: str = "download") -> str:
     return avoid_reserved(name) or fallback
 
 
+def folder_name(name: str) -> str:
+    """Keep a folder as the user wrote it, except for characters that are not allowed."""
+    name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', " ", name)
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    return avoid_reserved(name.encode()[:180].decode("utf-8", "ignore").strip(" .")) or "folder"
+
+
 def clean_folder(value: str) -> str:
     """Normalize a relative folder; it can never leave the download directory."""
     value = value.replace("\\", "/").strip()
@@ -123,4 +136,4 @@ def clean_folder(value: str) -> str:
     parts = [part.strip() for part in value.split("/") if part.strip() not in ("", ".")]
     if any(part == ".." or part.startswith(".") for part in parts):
         raise ValueError("The folder must stay inside the download folder.")
-    return "/".join(safe_name(part) for part in parts)
+    return "/".join(folder_name(part) for part in parts)

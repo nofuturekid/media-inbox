@@ -1,4 +1,4 @@
-"""File names for videos: ``Performer A, Performer B - Title [1080p]``."""
+"""File names for videos: ``Performer A and Performer B - Title [1080p]``."""
 
 import json
 import re
@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import net
 
+JOINT = " and "
 # File systems allow 255 bytes. The rest is for endings such as " (12).webm".
 MAX_BYTES = 235
 MAX_TITLE_BYTES = 180
@@ -38,9 +39,9 @@ def video_name(title: str, performers: list[str], height: int | None) -> str:
     end = f" [{height}p]" if height else ""
     text = net.clean_name(title) or ("" if names else "download")
     needed = min(_size(text), MIN_TITLE_BYTES)
-    while names and _size(", ".join(names) + " - " + end) + needed > MAX_BYTES:
+    while names and _size(JOINT.join(names) + " - " + end) + needed > MAX_BYTES:
         names.pop()
-    start = ", ".join(names)
+    start = JOINT.join(names)
     if start and text:
         start += " - "
     text = shorten(text, min(MAX_TITLE_BYTES, MAX_BYTES - _size(start + end)))

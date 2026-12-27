@@ -170,7 +170,7 @@ class Library:
         """Create or change a category. Without sites it is offered everywhere."""
         name = _name(name)
         values = (
-            self._owner(user, shared), name, net.clean_folder(folder) or net.safe_name(name),
+            self._owner(user, shared), name, net.clean_folder(folder) or net.folder_name(name),
             json.dumps(sorted(set(sites))),
             json.dumps(sorted({tag.strip().lower() for tag in tags if tag.strip()})),
         )  # fmt: skip
