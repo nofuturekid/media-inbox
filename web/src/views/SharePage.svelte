@@ -12,6 +12,9 @@
   const url = shared.map((text) => text.match(/https?:\/\/\S+/)?.[0]).find(Boolean) ?? '';
   const title = query.get('title')?.match(/^https?:/) ? '' : (query.get('title') ?? '');
 
+  /** The extension says which version it is, because it cannot ask the server for its own. */
+  const extension = query.get('extension')?.match(/^[\d.]{1,20}$/)?.[0];
+
   let message = $state('');
   let job = $state<Job>();
   let ask = $state(false);
@@ -56,5 +59,10 @@
   {:else}
     <h1>{T.noLink}</h1>
     <button class="b p" onclick={() => app.go('/')}>{T.inbox}</button>
+  {/if}
+  {#if extension}
+    <p class="mut sm" style="margin-top:20px;text-align:center">
+      {T.extensionVersion(extension)} · {T.version(app.me!.version)}
+    </p>
   {/if}
 </div>

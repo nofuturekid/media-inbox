@@ -132,8 +132,17 @@ nav.main .who {
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 10px 12px;
+  padding: 10px 12px 0;
   font-size: 15px;
+}
+nav.main .version {
+  margin-top: auto;
+  padding: 6px 12px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+nav.main .who + .version {
+  margin-top: 0;
 }
 main {
   overflow: auto;
@@ -718,7 +727,7 @@ tr.insb td {
 }
 .set {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
+  grid-template-columns: 220px minmax(0, 1fr);
   gap: 34px;
 }
 .sub {
@@ -1005,7 +1014,8 @@ dialog.at::backdrop {
     gap: 4px;
   }
   nav.main b,
-  nav.main .who {
+  nav.main .who,
+  nav.main .version {
     display: none;
   }
   nav.main button {

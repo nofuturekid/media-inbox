@@ -223,7 +223,7 @@ test('the history shows lists the same way, moves and deletes them', async ({ pa
 
 test('presets, sites and language can be changed', async ({ page }) => {
   await page.goto('/settings/presets');
-  await page.getByRole('button', { name: say(page, 'New preset', 'Neues Preset') }).click();
+  await page.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
   const dialog = page.getByRole('dialog');
   const name = unique('Small');
   await dialog.getByLabel('Name').fill(name);
@@ -234,7 +234,7 @@ test('presets, sites and language can be changed', async ({ page }) => {
   await expect(page.locator('tr', { hasText: name })).toBeHidden();
 
   // A bitrate is only offered for formats that have one.
-  await page.getByRole('button', { name: say(page, 'New preset', 'Neues Preset') }).click();
+  await page.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
   const car = unique('Car');
   await dialog.getByLabel('Name').fill(car);
   await dialog.locator('select').first().selectOption('audio');
@@ -262,9 +262,9 @@ test('presets, sites and language can be changed', async ({ page }) => {
 
   await page.goto('/settings/general');
   await page.getByLabel(say(page, 'Language', 'Sprache')).selectOption('en');
-  await expect(page.getByRole('heading', { name: 'For me' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
   await page.getByLabel('Language').selectOption('de');
-  await expect(page.getByRole('heading', { name: 'Für mich' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Allgemein' })).toBeVisible();
   await page.getByLabel('Sprache').selectOption('auto');
 });
 
@@ -276,14 +276,194 @@ test('sharing from another app opens the same question', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toContainText(title(name));
 });
 
-test('sign-in, a phone connected by code, and turning it off again', async ({ page, browser }) => {
-  await page.goto('/settings/general');
-  await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('password');
+const requirePassword = (page: Page) =>
+  page.getByLabel(say(page, 'Require password', 'Passwort-Pflicht'));
+
+async function turnOnSignIn(page: Page) {
+  await page.goto('/settings/sign-in');
+  await requirePassword(page).selectOption('password');
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('admin');
   await fillPassword(dialog, 'correct horse');
   await dialog.getByRole('button', { name: say(page, 'Turn on', 'einschalten') }).click();
   await expect(dialog).toBeHidden();
+}
+
+async function turnOffSignIn(page: Page) {
+  await page.goto('/settings/sign-in');
+  await requirePassword(page).selectOption('off');
+  await expect(requirePassword(page)).toHaveValue('off');
+}
+
+/** The groups of the settings with their pages, as far as the user can see them. */
+async function settingsMenu(page: Page) {
+  await page.goto('/settings');
+  await expect(page.locator('.sub button').first()).toBeVisible();
+  return page
+    .locator('.sub section')
+    .evaluateAll((groups) =>
+      groups.map((group) =>
+        [...group.querySelectorAll('h2, button')].map((entry) => entry.textContent!.trim()),
+      ),
+    );
+}
+
+test('the version is always visible', async ({ page }) => {
+  const { version } = await api(page, 'GET', '/me');
+  if (page.viewportSize()!.width > 700) {
+    for (const path of ['/', '/downloads', '/settings/general']) {
+      await page.goto(path);
+      await expect(page.locator('nav .version')).toHaveText(version);
+      await expect(page.locator('nav .version')).toBeVisible();
+    }
+  } else {
+    // There is no sidebar, so it stands below the list of settings.
+    await page.goto('/settings');
+    await expect(page.locator('.sub .version')).toHaveText(`Media Inbox ${version}`);
+  }
+});
+
+test('settings without sign-in are one plain list', async ({ page }) => {
+  expect(await settingsMenu(page)).toEqual([
+    page.viewportSize()!.width > 700
+      ? ['General', 'Presets', 'Categories', 'Sites', 'Sign-in', 'Updates and packages']
+      : ['Allgemein', 'Vorgaben', 'Kategorien', 'Seiten', 'Anmeldung', 'Updates und Pakete'],
+  ]);
+  const everyone = page.getByText(say(page, 'Applies to all users.', 'Gilt für alle Benutzer.'));
+  await page.goto('/settings/general');
+  await expect(page.getByLabel(say(page, 'Language', 'Sprache'))).toBeVisible();
+  await expect(
+    page.getByLabel(say(page, 'Simultaneous downloads', 'Gleichzeitige Downloads')),
+  ).toBeVisible();
+  await expect(everyone).toBeHidden();
+  await page.goto('/settings/presets');
+  await expect(
+    page.getByRole('heading', { name: say(page, 'All presets', 'Alle Vorgaben') }),
+  ).toBeVisible();
+  await expect(page.getByText(say(page, 'Only for me', 'Nur für mich'))).toBeHidden();
+  // Pages that make no sense now lead to the first one.
+  await page.goto('/settings/users');
+  await expect(
+    page.getByRole('heading', { name: say(page, 'General', 'Allgemein') }),
+  ).toBeVisible();
+});
+
+test('administrators and other users see different settings', async ({ page, browser }) => {
+  await turnOnSignIn(page);
+  const desktop = page.viewportSize()!.width > 700;
+  const mine = desktop
+    ? ['My account', 'Profile', 'Appearance', 'Presets', 'Categories', 'My devices']
+    : ['Mein Konto', 'Profil', 'Darstellung', 'Vorgaben', 'Kategorien', 'Meine Geräte'];
+  const administration = desktop
+    ? ['Administration', 'General', 'Sign-in', 'Users', 'Sites', 'Updates and packages']
+    : ['Verwaltung', 'Allgemein', 'Anmeldung', 'Benutzer', 'Seiten', 'Updates und Pakete'];
+  expect(await settingsMenu(page)).toEqual([mine, administration]);
+
+  // Every page says whom it concerns.
+  const everyone = page.getByText(say(page, 'Applies to all users.', 'Gilt für alle Benutzer.'));
+  for (const name of ['general', 'sign-in', 'users', 'sites', 'updates']) {
+    await page.goto(`/settings/${name}`);
+    await expect(everyone, name).toBeVisible();
+  }
+  for (const name of ['profile', 'appearance', 'presets', 'categories', 'devices']) {
+    await page.goto(`/settings/${name}`);
+    await expect(page.locator('.pane h1')).toBeVisible();
+    await expect(everyone, name).toBeHidden();
+  }
+
+  // Presets and categories for everyone have their own section and button.
+  const shared = page.getByRole('region', { name: say(page, 'For everyone', 'Für alle') });
+  const own = page.getByRole('region', { name: say(page, 'Only for me', 'Nur für mich') });
+  const dialog = page.getByRole('dialog');
+  const names = { preset: unique('Shared'), category: unique('Together') };
+  for (const [path, name] of [
+    ['presets', names.preset],
+    ['categories', names.category],
+  ] as const) {
+    await page.goto(`/settings/${path}`);
+    await shared
+      .getByRole('button', { name: say(page, 'Add for everyone', 'Für alle anlegen') })
+      .click();
+    await dialog.getByLabel('Name').fill(name);
+    await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+    await expect(shared.locator('tr', { hasText: name })).toBeVisible();
+    await expect(own.locator('tr', { hasText: name })).toBeHidden();
+  }
+
+  const username = unique('kim');
+  await api(page, 'POST', '/users', { username, password: 'battery staple' });
+  const context = await browser.newContext({
+    locale: desktop ? 'en-US' : 'de-DE',
+    viewport: page.viewportSize(),
+  });
+  const kim = await context.newPage();
+  await context.request.post('/api/login', { data: { username, password: 'battery staple' } });
+  expect(await settingsMenu(kim)).toEqual([mine]);
+  for (const name of ['general', 'sign-in', 'users', 'sites', 'updates']) {
+    await kim.goto(`/settings/${name}`);
+    await expect(kim.locator('.pane h1'), name).toHaveText(mine[1]!);
+  }
+  await kim.goto('/settings/presets');
+  const theirs = kim.getByRole('region', { name: say(page, 'For everyone', 'Für alle') });
+  await expect(theirs.locator('tr', { hasText: names.preset })).toBeVisible();
+  await expect(theirs.getByRole('button', { name: /everyone|Für alle/ })).toBeHidden();
+  await theirs
+    .getByRole('button', {
+      name: say(page, `Actions for ${names.preset}`, `Aktionen für ${names.preset}`),
+    })
+    .click();
+  await expect(kim.locator('.menu')).toContainText(say(page, 'personal copy', 'Eigene Kopie'));
+  await expect(kim.locator('.menu')).not.toContainText(say(page, 'Edit', 'Bearbeiten'));
+  await kim.keyboard.press('Escape');
+
+  // Their own entries stay with them.
+  await kim.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
+  const theirDialog = kim.getByRole('dialog');
+  await expect(theirDialog.getByText(say(page, 'Share with', 'Für alle freigeben'))).toBeHidden();
+  const personal = unique('Personal');
+  await theirDialog.getByLabel('Name').fill(personal);
+  await theirDialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(
+    kim
+      .getByRole('region', { name: say(page, 'Only for me', 'Nur für mich') })
+      .locator('tr', { hasText: personal }),
+  ).toBeVisible();
+  await page.goto('/settings/presets');
+  await expect(shared.locator('tr', { hasText: names.preset })).toBeVisible();
+  await expect(page.locator('tr', { hasText: personal })).toBeHidden();
+
+  // New rights show at once, without loading the page again.
+  const user = (await api(page, 'GET', '/users')).find(
+    (user: { username: string }) => user.username === username,
+  );
+  await kim.goto('/settings/profile');
+  await expect(kim.locator('.pane h1')).toBeVisible();
+  const users = kim.locator('.sub button', { hasText: administration[3] });
+  await expect(users).toHaveCount(0);
+  await api(page, 'PATCH', `/users/${user.id}`, { is_admin: true });
+  await expect(users).toHaveCount(1);
+  await api(page, 'PATCH', `/users/${user.id}`, { is_admin: false });
+  await expect(users).toHaveCount(0);
+  await context.close();
+  await turnOffSignIn(page);
+});
+
+test('what is remembered for a site can be undone in the presets', async ({ page }) => {
+  await api(page, 'POST', '/jobs', {
+    url: `https://clips.example/${unique('fast')}`,
+    kind: 'audio',
+    always: true,
+  });
+  await page.goto('/settings/presets');
+  await page.getByRole('button', { name: /^Clips: / }).click();
+  await expect(page.getByRole('button', { name: /^Clips: / })).toBeHidden();
+  expect((await api(page, 'GET', '/sites')).always).toEqual([]);
+});
+
+test('sign-in, a phone connected by code, and turning it off again', async ({ page, browser }) => {
+  await turnOnSignIn(page);
+  const dialog = page.getByRole('dialog');
+  await page.goto('/settings/profile');
 
   // The name others see and the one for signing in are separate.
   const shown = page.getByLabel(say(page, 'Display name', 'Anzeigename'));
@@ -355,18 +535,12 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await expect(phone.getByRole('alert')).toHaveText('Username or password is wrong.');
   await context.close();
 
-  await page.goto('/settings/general');
-  await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('off');
-  await expect(page.getByLabel(say(page, 'Sign-in', 'Login'))).toHaveValue('off');
+  await turnOffSignIn(page);
 });
 
 test('signing in with an external provider', async ({ page, browser }) => {
-  await page.goto('/settings/general');
-  await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('password');
+  await turnOnSignIn(page);
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('admin');
-  await fillPassword(dialog, 'correct horse');
-  await dialog.getByRole('button', { name: say(page, 'Turn on', 'einschalten') }).click();
   await page.getByRole('button', { name: say(page, 'Set up', 'Einrichten') }).click();
   await dialog.getByLabel(say(page, 'Address', 'Adresse')).fill('http://127.0.0.1:8796/provider');
   await dialog.getByLabel('Client').first().fill('inbox');
@@ -381,11 +555,13 @@ test('signing in with an external provider', async ({ page, browser }) => {
   await phone.getByRole('link', { name: 'Sign in with Authentik' }).click();
   await expect(phone.getByRole('alert')).toContainText('is not linked');
 
+  await page.goto('/settings/profile');
   await page.getByRole('button', { name: say(page, 'Link', 'Verknüpfen'), exact: true }).click();
   await expect(page.getByText(say(page, 'Linked to your', 'Mit Deinem Konto'))).toBeVisible();
   await expect(page.locator('.toast')).toContainText(say(page, 'is linked', 'ist verknüpft'));
 
   // Groups of the provider decide who is an administrator; the user list says so.
+  await page.goto('/settings/sign-in');
   await page.getByRole('button', { name: say(page, 'Change', 'Ändern'), exact: true }).click();
   await dialog.getByLabel(say(page, 'Administrator groups', 'Admin-Gruppen')).fill('family');
   await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
@@ -400,7 +576,7 @@ test('signing in with an external provider', async ({ page, browser }) => {
   await dialog.getByLabel('Administrator').uncheck();
   await expect(dialog).toContainText(say(page, 'The rights come back', 'Das Recht kommt'));
   await page.keyboard.press('Escape');
-  await page.goto('/settings/general');
+  await page.goto('/settings/profile');
 
   // Now the phone gets in, and what was shared is still there.
   await phone.getByRole('link', { name: 'Sign in with Authentik' }).click();
@@ -410,16 +586,16 @@ test('signing in with an external provider', async ({ page, browser }) => {
 
   await page.getByRole('button', { name: say(page, 'Unlink', 'Verknüpfung lösen') }).click();
   await expect(page.getByText(say(page, 'Link it to', 'Verknüpfen, um'))).toBeVisible();
+  await page.goto('/settings/sign-in');
   await page.getByRole('button', { name: say(page, 'Change', 'Ändern'), exact: true }).click();
   await dialog.getByRole('button', { name: say(page, 'Turn off', 'Ausschalten') }).click();
   await expect(dialog).toBeHidden();
-  await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('off');
-  await expect(page.getByLabel(say(page, 'Sign-in', 'Login'))).toHaveValue('off');
+  await turnOffSignIn(page);
 });
 
 test('no page is wider than the screen', async ({ page }) => {
   await addList(page, unique('a-list-with-a-rather-long-name-that-needs-space'), 2);
-  const settings = ['general', 'presets', 'categories', 'sites', 'devices', 'updates'];
+  const settings = ['general', 'presets', 'categories', 'sites', 'sign-in', 'updates'];
   const paths = ['/', '/downloads', '/history', '/statistics', '/settings'];
   for (const path of [...paths, ...settings.map((name) => `/settings/${name}`)]) {
     await page.goto(path);
@@ -460,7 +636,7 @@ test('every select shows what is stored', async ({ page }) => {
   }
   const dialog = page.getByRole('dialog');
   await page.goto('/settings/presets');
-  await page.getByRole('button', { name: say(page, 'New preset', 'Neues Preset') }).click();
+  await page.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
   for (const kind of ['video', 'audio', 'images']) {
     await dialog.locator('select').first().selectOption(kind);
     expect(await emptySelects(page), kind).toEqual([]);

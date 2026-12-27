@@ -66,6 +66,11 @@ class App {
     return this.users.some((user) => user.id !== ownId && same(user.username) === same(username));
   }
 
+  /** Without sign-in there is only one person. */
+  get single(): boolean {
+    return this.me?.login === 'off';
+  }
+
   get isAdmin(): boolean {
     return this.me?.user.is_admin ?? false;
   }

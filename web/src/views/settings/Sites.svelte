@@ -4,8 +4,7 @@
   import Item from '../../components/Item.svelte';
   import KindTag from '../../components/KindTag.svelte';
   import PageHead from '../../components/PageHead.svelte';
-  import Row from '../../components/Row.svelte';
-  import { api, type Always, type Kind, type Site } from '../../lib/api';
+  import { api, type Kind, type Site } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
   import { fromServer, T } from '../../lib/i18n.svelte';
   import SiteDialog from '../../sheets/SiteDialog.svelte';
@@ -33,12 +32,6 @@
     }
   }
 
-  const askAgain = (entry: Always) =>
-    app.try(async () => {
-      await api('DELETE', `/sites/always/${entry.key}`);
-      await app.loadLibrary();
-    }, T.asksAgain(entry.name));
-
   const toggle = (site: Site) =>
     app.try(async () => {
       await api('PATCH', `/sites/${site.id}`, { enabled: !site.enabled });
@@ -46,7 +39,7 @@
     });
 </script>
 
-<PageHead title={T.sites} text={T.sitesIntro} />
+<PageHead title={T.sites} text={T.sitesIntro} everyone />
 <form class="paste" onsubmit={test}>
   <input
     class="in"
@@ -59,24 +52,6 @@
   {#if answer}<p style="flex-basis:100%" role="status">{answer}</p>{/if}
 </form>
 
-<section style="margin-bottom:28px">
-  <h2>{T.alwaysTitle}</h2>
-  {#each app.always as entry (entry.key)}
-    <Row title={entry.name}>
-      <button
-        class="chip"
-        aria-pressed="true"
-        aria-label="{entry.name}: {T.askAgain}"
-        onclick={() => askAgain(entry)}
-      >
-        {T.alwaysKind[entry.kind]}<Icon name="x" />
-      </button>
-    </Row>
-  {:else}
-    <p class="mut" style="margin-top:6px">{T.alwaysEmpty}</p>
-  {/each}
-</section>
-
 <DataList
   {rows}
   label={T.name}
@@ -85,9 +60,7 @@
     { key: 'kinds', label: T.offers },
     { key: 'folder', label: T.siteFolder },
   ]}
-  menu={app.isAdmin
-    ? (row) => [{ label: T.customize, icon: 'edit', run: () => (editing = row) }]
-    : undefined}
+  menu={(row) => [{ label: T.customize, icon: 'edit', run: () => (editing = row) }]}
 >
   {#snippet main(row)}<Item title={row.name} icon="globe" note={row.urls.join(', ')} />{/snippet}
   {#snippet cell(row, key)}
@@ -100,7 +73,6 @@
       class="sw"
       aria-label={T.siteActive(row.name)}
       checked={row.enabled}
-      disabled={!app.isAdmin}
       onchange={() => toggle(row)}
     />
   {/snippet}

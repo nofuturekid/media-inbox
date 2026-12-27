@@ -32,7 +32,7 @@
   }
 </script>
 
-<PageHead title={T.users} text={T.usersIntro}>
+<PageHead title={T.users} text={T.usersIntro} everyone>
   <button class="b p" onclick={() => (editing = {})}><Icon name="plus" />{T.newUser}</button>
 </PageHead>
 <DataList

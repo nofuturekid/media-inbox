@@ -10,7 +10,11 @@ async function send(url, title = '') {
     await chrome.tabs.create({ url: chrome.runtime.getURL(`setup.html?${suggestion}`) });
     return;
   }
-  const query = new URLSearchParams({ url, title });
+  const query = new URLSearchParams({
+    url,
+    title,
+    extension: chrome.runtime.getManifest().version,
+  });
   await chrome.windows.create({
     url: `${server}/share?${query}`,
     type: 'popup',

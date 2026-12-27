@@ -8,5 +8,6 @@
   "address": { "message": "Address" },
   "connect": { "message": "Connect" },
   "connected": { "message": "Connected. Click the extension on any page to send it." },
-  "invalid": { "message": "Please enter an address such as http://server:8787." }
+  "invalid": { "message": "Please enter an address such as http://server:8787." },
+  "version": { "message": "Extension $1" }
 }

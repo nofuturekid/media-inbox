@@ -34,6 +34,7 @@ test('the extension connects by a click on the server and then sends pages', asy
   await click(`${server}/downloads`, 'Media Inbox');
   const setup = await opened;
   await expect(setup.locator('input')).toHaveValue(server);
+  await expect(setup.locator('footer')).toHaveText(/^Extension \d+\.\d+/);
   await setup.locator('button').click();
   await expect(setup.locator('output')).toContainText('Connected');
 
@@ -41,6 +42,7 @@ test('the extension connects by a click on the server and then sends pages', asy
   await click('https://clips.example/from-the-extension?a=1&b=2', 'Some page');
   const share = await opened;
   await expect(share.getByText('From the extension')).toBeVisible();
+  await expect(share.getByText(/Extension \d+\.\d+.* · Media Inbox \d+\.\d+/)).toBeVisible();
   await share.getByRole('button', { name: /^Video/ }).click();
   await expect(share.getByRole('heading', { level: 1 })).toContainText('Downloading');
   // The window closes by itself.

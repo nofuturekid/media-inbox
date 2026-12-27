@@ -1,6 +1,6 @@
 # Signing in
 
-Sign-in is off at first. Turn it on under *Settings → General*; your account gets a username and a
+Sign-in is off at first. Turn it on under *Settings → Sign-in*; your account gets a username and a
 password then.
 
 - The **username** is only for signing in. It has no spaces and may be an e-mail address.
@@ -8,6 +8,9 @@ password then.
 
 Phones are connected with a QR code and stay signed in until you remove them, no matter how you
 sign in yourself.
+
+Once sign-in is on, the settings have two groups: *My account* concerns only yourself,
+*Administration* applies to all users and is visible to administrators only.
 
 ## External sign-in, for example with Authentik
 
@@ -22,10 +25,10 @@ is locked out when the provider is down:
 
 1. In Authentik, create an application with an *OAuth2/OpenID* provider, client type
    *confidential*. The app shows the redirect address to enter under
-   *Settings → General → External sign-in*.
+   *Settings → Sign-in → External sign-in*.
 2. Enter the *OpenID Configuration Issuer*, client ID and client secret in the app. The app must
    reach the provider through `https`.
-3. Choose *Link* under *Settings → General* to connect your existing account.
+3. Choose *Link* under *Settings → Profile* to connect your existing account.
 
 Behind a reverse proxy, set `public_url` first, or the redirect address will be wrong.
 

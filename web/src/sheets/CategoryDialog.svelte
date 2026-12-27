@@ -65,7 +65,7 @@
   <Field label={T.autoTags} help={T.autoTagsHelp}>
     <input class="in" placeholder={T.autoTagsExample} bind:value={draft.tags} />
   </Field>
-  {#if app.isAdmin && app.several}
+  {#if app.isAdmin && !app.single}
     <label class="chk">
       <input type="checkbox" bind:checked={draft.shared} />{T.shareWithAll}
     </label>

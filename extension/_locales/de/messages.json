@@ -10,5 +10,6 @@
   "connected": {
     "message": "Verbunden. Klicke auf einer beliebigen Seite auf die Erweiterung, um sie zu senden."
   },
-  "invalid": { "message": "Bitte gib eine Adresse wie http://server:8787 ein." }
+  "invalid": { "message": "Bitte gib eine Adresse wie http://server:8787 ein." },
+  "version": { "message": "Erweiterung $1" }
 }

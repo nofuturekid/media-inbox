@@ -6,6 +6,11 @@ for (const element of document.querySelectorAll('[data-text]')) {
   element.textContent = chrome.i18n.getMessage(element.dataset.text);
 }
 
+document.querySelector('footer').textContent = chrome.i18n.getMessage(
+  'version',
+  chrome.runtime.getManifest().version,
+);
+
 const suggestion = new URLSearchParams(location.search).get('server');
 chrome.storage.local.get('server').then(({ server }) => {
   field.value = suggestion ?? server ?? '';

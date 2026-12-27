@@ -65,9 +65,10 @@
       )}
       {@render link('/downloads', T.downloads, 'down', isDownloads, active)}
       {@render link('/settings', T.settings, 'settings', section === 'settings')}
-      {#if app.me.login !== 'off'}
+      {#if !app.single}
         <div class="who"><Avatar id={app.me.user.id} />{app.me.user.name}</div>
       {/if}
+      <p class="version">{app.me.version}</p>
     </nav>
     {#key section}
       <main>

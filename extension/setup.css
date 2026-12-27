@@ -36,3 +36,8 @@ button {
   font-weight: 600;
   cursor: pointer;
 }
+footer {
+  margin-top: 24px;
+  font-size: 14px;
+  color: light-dark(#5a5c6e, #a9abbd);
+}

@@ -63,12 +63,10 @@
 
 {#snippet checking()}<span class="st run"><Icon name="retry" />{T.checking}</span>{/snippet}
 
-<PageHead title={T.updates}>
-  {#if app.isAdmin}
-    <button class="b" disabled={busy !== ''} onclick={check}>
-      <Icon name="retry" />{busy === 'check' ? T.checking : T.lookForUpdates}
-    </button>
-  {/if}
+<PageHead title={T.updates} everyone>
+  <button class="b" disabled={busy !== ''} onclick={check}>
+    <Icon name="retry" />{busy === 'check' ? T.checking : T.lookForUpdates}
+  </button>
 </PageHead>
 {#if ytdlp}
   <section>
@@ -80,14 +78,14 @@
           : T.versionCurrent(ytdlp.version))}
     >
       {#if busy === 'ytdlp' || ytdlp.updating}{@render checking()}
-      {:else if app.isAdmin && ytdlp.update_available}
+      {:else if ytdlp.update_available}
         <button
           class="b p"
           onclick={() => work('ytdlp', () => api('POST', '/ytdlp/update'), T.ytdlpUpdated)}
         >
           {T.updateNow}
         </button>
-      {:else if app.isAdmin && ytdlp.can_roll_back}
+      {:else if ytdlp.can_roll_back}
         <button
           class="b"
           onclick={() => work('ytdlp', () => api('POST', '/ytdlp/rollback'), T.ytdlpBack)}
@@ -96,7 +94,7 @@
         </button>
       {/if}
     </Row>
-    {#if app.isAdmin && app.settings}
+    {#if app.settings}
       <Row title={T.autoUpdate} text={T.autoUpdateHelp}>
         <select
           class="in"
@@ -144,7 +142,7 @@
               .join(' · '))}
     >
       {#if busy === entry.id}{@render checking()}
-      {:else if app.isAdmin}
+      {:else}
         {#if entry.update_available}
           <button
             class="b p"
@@ -178,13 +176,11 @@
   {:else}
     <p class="mut" style="margin:6px 0">{T.packagesEmpty}</p>
   {/each}
-  {#if app.isAdmin}
-    <Row title={T.addSource} text={app.me?.login === 'off' ? T.addSourceNoLogin : T.addSourceHelp}>
-      <button class="b" disabled={app.me?.login === 'off'} onclick={() => (adding = true)}>
-        <Icon name="plus" />{T.add}
-      </button>
-    </Row>
-  {/if}
+  <Row title={T.addSource} text={app.single ? T.addSourceNoLogin : T.addSourceHelp}>
+    <button class="b" disabled={app.single} onclick={() => (adding = true)}>
+      <Icon name="plus" />{T.add}
+    </button>
+  </Row>
 </section>
 
 {#if adding}

@@ -1,6 +1,5 @@
 <script lang="ts">
   import DataList from '../../components/DataList.svelte';
-  import Empty from '../../components/Empty.svelte';
   import Icon from '../../components/Icon.svelte';
   import Item from '../../components/Item.svelte';
   import PageHead from '../../components/PageHead.svelte';
@@ -67,57 +66,50 @@
   }
 </script>
 
-{#if app.me?.login === 'off'}
-  <PageHead title={T.devices} />
-  <Empty icon="phone" title={T.loginIsOff} text={T.loginIsOffText}>
-    <button class="b" onclick={() => app.go('/settings/general')}>{T.turnOnLogin}</button>
-  </Empty>
-{:else}
-  <PageHead title={T.devices} text={T.devicesIntro}>
-    <button class="b p" onclick={() => (connecting = true)}>
-      <Icon name="phone" />{T.connectPhone}
+<PageHead title={T.devices} text={T.devicesIntro}>
+  <button class="b p" onclick={() => (connecting = true)}>
+    <Icon name="phone" />{T.connectPhone}
+  </button>
+</PageHead>
+<DataList
+  {rows}
+  label={T.device}
+  name={(row) => row.name}
+  columns={[
+    { key: 'access', label: T.access },
+    { key: 'state', label: T.status },
+  ]}
+  {menu}
+>
+  {#snippet main(row)}
+    <Item
+      title={row.name}
+      icon={{ browser: 'globe', key: 'link', token: 'key' }[row.kind] as 'globe'}
+      note={row.last_used_at ? T.lastUsed(ago(row.last_used_at)) : T.neverUsed}
+    />
+  {/snippet}
+  {#snippet cell(row, key)}
+    {#if key === 'access'}
+      <span class="sm">{row.scope === 'full' ? T.accessFull : T.accessAdd}</span>
+    {:else if row.current}<span class="tag own">{T.thisDevice}</span>
+    {:else if row.locked}<span class="tag">{T.locked}</span>{/if}
+  {/snippet}
+</DataList>
+<section class="sec flex">
+  <button class="b" onclick={() => (creating = true)}><Icon name="key" />{T.newToken}</button>
+  {#if devices.length > 1}
+    <button
+      class="b"
+      onclick={() =>
+        remove(
+          devices.filter((device) => !device.current),
+          T.othersOut,
+        )}
+    >
+      {T.signOutOthers}
     </button>
-  </PageHead>
-  <DataList
-    {rows}
-    label={T.device}
-    name={(row) => row.name}
-    columns={[
-      { key: 'access', label: T.access },
-      { key: 'state', label: T.status },
-    ]}
-    {menu}
-  >
-    {#snippet main(row)}
-      <Item
-        title={row.name}
-        icon={{ browser: 'globe', key: 'link', token: 'key' }[row.kind] as 'globe'}
-        note={row.last_used_at ? T.lastUsed(ago(row.last_used_at)) : T.neverUsed}
-      />
-    {/snippet}
-    {#snippet cell(row, key)}
-      {#if key === 'access'}
-        <span class="sm">{row.scope === 'full' ? T.accessFull : T.accessAdd}</span>
-      {:else if row.current}<span class="tag own">{T.thisDevice}</span>
-      {:else if row.locked}<span class="tag">{T.locked}</span>{/if}
-    {/snippet}
-  </DataList>
-  <section class="sec flex">
-    <button class="b" onclick={() => (creating = true)}><Icon name="key" />{T.newToken}</button>
-    {#if devices.length > 1}
-      <button
-        class="b"
-        onclick={() =>
-          remove(
-            devices.filter((device) => !device.current),
-            T.othersOut,
-          )}
-      >
-        {T.signOutOthers}
-      </button>
-    {/if}
-  </section>
-{/if}
+  {/if}
+</section>
 
 {#if connecting}
   <ConnectDialog

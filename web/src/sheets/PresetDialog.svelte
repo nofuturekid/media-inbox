@@ -64,7 +64,7 @@
   <Field label={T.presetFolder} help={T.presetFolderHelp}>
     <input class="in" placeholder={T.optional} bind:value={draft.subfolder} />
   </Field>
-  {#if app.isAdmin && app.several}
+  {#if app.isAdmin && !app.single}
     <label class="chk">
       <input type="checkbox" bind:checked={draft.shared} />{T.shareWithAll}
     </label>
