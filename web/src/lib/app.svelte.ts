@@ -1,0 +1,255 @@
+/** Shared state: who is using the app, the live queue, and what is open. */
+
+import {
+  api,
+  ApiError,
+  type Always,
+  type Category,
+  type Group,
+  type InboxEntry,
+  type Job,
+  type Me,
+  type Preset,
+  type Settings,
+  type Site,
+  type User,
+} from './api';
+import { fromServer, setLanguage, T } from './i18n.svelte';
+
+export interface Toast {
+  text: string;
+  action?: string;
+  run?: () => void;
+}
+
+const ACTIVE = ['queued', 'running', 'finishing', 'paused'];
+
+class App {
+  me = $state<Me | null>(null);
+  signedOut = $state(false);
+  online = $state(true);
+  path = $state(location.pathname);
+  toast = $state<Toast | null>(null);
+
+  users = $state<User[]>([]);
+  settings = $state<Settings | null>(null);
+  categories = $state<Category[]>([]);
+  presets = $state<Preset[]>([]);
+  presetOptions = $state<Record<string, Record<string, string[]>>>({});
+  sites = $state<Site[]>([]);
+  always = $state<Always[]>([]);
+
+  inbox = $state<InboxEntry[]>([]);
+  jobs = $state<Job[]>([]);
+  groups = $state<Group[]>([]);
+  /** Goes up whenever something in the history may have changed. */
+  historyVersion = $state(0);
+  /** The total speed of the last seconds. */
+  speeds = $state<number[]>(Array(30).fill(0));
+
+  private toastTimer = 0;
+  private reloadTimer = 0;
+  private events: EventSource | null = null;
+
+  get several(): boolean {
+    return this.users.length > 1;
+  }
+
+  get isAdmin(): boolean {
+    return this.me?.user.is_admin ?? false;
+  }
+
+  // Navigation
+
+  go(path: string): void {
+    if (path !== location.pathname) history.pushState(null, '', path);
+    this.path = path;
+  }
+
+  // Messages
+
+  say(text: string, action?: string, run?: () => void): void {
+    clearTimeout(this.toastTimer);
+    this.toast = { text, action, run };
+    this.toastTimer = window.setTimeout(() => (this.toast = null), 6000);
+  }
+
+  fail(error: unknown): void {
+    if (error instanceof ApiError && (error.status === 401 || error.confirm)) return;
+    this.say(fromServer(error instanceof Error ? error.message : String(error)));
+  }
+
+  /** Run something and show its error, if there is one. */
+  async try(work: () => Promise<unknown>, success?: string): Promise<boolean> {
+    try {
+      await work();
+      if (success) this.say(success);
+      return true;
+    } catch (error) {
+      this.fail(error);
+      return false;
+    }
+  }
+
+  async copy(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Without https the clipboard is only available this way.
+      const field = document.createElement('textarea');
+      field.value = text;
+      (document.querySelector('dialog[open]') ?? document.body).append(field);
+      field.select();
+      document.execCommand('copy');
+      field.remove();
+    }
+    this.say(T.copied);
+  }
+
+  // Loading
+
+  async start(): Promise<void> {
+    try {
+      this.setMe(await api<Me>('GET', '/me'));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) this.signedOut = true;
+      else {
+        this.online = false;
+        window.setTimeout(() => void this.start(), 3000);
+      }
+      return;
+    }
+    this.online = true;
+    this.signedOut = false;
+    await this.try(async () => {
+      await Promise.all([this.loadLibrary(), this.loadInbox(), this.loadQueue()]);
+    });
+    this.listen();
+  }
+
+  setMe(me: Me): void {
+    this.me = me;
+    setLanguage(me.user.language);
+    if (me.user.theme === 'auto') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = me.user.theme;
+  }
+
+  async changeMe(changes: Partial<User>): Promise<void> {
+    const user = await api<User>('PATCH', '/me', changes);
+    if (this.me) this.setMe({ ...this.me, user });
+  }
+
+  async loadLibrary(): Promise<void> {
+    const [users, settings, categories, presets, sites] = await Promise.all([
+      api<User[]>('GET', '/users'),
+      api<Settings>('GET', '/settings'),
+      api<Category[]>('GET', '/categories'),
+      api<{ presets: Preset[]; options: App['presetOptions'] }>('GET', '/presets'),
+      api<{ sites: Site[]; always: Always[] }>('GET', '/sites'),
+    ]);
+    this.users = users;
+    this.settings = settings;
+    this.categories = categories;
+    this.presets = presets.presets;
+    this.presetOptions = presets.options;
+    this.sites = sites.sites;
+    this.always = sites.always;
+  }
+
+  async loadInbox(): Promise<void> {
+    this.inbox = await api<InboxEntry[]>('GET', '/inbox');
+  }
+
+  async loadQueue(): Promise<void> {
+    [this.jobs, this.groups] = await Promise.all([
+      api<Job[]>('GET', '/jobs'),
+      api<Group[]>('GET', '/groups'),
+    ]);
+    this.historyVersion++;
+  }
+
+  // Live updates
+
+  private listen(): void {
+    this.events?.close();
+    const events = new EventSource('/api/events');
+    this.events = events;
+    let connected = false;
+    events.onmessage = (message) => {
+      const event = JSON.parse(message.data);
+      if (event.type === 'ready') {
+        this.online = true;
+        // After an interruption, something may have been missed.
+        if (connected) void this.reload(['queue', 'inbox']);
+        connected = true;
+      } else if (event.type === 'job') this.updateJob(event.job);
+      else if (event.type === 'inbox') void this.reload(['inbox']);
+      else void this.reload(['queue']);
+    };
+    events.onerror = () => {
+      this.online = false;
+      if (events.readyState !== EventSource.CLOSED) return;
+      // The browser gave up, for example because this device was signed out.
+      window.setTimeout(() => this.events === events && void this.start(), 3000);
+    };
+  }
+
+  stop(): void {
+    this.events?.close();
+    this.events = null;
+    this.me = null;
+    this.signedOut = true;
+  }
+
+  private updateJob(job: Job): void {
+    const index = this.jobs.findIndex((known) => known.id === job.id);
+    if (!ACTIVE.includes(job.status)) {
+      if (index >= 0) this.jobs.splice(index, 1);
+      void this.reload(['groups']);
+    } else if (index < 0 || this.jobs[index]?.position !== job.position) {
+      void this.reload(['queue']);
+    } else this.jobs[index] = job;
+  }
+
+  private wanted = new Set<string>();
+
+  /** Several events in a row cause only one request. */
+  private async reload(what: ('queue' | 'inbox' | 'groups')[]): Promise<void> {
+    what.forEach((name) => this.wanted.add(name));
+    if (this.reloadTimer) return;
+    this.reloadTimer = window.setTimeout(async () => {
+      this.reloadTimer = 0;
+      const wanted = this.wanted;
+      this.wanted = new Set();
+      try {
+        if (wanted.has('inbox')) await this.loadInbox();
+        if (wanted.has('queue')) await this.loadQueue();
+        else if (wanted.has('groups')) {
+          this.groups = await api<Group[]>('GET', '/groups');
+          this.historyVersion++;
+        }
+      } catch {
+        // The event stream notices the lost connection and loads everything again.
+      }
+    }, 250);
+  }
+
+  measure(): void {
+    const total = this.jobs.reduce((sum, job) => sum + job.speed, 0);
+    this.speeds = [...this.speeds.slice(1), total];
+  }
+}
+
+export const app = new App();
+export const kinds = ['video', 'audio', 'images'] as const;
+export const userName = (id: number) =>
+  id === app.me?.user.id ? T.me : (app.users.find((user) => user.id === id)?.name ?? '?');
+export const siteName = (id: string, url: string) =>
+  app.sites.find((site) => site.id === id)?.name ||
+  (() => {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      return id;
+    }
+  })();

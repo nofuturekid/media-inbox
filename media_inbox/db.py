@@ -198,6 +198,9 @@ MIGRATIONS = [
     -- Performers and resolution in file names; empty means what the package says.
     ALTER TABLE site_settings ADD COLUMN detailed_names INTEGER;
     """,
+    """
+    ALTER TABLE inbox ADD COLUMN thumbnail TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -206,6 +209,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "folder_images": "pictures",
     "login": "off",
     "parallel": 3,
+    "history_days": 0,
     "visibility": "all",
     "ytdlp_auto_update": "weekly",
     "ytdlp_channel": "stable",

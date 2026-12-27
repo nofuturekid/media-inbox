@@ -1,0 +1,110 @@
+<script lang="ts">
+  import DataList from '../components/DataList.svelte';
+  import Empty from '../components/Empty.svelte';
+  import Icon from '../components/Icon.svelte';
+  import Item from '../components/Item.svelte';
+  import KindTag from '../components/KindTag.svelte';
+  import { api, type InboxEntry } from '../lib/api';
+  import { app, siteName } from '../lib/app.svelte';
+  import { ago, host } from '../lib/format';
+  import { T } from '../lib/i18n.svelte';
+  import { overlay } from '../lib/overlay.svelte';
+
+  let link = $state('');
+
+  const rows = $derived(app.inbox.map((entry) => ({ ...entry, id: `i${entry.id}`, entry })));
+  type Row = (typeof rows)[number];
+
+  function paste(event: SubmitEvent) {
+    event.preventDefault();
+    const text = link.trim();
+    if (!text) return;
+    overlay.share = { url: /^https?:\/\//i.test(text) ? text : `https://${text}` };
+    link = '';
+  }
+
+  const isDirect = (entry: InboxEntry) =>
+    !entry.overview && entry.kinds.length === 1 && !entry.error;
+
+  /** Load without questions, if there is only one way to do it. */
+  async function load(rows: Row[]) {
+    const direct = rows.filter((row) => isDirect(row.entry));
+    if (rows.length === 1 && !direct.length) return choose(rows[0]!);
+    await app.try(async () => {
+      for (const { entry } of direct) {
+        const body = { url: entry.url, title: entry.title, kind: entry.kinds[0], inbox: entry.id };
+        await api('POST', '/jobs', { ...body, again: true });
+      }
+    }, T.startedMany(direct.length));
+  }
+
+  const choose = (row: Row) => (overlay.share = { url: row.url, inbox: row.entry.id });
+
+  async function remove(rows: Row[]) {
+    await app.try(() => Promise.all(rows.map((row) => api('DELETE', `/inbox/${row.entry.id}`))));
+  }
+</script>
+
+<div class="head">
+  <h1>{T.inbox}</h1>
+  <p>{T.inboxIntro}</p>
+</div>
+<form class="paste" onsubmit={paste}>
+  <input
+    class="in"
+    style="flex:1 1 220px"
+    type="text"
+    inputmode="url"
+    autocomplete="off"
+    placeholder={T.pasteLink}
+    aria-label={T.pasteLink}
+    bind:value={link}
+  />
+  <button class="b p">{T.add}</button>
+</form>
+
+<DataList
+  {rows}
+  wide
+  label={T.entry}
+  name={(row) => row.title || row.url}
+  columns={[{ key: 'kinds', label: T.offers }]}
+  bulk={[
+    { label: T.download, icon: 'down', run: load },
+    { label: T.remove, icon: 'trash', run: remove },
+  ]}
+  menu={(row) => [
+    { label: T.chooseOptions, icon: 'settings', run: () => choose(row) },
+    { label: T.copyLink, icon: 'link', run: () => app.copy(row.url) },
+    { label: T.remove, icon: 'trash', run: () => remove([row]) },
+  ]}
+>
+  {#snippet main(row)}
+    <Item
+      title={row.title || host(row.url)}
+      thumbnail={row.thumbnail}
+      icon={row.kinds[0] ?? 'link'}
+      note={row.error ||
+        `${siteName(row.site, row.url)} · ${row.read ? ago(row.created_at) : T.reading}`}
+    />
+  {/snippet}
+  {#snippet cell(row)}
+    {#if !row.error}
+      {#if row.overview}<span class="tag"><Icon name="list" />{T.overview}</span>{/if}
+      {#each row.kinds as kind (kind)}<KindTag {kind} />{' '}{/each}
+    {/if}
+  {/snippet}
+  {#snippet primary(row)}
+    {#if isDirect(row.entry)}
+      {const kind = $derived(row.kinds[0]!)}
+      <button class="b p" onclick={() => load([row])}>
+        <Icon name={kind} />{T.kindLoad[kind]}
+      </button>
+    {:else}
+      <button class="b p" onclick={() => choose(row)}><Icon name="list" />{T.choose}</button>
+    {/if}
+  {/snippet}
+  {#snippet empty()}
+    <Empty icon="inbox" title={T.inboxEmpty} text={T.inboxEmptyText} />
+  {/snippet}
+</DataList>

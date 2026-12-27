@@ -1,0 +1,37 @@
+<script lang="ts">
+  import Dialog from '../components/Dialog.svelte';
+  import { api, type Job } from '../lib/api';
+  import { app } from '../lib/app.svelte';
+  import { T } from '../lib/i18n.svelte';
+  import { overlay } from '../lib/overlay.svelte';
+  import ShareFlow from './ShareFlow.svelte';
+
+  // Kept here, because the request is gone as soon as the dialog closes.
+  const { url, inbox, ask } = overlay.share!;
+
+  function done(text: string, job?: Job) {
+    overlay.share = null;
+    if (!job) return app.say(text, T.show, () => app.go('/downloads'));
+    app.say(text, T.change, () => change(job));
+  }
+
+  /** Take the download back and ask what is wanted instead. */
+  async function change(job: Job) {
+    await app.try(async () => {
+      await api('POST', `/jobs/${job.id}/cancel`);
+      await api('DELETE', `/jobs/${job.id}`).catch(() => {});
+      overlay.share = { url: job.url, ask: true };
+    });
+  }
+
+  async function close() {
+    overlay.share = null;
+    if (inbox === undefined) {
+      await app.try(() => api('POST', '/inbox', { url }), T.keptInInbox);
+    }
+  }
+</script>
+
+<Dialog title={T.shareTitle} wide onclose={close}>
+  <ShareFlow {url} {inbox} {ask} ondone={done} />
+</Dialog>

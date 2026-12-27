@@ -8,6 +8,23 @@ uv run ruff format . && uv run ruff check . && uv run mypy && uv run pytest
 The end-to-end tests need `ffmpeg`. They run the real server and yt-dlp against a local web
 server and include killing the server during a download.
 
+## Web interface
+
+The folder `web` contains the interface, written in Svelte and TypeScript. It is built into
+`media_inbox/web`, from where the server delivers it.
+
+```sh
+cd web
+npm install
+npm run build
+npm run check          # types and formatting
+npm test               # clicks through the interface in a real browser
+npm run dev            # with a running server, for working on the interface
+```
+
+`uv run python web/tests/server.py` starts a server with invented sites for trying things out.
+Texts are in `src/lib/en.ts` and `de.ts`; the compiler reports missing translations.
+
 ## Structure
 
 | File | Task |
@@ -33,7 +50,7 @@ The [Unraid template](https://github.com/nofuturekid/unraid-templates) and exist
 rely on these points. Do not change them without changing the template:
 
 - Port `8787`, folders `/config` and `/downloads`, optionally `/work`; user 99, group 100.
-- The icon stays at `media_inbox/static/icon-512.png`, because installed containers link to it.
+- The icon stays at `media_inbox/static/icon-512.png`, because the template links to it.
 
 ## Builds and releases
 

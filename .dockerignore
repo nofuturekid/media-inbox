@@ -3,3 +3,8 @@
 !pyproject.toml
 !uv.lock
 **/__pycache__/
+!web/
+web/node_modules/
+web/test-results/
+web/tests/
+media_inbox/web/

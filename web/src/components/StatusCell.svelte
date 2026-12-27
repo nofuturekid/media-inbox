@@ -1,0 +1,70 @@
+<script lang="ts">
+  import { type Status } from '../lib/api';
+  import type { DownloadRow } from '../lib/downloads';
+  import { bytes, percent, speed } from '../lib/format';
+  import { fromServer, T } from '../lib/i18n.svelte';
+  import type { IconName } from '../lib/icons';
+  import Icon from './Icon.svelte';
+
+  let { row, history = false }: { row: DownloadRow; history?: boolean } = $props();
+
+  const states: Record<Status, { look: string; icon: IconName; text: string }> = $derived({
+    queued: { look: 'wait', icon: 'clock', text: T.stateQueued },
+    running: { look: 'run', icon: 'down', text: T.stateRunning },
+    finishing: { look: 'run', icon: 'down', text: T.stateFinishing },
+    paused: { look: 'pause', icon: 'pause', text: T.statePaused },
+    done: { look: 'done', icon: 'ok', text: T.stateDone },
+    failed: { look: 'error', icon: 'warning', text: T.stateFailed },
+    canceled: { look: 'cancel', icon: 'x', text: T.stateCanceled },
+  });
+</script>
+
+{#snippet bar(progress: number)}
+  <div class="bar"><i style:width="{progress * 100}%"></i></div>
+{/snippet}
+
+{#if row.group}
+  {const group = $derived(row.group)}
+  {const open = $derived(group.queued + group.running + group.finishing + group.paused)}
+  {const working = $derived(group.running + group.finishing)}
+  {const paused = $derived(open > 0 && group.paused === open)}
+  <div class={['st', open ? (paused ? 'pause' : 'run') : 'done', !history && 'block']}>
+    <span class="st">
+      <Icon name={open ? (paused ? 'pause' : 'down') : 'ok'} />
+      <span>{T.groupDone(group.done, group.total)}</span>
+    </span>
+    {#if open && !history}
+      <span class="st mut">
+        {paused ? T.statePaused : working ? T.groupActive(working) : T.stateQueued}
+      </span>
+    {/if}
+    {#if group.failed}
+      <span class="st error"><Icon name="warning" />{T.groupFailed(group.failed)}</span>
+    {/if}
+    {#if !history}{@render bar(group.progress)}{/if}
+  </div>
+{:else if row.job}
+  {const job = $derived(row.job)}
+  {const state = $derived(states[job.status])}
+  {const moving = $derived(['running', 'finishing', 'paused'].includes(job.status))}
+  <div class={['st', state.look, moving && 'block']}>
+    <span class="st">
+      <Icon name={state.icon} />
+      <span data-pt>
+        {state.text}
+        {#if moving}{percent(job.progress)}{/if}
+        {#if job.speed}· {speed(job.speed)}{/if}
+      </span>
+    </span>
+    {#if moving}{@render bar(job.progress)}{/if}
+  </div>
+  {#if history && (job.error || job.size)}
+    <div class="sm mut">{job.error ? fromServer(job.error) : bytes(job.size)}</div>
+  {/if}
+{/if}
+
+<style>
+  .block {
+    display: block;
+  }
+</style>

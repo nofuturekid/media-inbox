@@ -1,9 +1,11 @@
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from media_inbox import app as app_module
 from media_inbox.app import create_app
 from media_inbox.config import Config
 from media_inbox.db import Database
@@ -208,3 +210,33 @@ def test_groups_respect_visibility(signed_in: TestClient) -> None:
     assert sam.get("/api/groups").json() == []
     assert sam.post(f"/api/groups/{group}/pause").status_code == 404
     assert sam.put("/api/queue/order", json={"groups": [group]}).status_code == 404
+
+
+def test_web_interface(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("page")
+    (tmp_path / "assets/a.js").write_text("code")
+    monkeypatch.setattr(app_module, "WEB", tmp_path)
+    for path in ("/", "/settings/sites", "/share?url=x"):
+        assert client.get(path).text == "page"
+    assert "immutable" in client.get("/assets/a.js").headers["Cache-Control"]
+    assert client.get("/%2e%2e/config/media-inbox.db").text == "page"
+    assert client.get("/api/unknown").status_code == 404
+    # Installed containers and the Unraid template use this address in the repository.
+    assert (app_module.STATIC / "icon-512.png").is_file()
+    assert client.get("/icon-512.png").headers["Content-Type"] == "image/png"
+
+
+def test_filters_and_whole_queue(client: TestClient, db: Database) -> None:
+    client.app.state.services.queue._closing = True  # type: ignore[attr-defined]
+    for name, kind in (("a", "video"), ("b", "audio")):
+        client.post("/api/jobs", json={"url": f"https://videos.example/{name}", "kind": kind})
+    assert [job["kind"] for job in client.get("/api/jobs?kind=audio").json()] == ["audio"]
+    client.post("/api/queue/pause")
+    assert {job["status"] for job in client.get("/api/jobs").json()} == {"paused"}
+    client.post("/api/queue/resume")
+    assert {job["status"] for job in client.get("/api/jobs").json()} == {"queued"}
+    db.run("UPDATE jobs SET status = 'done', finished_at = 1 WHERE kind = 'audio'")
+    client.app.state.services.queue.clean_history(30)  # type: ignore[attr-defined]
+    assert len(client.get("/api/jobs?view=history").json()) == 0
+    assert client.get("/api/storage").json()["total"] > 0

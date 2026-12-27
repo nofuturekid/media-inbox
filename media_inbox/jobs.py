@@ -446,6 +446,28 @@ class JobQueue:
         self._queue_changed()
         return self.group(group_id)
 
+    def change_all(self, action: str, user_id: int | None) -> None:
+        """Pause or resume the whole queue."""
+        command, statuses = {
+            "pause": (self.pause, (QUEUED, RUNNING)),
+            "resume": (self.resume, (PAUSED,)),
+        }[action]
+        with self._wake, self.db.transaction():
+            for job in self.find(statuses, user_id, limit=100_000):
+                if action == "pause" or job["id"] not in self._runs:
+                    command(job["id"])
+        self._queue_changed()
+
+    def clean_history(self, days: int) -> None:
+        """Remove old entries from the history. Files are never touched."""
+        limit = time.time() - days * 86400
+        for row in self.db.all(
+            "SELECT id FROM jobs WHERE status IN ('done', 'failed', 'canceled') "
+            "AND finished_at < ?",
+            limit,
+        ):
+            self.delete(row["id"])
+
     def delete_group(self, group_id: int, files: bool = False, forget: bool = False) -> None:
         """Remove the finished jobs of a group from the history."""
         for job_id in self.group_jobs(group_id, FINISHED):
@@ -516,6 +538,7 @@ class JobQueue:
     def find(
         self, statuses: tuple[str, ...], user_id: int | None = None, search: str = "",
         limit: int = 100, before: int | None = None, group: int | None = None,
+        filters: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:  # fmt: skip
         """Return jobs; the queue in download order, the history newest first.
 
@@ -529,6 +552,10 @@ class JobQueue:
         if search:
             where.append("(instr(lower(title), lower(?)) OR instr(lower(url), lower(?)))")
             args += [search, search]
+        for name, value in (filters or {}).items():
+            assert name in ("kind", "status", "category_id", "user_id")
+            where.append(f"{name} = ?")
+            args.append(value)
         if group is not None:
             where.append("COALESCE(group_id, 0) = ?")
             args.append(group)
@@ -553,6 +580,7 @@ class JobQueue:
             )
         }  # fmt: skip
         result["options"] = json.loads(row["options"])
+        result["thumbnail"] = json.loads(row["details"]).get("thumbnail", "")
         result["files"] = [name for _, name in json.loads(row["moves"])]
         result["speed"] = run.speed if run else 0
         result["eta"] = run.eta if run else None

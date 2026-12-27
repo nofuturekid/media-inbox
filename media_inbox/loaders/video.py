@@ -10,7 +10,7 @@ from . import Task
 from .options import check_options
 
 _META = "MI-META "
-_FIELDS = "id,title,upload_date,description,channel,uploader,tags,cast"
+_FIELDS = "id,title,upload_date,description,channel,uploader,tags,cast,thumbnail"
 _PROGRESS = "MI-PROGRESS "
 _FILE = "MI-FILE "
 

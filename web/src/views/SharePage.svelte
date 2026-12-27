@@ -1,0 +1,60 @@
+<!-- Opened by the share menu of a phone and by the browser extension. -->
+<script lang="ts">
+  import Icon from '../components/Icon.svelte';
+  import { api, type Job } from '../lib/api';
+  import { app } from '../lib/app.svelte';
+  import { T } from '../lib/i18n.svelte';
+  import ShareFlow from '../sheets/ShareFlow.svelte';
+
+  const query = new URLSearchParams(location.search);
+  // Many apps put the link into the text, often together with a title.
+  const shared = ['url', 'text', 'title'].map((name) => query.get(name) ?? '');
+  const url = shared.map((text) => text.match(/https?:\/\/\S+/)?.[0]).find(Boolean) ?? '';
+  const title = query.get('title')?.match(/^https?:/) ? '' : (query.get('title') ?? '');
+
+  let message = $state('');
+  let job = $state<Job>();
+  let ask = $state(false);
+
+  function done(text: string, started?: Job) {
+    message = text;
+    job = started;
+    // Works only in windows that were opened by a program, such as the extension.
+    setTimeout(() => window.close(), 2500);
+  }
+
+  async function change() {
+    await app.try(async () => {
+      await api('POST', `/jobs/${job!.id}/cancel`);
+      await api('DELETE', `/jobs/${job!.id}`).catch(() => {});
+    });
+    ask = true;
+    message = '';
+  }
+
+  const keep = () =>
+    app.try(async () => {
+      await api('POST', '/inbox', { url, title });
+      done(T.keptInInbox);
+    });
+</script>
+
+<div class="page" style="max-width:640px">
+  {#if message}
+    <h1><Icon name="ok" /> {message}</h1>
+    <p class="mut" style="margin-bottom:20px">{T.shareDone}</p>
+    <div class="flex">
+      {#if job}<button class="b" onclick={change}>{T.change}</button>{/if}
+      <button class="b p" onclick={() => app.go('/downloads')}>{T.toQueue}</button>
+    </div>
+  {:else if url}
+    <h1>{T.shareTitle}</h1>
+    <ShareFlow {url} {title} {ask} ondone={done} />
+    <button class="b w" style="margin-top:12px" onclick={keep}>
+      <Icon name="inbox" />{T.toInbox}
+    </button>
+  {:else}
+    <h1>{T.noLink}</h1>
+    <button class="b p" onclick={() => app.go('/')}>{T.inbox}</button>
+  {/if}
+</div>

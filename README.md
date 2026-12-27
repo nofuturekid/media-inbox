@@ -3,10 +3,9 @@
 A self-hosted inbox for video, audio and image downloads, for one person or a household.
 Share a link, choose what you want, and the server downloads it.
 
-> **Version 2 is under construction.** The server and its API work, the web interface does not
-> exist yet. Until then, use version 1.
+> **Version 2 is being tested.** Until it is released, the image is available with the tag `next`.
 
-## What works today
+## What it does
 
 - **Downloads** of video, audio and images. Almost every site works through
   [yt-dlp](https://github.com/yt-dlp/yt-dlp); sites with special needs are added as
@@ -20,6 +19,8 @@ Share a link, choose what you want, and the server downloads it.
 - **A queue that survives restarts**, including downloads that were running.
 - **yt-dlp updates without a new image**: automatic or on request, tested before use, and
   reversible.
+- **For phone and desktop**, in English and German. On Android it can be installed and appears in
+  the share menu.
 - **Users and devices**: sign-in is optional. Phones are connected with a one-time code and
   stay signed in until you remove them.
 
@@ -31,7 +32,7 @@ docker compose up -d
 
 [`compose.yaml`](compose.yaml) uses the folders `config` and `downloads` next to it. The
 container runs as user 99 and group 100; both folders must be writable for them, or set `user:`.
-The API is described at `http://<server>:8787/api/docs`.
+Open `http://<server>:8787`. The API is described at `/api/docs`.
 
 To keep unfinished downloads away from the target, for example on an SSD, mount a folder at
 `/work`. Finished files are then copied to the target in one step.

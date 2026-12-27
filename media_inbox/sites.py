@@ -45,6 +45,7 @@ class Item:
     description: str = ""
     studio: str = ""
     performers: list[str] = field(default_factory=list)
+    thumbnail: str = ""
     entries: list[Entry] = field(default_factory=list)
     # Large overviews return one page of entries at a time.
     pages: int = 1
@@ -55,7 +56,7 @@ class Item:
 
     def details(self) -> dict[str, Any]:
         """Return what is worth keeping about a download."""
-        names = ("id", "tags", "date", "description", "studio", "performers")
+        names = ("id", "tags", "date", "description", "studio", "performers", "thumbnail")
         return {name: value for name in names if (value := getattr(self, name))}
 
     def to_dict(self) -> dict[str, Any]:
@@ -162,6 +163,7 @@ def item_from_ytdlp(data: dict[str, Any]) -> Item:
         description=str(data.get("description") or ""),
         studio=str(data.get("channel") or data.get("uploader") or ""),
         performers=[str(name) for name in data.get("cast") or []],
+        thumbnail=str(data.get("thumbnail") or ""),
     )
 
 
@@ -175,6 +177,7 @@ def read_with_ytdlp(context: Context, url: str) -> Item:
                 str(entry.get("webpage_url") or entry.get("url")),
                 str(entry.get("title") or ""),
                 str(entry.get("id") or ""),
+                str((entry.get("thumbnails") or [{}])[0].get("url") or ""),
             )
             for entry in data.get("entries") or []
             if entry and (entry.get("webpage_url") or entry.get("url"))

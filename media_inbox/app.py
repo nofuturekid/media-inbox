@@ -2,16 +2,18 @@
 
 import asyncio
 import ipaddress
+import shutil
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
@@ -32,6 +34,13 @@ from .ytdlp import YtDlp
 
 COOKIE = "media_inbox"
 COOKIE_SECONDS = 400 * 86400  # The longest time browsers accept; renewed on every start.
+# The built interface, and files whose address must never change.
+WEB = Path(__file__).parent / "web"
+STATIC = Path(__file__).parent / "static"
+CONTENT_POLICY = (
+    "default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; "
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+)
 LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost")
 
 
@@ -77,6 +86,8 @@ class Services:
             try:
                 self.ytdlp.update_if_due()
                 self.packages.check()
+                if days := self.db.setting("history_days"):
+                    self.queue.clean_history(days)
             except ValueError as error:
                 print(f"Update check: {error}", flush=True)
             self._stop.wait(3600)
@@ -144,6 +155,7 @@ class PasswordBody(BaseModel):
 class ProfileBody(BaseModel):
     """Personal settings."""
 
+    name: str | None = Field(None, min_length=1, max_length=60)
     language: Literal["auto", "en", "de"] | None = None
     theme: Literal["auto", "light", "dark"] | None = None
     folder: str | None = None
@@ -289,6 +301,8 @@ class SettingsBody(BaseModel):
 
     parallel: int | None = Field(None, ge=1, le=10)
     visibility: Literal["all", "own"] | None = None
+    # Days until entries leave the history; 0 keeps them forever.
+    history_days: int | None = Field(None, ge=0, le=3650)
     folder_video: str | None = None
     folder_audio: str | None = None
     folder_images: str | None = None
@@ -475,6 +489,8 @@ def create_app(config: Config) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        if not request.url.path.startswith("/api/docs"):
+            response.headers["Content-Security-Policy"] = CONTENT_POLICY
         return response
 
     @app.exception_handler(ValueError)
@@ -506,6 +522,7 @@ def create_app(config: Config) -> FastAPI:
     add_download_routes(app)
     add_library_routes(app)
     add_admin_routes(app)
+    add_web_interface(app)
     return app
 
 
@@ -839,11 +856,16 @@ def add_download_routes(app: FastAPI) -> None:
     @app.get("/api/jobs")
     def jobs(
         app: App, current: Full, view: Literal["queue", "history"] = "queue", search: str = "",
-        before: int | None = None, group: int | None = None,
+        before: int | None = None, group: int | None = None, kind: Kind | None = None,
+        status: str | None = None, category: int | None = None, user: int | None = None,
     ) -> list[dict[str, Any]]:  # fmt: skip
         """List downloads. ``group`` selects one group, 0 only downloads without one."""
         statuses, limit = (ACTIVE, 20_000) if view == "queue" else (FINISHED, 100)
-        return app.queue.find(statuses, only_user(app, current), search, limit, before, group)
+        filters = {"kind": kind, "status": status, "category_id": category, "user_id": user}
+        given_filters = {name: value for name, value in filters.items() if value is not None}
+        return app.queue.find(
+            statuses, only_user(app, current), search, limit, before, group, given_filters
+        )
 
     @app.get("/api/jobs/{job_id}/log")
     def job_log(job_id: int, app: App, current: Full) -> dict[str, str]:
@@ -934,6 +956,15 @@ def add_download_routes(app: FastAPI) -> None:
         for job_id in [*body.jobs, *([before] if before is not None else [])]:
             visible_job(app, current, job_id)
         app.queue.move(jobs, before)
+
+    @app.post("/api/queue/{action}")
+    def change_queue(action: Literal["pause", "resume"], app: App, current: Full) -> None:
+        app.queue.change_all(action, only_user(app, current))
+
+    @app.get("/api/storage")
+    def storage(app: App, _: Full) -> dict[str, int]:
+        usage = shutil.disk_usage(app.config.download_dir)
+        return {"total": usage.total, "free": usage.free}
 
     @app.get("/api/stats")
     def stats(app: App, current: Full, since: str = "") -> list[dict[str, Any]]:
@@ -1051,3 +1082,22 @@ def add_admin_routes(app: FastAPI) -> None:
     @app.delete("/api/packages/{package_id}")
     def remove_package(package_id: str, app: App, _: Admin) -> None:
         app.packages.remove(package_id)
+
+
+def add_web_interface(app: FastAPI) -> None:
+    """Serve the built interface; it decides itself what to show for an address."""
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web(path: str) -> Response:
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found.")
+        for folder in (WEB, STATIC):
+            file = (folder / path).resolve()
+            if path and file.is_file() and file.is_relative_to(folder.resolve()):
+                # Files in assets/ have a new name whenever they change.
+                unchanged = path.startswith("assets/")
+                cache = "public, max-age=31536000, immutable" if unchanged else "no-cache"
+                return FileResponse(file, headers={"Cache-Control": cache})
+        if not (WEB / "index.html").is_file():
+            return Response("The web interface is not built.", 503)
+        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})

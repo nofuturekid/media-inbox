@@ -40,7 +40,8 @@ class Inbox:
                 "id": row["id"], "url": row["url"], "title": row["title"],
                 "site": row["site_id"], "kinds": json.loads(row["kinds"]),
                 "overview": bool(row["overview"]), "read": bool(row["read"]),
-                "error": row["error"], "created_at": row["created_at"],
+                "error": row["error"],
+                "thumbnail": row["thumbnail"], "created_at": row["created_at"],
             }
             for row in rows
         ]  # fmt: skip
@@ -69,19 +70,21 @@ class Inbox:
         if row is None or self._closed.is_set():
             return
         title, kinds, overview, error = row["title"], row["kinds"], False, ""
+        thumbnail = ""
         try:
             item = self.registry.find(row["url"]).inspect(self.context, row["url"])
             title, kinds = item.title or title, json.dumps(item.kinds)
             overview = bool(item.entries)
+            thumbnail = item.thumbnail or (item.entries[0].thumbnail if item.entries else "")
         except Exception as problem:  # pylint: disable=broad-exception-caught
             # Site modules may fail in any way. The link stays usable without a title.
             error = str(problem)[:500]
         if self._closed.is_set():
             return
         self.db.run(
-            "UPDATE inbox SET title = ?, kinds = ?, overview = ?, error = ?, read = 1 "
-            "WHERE id = ?",
-            title, kinds, overview, error, inbox_id,
+            "UPDATE inbox SET title = ?, kinds = ?, overview = ?, error = ?, thumbnail = ?, "
+            "read = 1 WHERE id = ?",
+            title, kinds, overview, error, thumbnail, inbox_id,
         )  # fmt: skip
         self._changed(row["user_id"])
 
