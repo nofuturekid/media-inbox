@@ -122,6 +122,7 @@ export const en = {
   calculating: 'calculating',
   speedHistory: 'Speed over time',
   stateRunning: 'Downloading',
+  stateConverting: 'Converting',
   stateFinishing: 'Finishing',
   statePaused: 'Paused',
   stateQueued: 'Waiting',

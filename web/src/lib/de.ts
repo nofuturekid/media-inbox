@@ -124,6 +124,7 @@ export const de: Messages = {
   calculating: 'wird berechnet',
   speedHistory: 'Verlauf der Geschwindigkeit',
   stateRunning: 'Lädt',
+  stateConverting: 'Wird umgewandelt',
   stateFinishing: 'Wird fertiggestellt',
   statePaused: 'Pausiert',
   stateQueued: 'Wartet',

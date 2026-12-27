@@ -59,6 +59,8 @@ export interface Job {
   size: number;
   speed: number;
   eta: number | null;
+  /** What happens after the download itself. */
+  step: '' | 'converting';
   error: string;
   files: string[];
   options: Record<string, string>;

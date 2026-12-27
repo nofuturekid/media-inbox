@@ -13,6 +13,7 @@ from .options import check_options
 _META = "MI-META "
 _FIELDS = "id,title,upload_date,description,channel,uploader,tags,cast,thumbnail"
 _PROGRESS = "MI-PROGRESS "
+_STEP = "MI-STEP "
 _FILE = "MI-FILE "
 
 
@@ -32,6 +33,7 @@ def build_args(task: Task) -> list[str]:
         "--progress-template",
         f"download:{_PROGRESS}"
         "%(progress.{downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j",
+        "--progress-template", f"postprocess:{_STEP}%(progress.postprocessor)s",
         # A fixed name lets a restarted download find its partial files.
         "--output", "media.%(ext)s",
     ]  # fmt: skip
@@ -95,6 +97,8 @@ class VideoLoader:
                 line = raw.rstrip()
                 if line.startswith(_PROGRESS):
                     self._progress(task, line.removeprefix(_PROGRESS))
+                elif line.startswith(_STEP):
+                    task.converting()
                 elif line.startswith(_META):
                     if direct:
                         continue  # The site module knows better than a bare media address.
@@ -135,4 +139,5 @@ class VideoLoader:
             progress=min(loaded / total, 1) if total else 0,
             speed=data.get("speed") or 0,
             eta=data.get("eta"),
+            step="",
         )

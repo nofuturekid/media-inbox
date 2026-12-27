@@ -313,6 +313,16 @@ h3 {
   border-radius: 4px;
   transition: width 0.6s linear;
 }
+/* Something is happening, but nobody knows how long it takes. */
+.bar.busy i {
+  width: 40%;
+  animation: busy 1.4s ease-in-out infinite alternate;
+}
+@keyframes busy {
+  to {
+    transform: translateX(150%);
+  }
+}
 .av {
   width: 28px;
   height: 28px;

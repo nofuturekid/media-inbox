@@ -27,6 +27,7 @@ def finished_file(work: Path, audio_format: str) -> Path:
 
 def convert(task: Task, source: Path, audio_format: str, bitrate: str) -> Path:
     """Convert a file; it can be stopped at any time."""
+    task.converting()
     extra = []
     if audio_format == "mp3" and (rate := _sample_rate(source)) and rate < min(MP3_RATES):
         extra = ["-ar", "44100"]

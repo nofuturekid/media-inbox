@@ -19,8 +19,8 @@
   });
 </script>
 
-{#snippet bar(progress: number)}
-  <div class="bar"><i style:width="{progress * 100}%"></i></div>
+{#snippet bar(progress: number, busy = false)}
+  <div class={['bar', { busy }]}><i style:width={busy ? null : `${progress * 100}%`}></i></div>
 {/snippet}
 
 {#if row.group}
@@ -47,16 +47,17 @@
   {const job = $derived(row.job)}
   {const state = $derived(states[job.status])}
   {const moving = $derived(['running', 'finishing', 'paused'].includes(job.status))}
+  {const converting = $derived(job.status === 'running' && job.step === 'converting')}
   <div class={['st', state.look, moving && 'block']}>
     <span class="st">
       <Icon name={state.icon} />
       <span data-pt>
-        {state.text}
-        {#if moving}{percent(job.progress)}{/if}
+        {converting ? T.stateConverting : state.text}
+        {#if moving && !converting}{percent(job.progress)}{/if}
         {#if job.speed}· {speed(job.speed)}{/if}
       </span>
     </span>
-    {#if moving}{@render bar(job.progress)}{/if}
+    {#if moving}{@render bar(job.progress, converting)}{/if}
   </div>
   {#if history && (job.error || job.size)}
     <div class="sm mut">{job.error ? fromServer(job.error) : bytes(job.size)}</div>

@@ -193,6 +193,26 @@ def test_delete(make: Any, config: Config) -> None:
     add(queue, "c")
 
 
+def test_the_last_progress_and_the_conversion_are_always_shown(
+    make: Any, loader: FakeLoader
+) -> None:
+    queue = make()
+    loader.hold = True
+    job = add(queue)
+    wait_for(lambda: job["id"] in queue._runs)
+    run = queue._runs[job["id"]]
+    # Three reports within a second: only the one in the middle may be left out.
+    for progress in (0.3, 0.35, 1):
+        queue._report(job["id"], run, {"progress": progress, "speed": 5, "step": ""})
+    assert queue.get(job["id"])["progress"] == 1
+    queue._report(job["id"], run, {"progress": 1, "speed": 0, "step": "converting"})
+    shown = queue.get(job["id"])
+    assert (shown["step"], shown["speed"]) == ("converting", 0)
+    loader.hold = False
+    wait_for(status(queue, job, "done"))
+    assert queue.get(job["id"])["step"] == ""
+
+
 def test_delete_right_after_finishing(make: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     queue = make()
     errors: list[Any] = []

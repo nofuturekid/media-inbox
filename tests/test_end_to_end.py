@@ -167,6 +167,24 @@ def test_audio(app: App, media: Media) -> None:
     assert job["files"] == ["music/clip.mp3"], job
 
 
+@pytest.mark.parametrize("bitrate", ["best", "192"])
+def test_converting_is_announced(app: App, media: Media, bitrate: str) -> None:
+    """A long conversion must not look like a download that got stuck."""
+    seen = []
+    with urllib.request.urlopen(f"http://127.0.0.1:{app.port}/api/events", timeout=40) as stream:
+        assert b"ready" in stream.readline() + stream.readline()
+        url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
+        options = {"format": "mp3", "bitrate": bitrate}
+        app.call("POST", "/api/jobs", {"url": url, "kind": "audio", "options": options})
+        while not seen or seen[-1][0] != "done":
+            line = stream.readline()
+            assert line
+            if line.startswith(b"data:") and (job := json.loads(line[5:]).get("job")):
+                seen.append((job["status"], job["step"], job["progress"]))
+    assert ("running", "converting", 1) in seen
+    assert seen[-1] == ("done", "", 1)
+
+
 def mp3_bitrates(data: bytes) -> list[int]:
     """Read the bitrate of every single frame, the way a simple player does."""
     tables = {

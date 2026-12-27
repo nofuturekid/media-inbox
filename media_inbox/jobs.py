@@ -58,6 +58,8 @@ class _Run:
         self.reason = ""
         self.speed = 0.0
         self.eta: float | None = None
+        # What happens after the download itself, such as "converting".
+        self.step = ""
         self.log: list[str] = []
         self.published = 0.0
         self.saved = 0.0
@@ -587,6 +589,7 @@ class JobQueue:
         result["files"] = [name for _, name in json.loads(row["moves"])]
         result["speed"] = run.speed if run else 0
         result["eta"] = run.eta if run else None
+        result["step"] = run.step if run else ""
         return result
 
     def _changed(self, job_id: int) -> dict[str, Any]:
@@ -689,13 +692,17 @@ class JobQueue:
         now = time.monotonic()
         run.speed = values.pop("speed", run.speed)
         run.eta = values.pop("eta", run.eta)
+        step = values.pop("step", run.step)
+        # These must never be dropped, or the display stands still until the next step.
+        urgent = step != run.step or values.get("progress") == 1
+        run.step = step
         values = {key: value for key, value in values.items() if value != ""}
         if "details" in values:
             # The site module and yt-dlp may both know something.
             known = json.loads(self._row(job_id)["details"])
             values["details"] = json.dumps({**known, **values["details"]})
         # Progress arrives many times per second and is only stored now and then.
-        if set(values) <= {"progress"} and now - run.saved < 1:
+        if set(values) <= {"progress"} and not urgent and now - run.saved < 1:
             return
         run.saved = now
         if "media_id" in values:
