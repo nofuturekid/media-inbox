@@ -190,6 +190,7 @@ def test_delete(make: Any, config: Config) -> None:
     assert len([p for p in config.download_dir.iterdir() if p.is_file()]) == 2
     with pytest.raises(AlreadyLoaded):
         add(queue, "a")
+    add(queue, "b")
     add(queue, "c")
 
 

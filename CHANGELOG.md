@@ -9,8 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.0.1] - 2026-12-27
 
+### Changed
+
+- Links to YouTube are read faster.
+
 ### Fixed
 
+- A link counts as new again after its download was deleted together with the files.
 - A download could seem stuck at some percentage until it was done. The last progress is always
   shown now, and while the file is converted, for example to MP3, it says so.
 - An error in the log when a download was deleted right after it had finished.

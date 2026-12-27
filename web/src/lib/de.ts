@@ -163,7 +163,7 @@ export const de: Messages = {
   deleteEntry: 'Nur den Eintrag',
   deleteEntryHelp: 'Datei bleibt, die App erinnert sich weiter daran.',
   deleteFiles: 'Eintrag und Dateien',
-  deleteFilesHelp: 'Die Dateien werden endgültig gelöscht.',
+  deleteFilesHelp: 'Die Dateien werden endgültig gelöscht, der Link gilt wieder als neu.',
   deleteForget: 'Eintrag löschen und vergessen',
   deleteForgetHelp: 'Datei bleibt, der Link gilt wieder als neu.',
   deleteFilesButton: 'Dateien löschen',

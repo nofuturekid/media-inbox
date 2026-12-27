@@ -160,7 +160,7 @@ export const en = {
   deleteEntry: 'Entry only',
   deleteEntryHelp: 'Keeps the file, and the app still remembers it.',
   deleteFiles: 'Entry and files',
-  deleteFilesHelp: 'The files are permanently deleted.',
+  deleteFilesHelp: 'The files are permanently deleted, and the link counts as new again.',
   deleteForget: 'Delete entry and forget',
   deleteForgetHelp: 'Keeps the file, and the link counts as new again.',
   deleteFilesButton: 'Delete files',

@@ -483,14 +483,18 @@ class JobQueue:
         self.events.publish({"type": "queue"})
 
     def delete(self, job_id: int, files: bool = False, forget: bool = False) -> None:
-        """Remove a finished job from the history, optionally with its files."""
+        """Remove a finished job from the history, optionally with its files.
+
+        ``forget``, or removing the files, also forgets that the link was loaded.
+        """
         with self._wake:
             row = self._row(job_id)
             if row["status"] not in FINISHED or job_id in self._runs:
                 raise ValueError("Please cancel the download first.")
             if files:
                 self._delete_files(row)
-            if forget:
+            # Without its files, the download can be wanted again.
+            if forget or files:
                 self.db.run(
                     "DELETE FROM memory WHERE kind = ? AND (url = ? OR "
                     "(site_id = ? AND media_id = ?))",
