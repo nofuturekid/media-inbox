@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- An error in the log when a download was deleted right after it had finished.
+
 ## [2.0.0] - 2026-12-27
 
 Version 2 is a complete rewrite and starts from zero. Coming from version 1, start it with an

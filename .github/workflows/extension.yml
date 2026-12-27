@@ -21,6 +21,12 @@ on:
 concurrency:
   group: extension
 
+env:
+  # Otherwise every checkout prints a long hint about the name of the first branch.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 permissions:
   contents: read
 
@@ -54,6 +60,7 @@ jobs:
         with:
           name: media-inbox-extension
           path: ${{ runner.temp }}/media-inbox-extension.zip
+          if-no-files-found: error
 
       - name: Send to the Chrome Web Store
         if: startsWith(inputs.store, 'submit')
