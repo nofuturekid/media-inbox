@@ -182,6 +182,11 @@ MIGRATIONS = [
     ALTER TABLE jobs ADD COLUMN category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL;
     ALTER TABLE jobs ADD COLUMN subfolder TEXT NOT NULL DEFAULT '';
     """,
+    """
+    -- Set when the user wants a download although it exists already.
+    ALTER TABLE jobs ADD COLUMN again INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX jobs_url ON jobs(url);
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {

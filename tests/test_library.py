@@ -40,6 +40,8 @@ def client(config: Config, db: Database) -> Iterator[TestClient]:
         )
         (site / "module.py").write_text(
             "from media_inbox.sites import Entry, Item\n"
+            "def canonical(url):\n"
+            "    return url.replace('/0', '/')\n"
             "def inspect(context, url):\n"
             "    if 'broken' in url: raise ValueError('Gone')\n"
             "    if 'list' in url: return Item(title='List', entries=[Entry(url + '/1')])\n"
@@ -207,3 +209,11 @@ def test_personal_and_shared_entries(client: TestClient) -> None:
     # The owner can share a private entry later.
     client.put(f"/api/categories/{private}", json={"name": "Private", "shared": True})
     assert len(sam.get("/api/categories").json()) == 2
+
+
+def test_addresses_of_the_same_page(client: TestClient) -> None:
+    load(client, url="https://clips.example/07")
+    body = {"url": "https://clips.example/7", "kind": "video"}
+    assert client.post("/api/jobs", json=body).status_code == 409
+    answer = client.post("/api/share", json={"url": "https://clips.example/07"}).json()
+    assert answer["known"] == ["video"]

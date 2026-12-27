@@ -487,7 +487,13 @@ def create_app(config: Config) -> FastAPI:
     @app.exception_handler(AlreadyLoaded)
     async def known(_: Request, error: AlreadyLoaded) -> JSONResponse:
         return JSONResponse(
-            {"detail": str(error), "user": error.user_name, "created_at": error.created_at}, 409
+            {
+                "detail": str(error),
+                "user": error.user_name,
+                "created_at": error.created_at,
+                "queued": error.queued,
+            },
+            409,
         )
 
     add_account_routes(app)
@@ -656,14 +662,21 @@ def read_link(app: Services, url: str, page: int = 1) -> tuple[Site, Item]:
 
 def describe(app: Services, current: Session, url: str, site: Site, item: Item) -> dict[str, Any]:
     """Return everything the selection sheet shows."""
-    known = app.queue.known_kinds([url, *(entry.url for entry in item.entries)])
+    addresses = [url, *(site.canonical(entry.url) for entry in item.entries)]
+    ids = [item.id, *(entry.id for entry in item.entries)]
+    by_address = app.queue.known_kinds(addresses)
+    by_id = app.queue.known_media(site.id, url, ids)
+    known = [
+        sorted({*by_address.get(address, []), *by_id.get(media_id, [])})
+        for address, media_id in zip(addresses, ids, strict=True)
+    ]
     choice = app.library.choice(current.user, site, url)
     result = item.to_dict()
     del result["headers"]
-    for entry in result["entries"]:
-        entry["known"] = known.get(entry["url"], [])
+    for entry, kinds in zip(result["entries"], known[1:], strict=True):
+        entry["known"] = kinds
     return {
-        **result, "url": url, "site": site.id, "name": site.name, "known": known.get(url, []),
+        **result, "url": url, "site": site.id, "name": site.name, "known": known[0],
         "suggested_kind": choice["kind"] if choice["kind"] in item.kinds else item.kinds[0],
         "always": bool(choice["always"]),
         "categories": app.library.categories(current.user, site.id),
@@ -683,7 +696,7 @@ def add_link_routes(app: FastAPI) -> None:
     @app.post("/api/inspect")
     def inspect(body: InspectBody, app: App, current: Adding) -> dict[str, Any]:
         """Read title, kinds and entries of a link."""
-        url = net.check_url(body.url, app.config.allow_private_urls)
+        url = app.registry.check(body.url, app.config.allow_private_urls)
         return describe(app, current, url, *read_link(app, url, body.page))
 
     @app.post("/api/share")
@@ -692,7 +705,7 @@ def add_link_routes(app: FastAPI) -> None:
 
         The answer has an ``action``: ``started``, ``ask``, ``choose`` or ``inbox``.
         """
-        url = net.check_url(body.url, app.config.allow_private_urls)
+        url = app.registry.check(body.url, app.config.allow_private_urls)
         site = app.registry.find(url)
         if not app.library.site_settings(site)["enabled"]:
             app.inbox.add(current.user.id, url, body.title)
@@ -720,7 +733,7 @@ def add_link_routes(app: FastAPI) -> None:
 
     @app.post("/api/inbox", status_code=201)
     def add_to_inbox(body: ShareBody, app: App, current: Adding) -> dict[str, int]:
-        url = net.check_url(body.url, app.config.allow_private_urls)
+        url = app.registry.check(body.url, app.config.allow_private_urls)
         return {"id": app.inbox.add(current.user.id, url, body.title)}
 
     @app.delete("/api/inbox/{inbox_id}")

@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -27,12 +28,13 @@ class FakeLoader:
     def __init__(self) -> None:
         self.hold = False
         self.error = ""
+        self.media_id = ""
         self.resumed_at: list[int] = []
 
     def load(self, task: Task) -> list[Path]:
         path = task.work / "media.mp4"
         self.resumed_at.append(path.stat().st_size if path.exists() else 0)
-        task.report(title="A: title", media_id=task.url)
+        task.report(title="A: title", media_id=self.media_id or task.url)
         with path.open("ab") as file:
             file.write(b"x")
         while self.hold:
@@ -304,3 +306,58 @@ def test_work_folder_on_another_file_system(
         queue.close()
     # Nothing but the finished file ever appears in the download folder.
     assert [path.name for path in config.download_dir.iterdir()] == ["A title.mp4"]
+
+
+def test_same_link_twice_in_a_row(make: Any, loader: FakeLoader) -> None:
+    loader.hold = True
+    queue = make()
+    first = add(queue)
+    for state in ("running", "paused"):
+        wait_for(lambda state=state: queue.get(first["id"])["status"] == state)  # type: ignore[misc]
+        with pytest.raises(AlreadyLoaded) as caught:
+            add(queue)
+        assert caught.value.queued
+        if state == "running":
+            queue.pause(first["id"])
+    assert add_playlist(queue, 1, name="a")["skipped"] == 0
+    assert queue.add_group(1, URL, "x", [(URL + "a", "")], "video")["group"] is None
+    assert add(queue, kind="audio")["id"]
+    assert add(queue, again=True)["id"]
+
+
+def test_link_shared_twice_at_the_same_moment(make: Any, loader: FakeLoader) -> None:
+    loader.hold = True
+    queue = make()
+
+    def attempt(_: int) -> bool:
+        try:
+            return bool(add(queue))
+        except AlreadyLoaded:
+            return False
+
+    with ThreadPoolExecutor(8) as pool:
+        assert sum(pool.map(attempt, range(8))) == 1
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_same_media_under_two_addresses(
+    make: Any, loader: FakeLoader, config: Config, db: Database, together: bool
+) -> None:
+    loader.media_id = "42"
+    loader.hold = together
+    queue = make()
+    first = add(queue, "watch")
+    if not together:
+        wait_for(status(queue, first, "done"))
+    second = add(queue, "short")
+    wait_for(status(queue, second, "canceled"))
+    assert "another address" in queue.get(second["id"])["error"]
+    loader.hold = False
+    wait_for(status(queue, first, "done"))
+    assert queue.known_media("generic", URL, ["42"]) == {"42": ["video"]}
+    # Another unknown site may use the same id for something else.
+    other = queue.add(1, "https://other.example/42", "video")
+    wait_for(status(queue, other, "done"))
+    # The user wants it anyway.
+    queue.resume(second["id"])
+    wait_for(status(queue, second, "done"))

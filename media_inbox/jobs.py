@@ -35,10 +35,13 @@ class Loader(Protocol):
 
 
 class AlreadyLoaded(Exception):
-    """The link was downloaded before."""
+    """The link was downloaded before or is already in the queue."""
 
-    def __init__(self, user_name: str, created_at: float):
-        super().__init__("This link was downloaded before.")
+    def __init__(self, user_name: str, created_at: float, queued: bool):
+        super().__init__(
+            "This link is already in the queue." if queued else "This link was downloaded before."
+        )
+        self.queued = queued
         self.user_name = user_name
         self.created_at = created_at
 
@@ -49,6 +52,7 @@ class _Run:
     def __init__(self) -> None:
         self.stop = threading.Event()
         self.then = QUEUED
+        self.reason = ""
         self.speed = 0.0
         self.eta: float | None = None
         self.log: list[str] = []
@@ -122,13 +126,24 @@ class JobQueue:
     ) -> dict[str, Any]:  # fmt: skip
         """Queue a download. Raises AlreadyLoaded unless ``again`` is set."""
         options, folder = self._check_request(kind, options, folder)
-        url = net.check_url(url, self.config.allow_private_urls)
+        url = self.registry.check(url, self.config.allow_private_urls)
         site_id = self._site_id(url, kind)
-        if not again and (known := self._known(url, kind)):
-            raise AlreadyLoaded(known["name"] or "", known["created_at"])
+        # Checking and adding belong together: the same link may be shared twice at once.
         with self._wake:
+            if not again and (known := self._known(url, kind)):
+                raise AlreadyLoaded(known["name"] or "", known["created_at"], known["queued"])
             job_id = self._insert(
-                user_id, url, site_id, kind, options, folder, title, None, category_id, subfolder
+                user_id,
+                url,
+                site_id,
+                kind,
+                options,
+                folder,
+                title,
+                None,
+                category_id,
+                subfolder,
+                again,
             )
             self._wake.notify_all()
         return self._changed(job_id)
@@ -145,34 +160,29 @@ class JobQueue:
         for entry_url, entry_title in entries:
             # A playlist repeats the same host, so its address is looked up only once.
             host = urlsplit(entry_url.strip()).netloc
-            clean = net.check_url(entry_url, self.config.allow_private_urls or host in hosts)
+            clean = self.registry.check(entry_url, self.config.allow_private_urls or host in hosts)
             hosts.add(host)
             site_id = self._site_id(clean, kind)
-            if again or not self._known(clean, kind):
-                new[clean] = (site_id, entry_title)
-        result: dict[str, Any] = {"group": None, "skipped": len(entries) - len(new)}
-        if new:
-            with self._wake, self.db.transaction():
-                group_id = self.db.insert(
-                    "INSERT INTO groups (user_id, title, url, created_at) VALUES (?, ?, ?, ?)",
-                    user_id, title.strip()[:500] or url, url, time.time(),
+            new[clean] = (site_id, entry_title)
+        result: dict[str, Any] = {"group": None}
+        with self._wake, self.db.transaction():
+            if not again:
+                new = {clean: v for clean, v in new.items() if not self._known(clean, kind)}
+            result["skipped"] = len(entries) - len(new)
+            if not new:
+                return result
+            group_id = self.db.insert(
+                "INSERT INTO groups (user_id, title, url, created_at) VALUES (?, ?, ?, ?)",
+                user_id, title.strip()[:500] or url, url, time.time(),
+            )  # fmt: skip
+            for clean, (site_id, entry_title) in new.items():
+                self._insert(
+                    user_id, clean, site_id, kind, options, folder, entry_title, group_id,
+                    category_id, subfolder, again,
                 )  # fmt: skip
-                for clean, (site_id, entry_title) in new.items():
-                    self._insert(
-                        user_id,
-                        clean,
-                        site_id,
-                        kind,
-                        options,
-                        folder,
-                        entry_title,
-                        group_id,
-                        category_id,
-                        subfolder,
-                    )
-                self._wake.notify_all()
-            result["group"] = self.group(group_id)
-            self._queue_changed()
+            self._wake.notify_all()
+        result["group"] = self.group(group_id)
+        self._queue_changed()
         return result
 
     @staticmethod
@@ -192,33 +202,75 @@ class JobQueue:
     def _insert(
         self, user_id: int, url: str, site_id: str, kind: str, options: dict[str, Any],
         folder: str, title: str, group_id: int | None, category_id: int | None, subfolder: str,
+        again: bool,
     ) -> int:  # fmt: skip
         return self.db.insert(
             "INSERT INTO jobs (work_id, user_id, url, site_id, kind, options, folder, title, "
-            "status, position, created_at, group_id, category_id, subfolder) "
+            "status, position, created_at, group_id, category_id, subfolder, again) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?)",
+            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?, ?)",
             uuid.uuid4().hex, user_id, url, site_id, kind, json.dumps(options), folder,
-            title.strip()[:500], QUEUED, time.time(), group_id, category_id, subfolder,
+            title.strip()[:500], QUEUED, time.time(), group_id, category_id, subfolder, again,
         )  # fmt: skip
 
     def known_kinds(self, urls: list[str]) -> dict[str, list[str]]:
-        """Return which kinds of these links were downloaded before."""
+        """Return which kinds of these links were downloaded before or are in the queue."""
         result: dict[str, list[str]] = {}
         for start in range(0, len(urls), 500):
             part = tuple(urls[start : start + 500])
             for row in self.db.all(
-                f"SELECT DISTINCT url, kind FROM memory WHERE url IN ({_marks(part)})", *part
-            ):
+                f"SELECT url, kind FROM memory WHERE url IN ({_marks(part)}) UNION "
+                f"SELECT url, kind FROM jobs WHERE url IN ({_marks(part)}) "
+                f"AND status IN ({_marks(ACTIVE)})",
+                *part, *part, *ACTIVE,
+            ):  # fmt: skip
                 result.setdefault(row["url"], []).append(row["kind"])
         return result
 
+    def known_media(self, site_id: str, url: str, ids: list[str]) -> dict[str, list[str]]:
+        """Like known_kinds, but by the ids a site uses; this finds other addresses too."""
+        result: dict[str, list[str]] = {}
+        names = {_media_key(site_id, url, media_id): media_id for media_id in ids if media_id}
+        keys = list(names)
+        for start in range(0, len(keys), 500):
+            part = tuple(keys[start : start + 500])
+            for row in self.db.all(
+                f"SELECT media_id, kind FROM memory WHERE site_id = ? AND media_id IN "
+                f"({_marks(part)}) UNION SELECT media_id, kind FROM jobs WHERE site_id = ? "
+                f"AND media_id IN ({_marks(part)}) AND status IN ({_marks(ACTIVE)})",
+                site_id, *part, site_id, *part, *ACTIVE,
+            ):  # fmt: skip
+                result.setdefault(names[row["media_id"]], []).append(row["kind"])
+        return result
+
     def _known(self, url: str, kind: str) -> sqlite3.Row | None:
+        """Find an earlier or unfinished download of the same address."""
         return self.db.one(
-            "SELECT m.created_at, u.name FROM memory m LEFT JOIN users u ON u.id = m.user_id "
-            "WHERE m.url = ? AND m.kind = ? ORDER BY m.created_at DESC",
-            url, kind,
+            "SELECT k.*, u.name FROM ("
+            "SELECT user_id, created_at, 1 AS queued FROM jobs WHERE url = ? AND kind = ? "
+            f"AND status IN ({_marks(ACTIVE)}) UNION ALL "
+            "SELECT user_id, created_at, 0 FROM memory WHERE url = ? AND kind = ?"
+            ") k LEFT JOIN users u ON u.id = k.user_id ORDER BY queued DESC, created_at DESC",
+            url, kind, *ACTIVE, url, kind,
         )  # fmt: skip
+
+    def _twin(self, row: sqlite3.Row) -> str:
+        """Find the same media under another address and say why this job is not needed.
+
+        Two unfinished jobs would otherwise give way to each other, so only the newer one does.
+        """
+        same = (row["site_id"], row["media_id"], row["kind"])
+        if self.db.one(
+            f"SELECT 1 FROM jobs WHERE site_id = ? AND media_id = ? AND kind = ? AND id < ? "
+            f"AND status IN ({_marks(ACTIVE)})",
+            *same, row["id"], *ACTIVE,
+        ):  # fmt: skip
+            return "Already in the queue under another address."
+        if self.db.one(
+            "SELECT 1 FROM memory WHERE site_id = ? AND media_id = ? AND kind = ?", *same
+        ):
+            return "Already downloaded under another address."
+        return ""
 
     def pause(self, job_id: int) -> dict[str, Any]:
         """Pause a download and keep its partial files."""
@@ -256,9 +308,11 @@ class JobQueue:
                 raise ValueError("This is not possible right now.")
             if job_id in self._runs:
                 raise ValueError("The download is still stopping. Please try again.")
+            # Bringing back a canceled download, for example a duplicate, is a clear decision.
             self.db.run(
-                "UPDATE jobs SET status = ?, error = '', finished_at = NULL WHERE id = ?",
-                QUEUED, job_id,
+                "UPDATE jobs SET again = again OR status = ?, status = ?, error = '', "
+                "finished_at = NULL WHERE id = ?",
+                CANCELED, QUEUED, job_id,
             )  # fmt: skip
             self._wake.notify_all()
         return self._changed(job_id)
@@ -531,6 +585,8 @@ class JobQueue:
         except Stopped:
             with self._wake:
                 self._set_stopped(self._row(job_id), run.then)
+                if run.then == CANCELED:
+                    self.db.run("UPDATE jobs SET error = ? WHERE id = ?", run.reason, job_id)
         except Exception as error:  # pylint: disable=broad-exception-caught
             # Loaders and site modules may fail in any way; one job must not stop the queue.
             self._fail(job_id, str(error) or type(error).__name__)
@@ -584,9 +640,18 @@ class JobQueue:
         if set(values) <= {"progress"} and now - run.saved < 1:
             return
         run.saved = now
+        if "media_id" in values:
+            row = self._row(job_id)
+            values["media_id"] = _media_key(row["site_id"], row["url"], values["media_id"])
         for key, value in values.items():
             assert key in ("title", "media_id", "progress")
             self.db.run(f"UPDATE jobs SET {key} = ? WHERE id = ?", value, job_id)
+        if "media_id" in values:
+            with self._wake:
+                row = self._row(job_id)
+                if not row["again"] and not run.stop.is_set() and (reason := self._twin(row)):
+                    run.then, run.reason = CANCELED, reason
+                    run.stop.set()
         self._changed(job_id)
 
     def _fail(self, job_id: int, message: str) -> None:
@@ -718,6 +783,11 @@ class JobQueue:
 
 def _marks(values: tuple[str, ...]) -> str:
     return ",".join("?" * len(values))
+
+
+def _media_key(site_id: str, url: str, media_id: str) -> str:
+    """Unknown sites share one site id, so their media ids are only unique per host."""
+    return f"{urlsplit(url).hostname}:{media_id}" if site_id == "generic" else media_id
 
 
 def _reserve(target: Path) -> bool:

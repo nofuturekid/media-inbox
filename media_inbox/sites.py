@@ -104,6 +104,12 @@ class Site:
             best = max(best, len(pattern))
         return best
 
+    def canonical(self, url: str) -> str:
+        """Return the one address for a page that can be reached under several."""
+        if self.module is not None and hasattr(self.module, "canonical"):
+            return str(self.module.canonical(url))
+        return url
+
     def inspect(self, context: Context, url: str) -> Item:
         """Read a link. Raises an exception with a readable message on failure."""
         if self.module is not None and hasattr(self.module, "inspect"):
@@ -225,6 +231,11 @@ class SiteRegistry:
     def get(self, site_id: str) -> Site:
         """Return a site by its id, or the generic one if its package is gone."""
         return next((site for site in self.all() if site.id == site_id), GENERIC)
+
+    def check(self, url: str, allow_private: bool) -> str:
+        """Validate a link and return its canonical address."""
+        url = net.check_url(url, allow_private)
+        return self.find(url).canonical(url)
 
     def find(self, url: str) -> Site:
         """Return the most specific site for a URL, or the generic one."""
