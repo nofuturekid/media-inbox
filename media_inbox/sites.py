@@ -100,6 +100,10 @@ class Site:
     folder: str = ""
     # Write an .nfo file next to each download.
     nfo: bool = False
+    # Name videos "Performer - Title [1080p]" instead of "Title".
+    detailed_names: bool = False
+    # Patterns whose matches are removed from titles, such as the name of the site.
+    title_remove: tuple[re.Pattern[str], ...] = ()
 
     def match(self, url: str) -> int:
         """Return how specific this site matches a URL; 0 means not at all."""
@@ -121,6 +125,13 @@ class Site:
             return str(self.module.canonical(url))
         return url
 
+    def clean_title(self, title: str) -> str:
+        """Apply the patterns of the package. A title never becomes empty."""
+        cleaned = title
+        for pattern in self.title_remove:
+            cleaned = pattern.sub("", cleaned)
+        return cleaned.strip() or title
+
     def inspect(self, context: Context, url: str) -> Item:
         """Read a link. Raises an exception with a readable message on failure."""
         if self.module is not None and hasattr(self.module, "inspect"):
@@ -129,6 +140,9 @@ class Site:
                 raise TypeError(f"The module of {self.name} did not return an Item.")
         else:
             item = read_with_ytdlp(context, url)
+        item.title = self.clean_title(item.title)
+        for entry in item.entries:
+            entry.title = self.clean_title(entry.title)
         offered = item.kinds or list(self.kinds)
         item.kinds = [kind for kind in self.kinds if kind in offered] or list(self.kinds)
         return item
@@ -211,7 +225,8 @@ def _load_site(folder: Path, package_id: str) -> Site:
         kinds = tuple(data["kinds"])
         settings = dict(data.get("settings", {}))
         folder_name = net.clean_folder(str(data.get("folder", "")))
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        title_remove = tuple(re.compile(pattern) for pattern in data.get("title_remove", []))
+    except (OSError, ValueError, KeyError, TypeError, re.error) as error:
         raise ValueError(f"{name}/site.toml is not valid: {error}") from error
     if not _ID.fullmatch(name):
         raise ValueError(f"{name}: use lowercase letters, digits and hyphens.")
@@ -231,7 +246,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
     return Site(
         f"{package_id}/{name}" if package_id != "builtin" else name,
         str(data.get("name", name)), urls, kinds, package_id, module, settings, folder_name,
-        data.get("nfo") is True,
+        data.get("nfo") is True, data.get("detailed_names") is True, title_remove,
     )  # fmt: skip
 
 

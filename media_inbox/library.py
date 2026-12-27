@@ -206,12 +206,17 @@ class Library:
         return {
             "folder": row["folder"] if row and row["folder"] is not None else site.folder,
             "enabled": bool(row["enabled"]) if row else True,
-            "nfo": bool(row["nfo"]) if row and row["nfo"] is not None else site.nfo,
-        }
+            **{
+                name: bool(row[name]) if row and row[name] is not None else default
+                for name, default in (
+                    ("nfo", site.nfo), ("detailed_names", site.detailed_names),
+                )
+            },
+        }  # fmt: skip
 
     def change_site(
         self, site: Site, folder: str | None = None, enabled: bool | None = None,
-        nfo: bool | None = None,
+        nfo: bool | None = None, detailed_names: bool | None = None,
     ) -> None:  # fmt: skip
         """Change settings of a site; None keeps a value.
 
@@ -224,7 +229,10 @@ class Library:
                 "INSERT INTO site_settings (site_id, enabled) VALUES (?, 1) ON CONFLICT DO NOTHING",
                 site.id,
             )
-            for name, value in (("folder", folder), ("enabled", enabled), ("nfo", nfo)):
+            for name, value in (
+                ("folder", folder), ("enabled", enabled), ("nfo", nfo),
+                ("detailed_names", detailed_names),
+            ):  # fmt: skip
                 if value is not None:
                     self.db.run(
                         f"UPDATE site_settings SET {name} = ? WHERE site_id = ?", value, site.id

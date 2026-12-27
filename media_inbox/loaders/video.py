@@ -83,7 +83,13 @@ class VideoLoader:
                         continue  # The site module knows better than a bare media address.
                     data = json.loads(line.removeprefix(_META))
                     item = item_from_ytdlp(data)
-                    task.report(title=item.title, media_id=item.id, details=item.details())
+                    details = item.details()
+                    if task.item is not None:
+                        # The site module knows its site better than yt-dlp.
+                        item.title = task.item.title or item.title
+                        details |= task.item.details()
+                    media_id = details.get("id", "")
+                    task.report(title=item.title, media_id=media_id, details=details)
                 elif line.startswith(_FILE):
                     files.append(task.work / line.removeprefix(_FILE))
                 elif line:

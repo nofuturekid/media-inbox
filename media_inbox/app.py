@@ -53,7 +53,7 @@ class Services:
         self.queue = JobQueue(
             self.db, config, self.registry, self.context, self.events,
             {"video": video, "audio": video, "images": ImageLoader()},
-            lambda site: bool(self.library.site_settings(site)["nfo"]),
+            self.library.site_settings,
         )  # fmt: skip
         self._stop = threading.Event()
 
@@ -252,6 +252,8 @@ class SiteBody(BaseModel):
     enabled: bool | None = None
     # Write an .nfo file next to each download.
     nfo: bool | None = None
+    # Name videos "Performer - Title [1080p]" instead of "Title".
+    detailed_names: bool | None = None
 
 
 class TargetBody(BaseModel):

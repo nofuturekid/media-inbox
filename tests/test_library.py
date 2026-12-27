@@ -234,11 +234,12 @@ def test_nfo_files_only_where_wanted(client: TestClient, config: Config) -> None
     assert movie.findtext("url") == "https://clips.example/1"
     # Both files keep the same name when they move.
     (root / "videos/Best").mkdir()
-    (root / "videos/Best/Title (2).nfo").write_text("mine")
+    (root / "videos/Best/Title.nfo").write_text("mine")
     best = category(client, "Best")
     client.patch("/api/jobs/category", json={"jobs": [job["id"]], "category": best})
     files = client.get("/api/jobs?view=history").json()[0]["files"]
-    assert files == ["videos/Best/Title (2) (2).mp4", "videos/Best/Title (2) (2).nfo"]
+    assert files == ["videos/Best/Title (2).mp4", "videos/Best/Title (2).nfo"]
+    assert (root / "videos/Best/Title.nfo").read_text() == "mine"
     album = load(client, url="https://photos.example/1", kind="images")
     assert album["files"][-1] == "special/Title/gallery.nfo"
     client.delete(f"/api/jobs/{album['id']}?files=true")

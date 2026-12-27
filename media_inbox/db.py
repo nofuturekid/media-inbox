@@ -192,6 +192,12 @@ MIGRATIONS = [
     -- Whether to write .nfo files; empty means what the package says.
     ALTER TABLE site_settings ADD COLUMN nfo INTEGER;
     """,
+    """
+    -- The wanted file name of a video, without a number for a name that was taken.
+    ALTER TABLE jobs ADD COLUMN file_name TEXT NOT NULL DEFAULT '';
+    -- Performers and resolution in file names; empty means what the package says.
+    ALTER TABLE site_settings ADD COLUMN detailed_names INTEGER;
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {

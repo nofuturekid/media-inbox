@@ -90,8 +90,8 @@ def fetch_text(
 _UNWANTED = {"So", "Sk", "Cc", "Cf", "Cs", "Co", "Cn"}
 
 
-def safe_name(name: str, fallback: str = "download") -> str:
-    """Make a readable file name that works on Linux, Windows, SMB shares and car radios."""
+def clean_name(name: str) -> str:
+    """Keep only characters that work on Linux, Windows, SMB shares and car radios."""
     name = "".join(
         " " if unicodedata.category(char) in _UNWANTED else char
         for char in unicodedata.normalize("NFKC", name)
@@ -99,11 +99,20 @@ def safe_name(name: str, fallback: str = "download") -> str:
         if not "\ufe00" <= char <= "\ufe0f" and char != "\u20e3"
     )
     name = re.sub(r'[<>:"/\\|?*]+', " ", name)
-    name = re.sub(r"\s+", " ", name).strip(" .")
-    name = name.encode()[:180].decode("utf-8", "ignore").strip(" .")
+    return re.sub(r"\s+", " ", name).strip(" .")
+
+
+def avoid_reserved(name: str) -> str:
+    """Windows cannot use names such as CON or COM1."""
     if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name):
-        name = "_" + name
-    return name or fallback
+        return "_" + name
+    return name
+
+
+def safe_name(name: str, fallback: str = "download") -> str:
+    """Make a readable file name of limited length."""
+    name = clean_name(name).encode()[:180].decode("utf-8", "ignore").strip(" .")
+    return avoid_reserved(name) or fallback
 
 
 def clean_folder(value: str) -> str:

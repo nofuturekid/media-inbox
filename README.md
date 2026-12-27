@@ -13,6 +13,7 @@ Share a link, choose what you want, and the server downloads it.
   [packages](docs/site-packages.md).
 - **A tidy target**: folders for video, audio and images, with categories below them. Changing a
   category later moves the files.
+- **File names you can keep**: only a title, or for chosen sites also performers and resolution.
 - **Presets** for quality and format, for everyone or just for you.
 - **An inbox** for links you want to decide on later.
 - **Few questions**: the app asks only if a site offers several kinds, and remembers "always".

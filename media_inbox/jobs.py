@@ -19,6 +19,7 @@ from .db import Database
 from .events import EventHub
 from .loaders import Stopped, Task
 from .loaders.options import check_options
+from .naming import split_title, video_height, video_name
 from .nfo import write_nfo
 from .sites import KINDS, Context, Item, Site, SiteRegistry
 
@@ -63,13 +64,17 @@ class _Run:
         self.started = time.monotonic()
 
 
+def _package_settings(site: Site) -> dict[str, Any]:
+    return {"nfo": site.nfo, "detailed_names": site.detailed_names}
+
+
 class JobQueue:
     """Runs downloads in the background."""
 
     def __init__(
         self, db: Database, config: Config, registry: SiteRegistry, context: Context,
         events: EventHub, loaders: dict[str, Loader],
-        wants_nfo: Callable[[Site], bool] = lambda site: site.nfo,
+        site_settings: Callable[[Site], dict[str, Any]] = _package_settings,
     ):  # fmt: skip
         self.db = db
         self.config = config
@@ -77,7 +82,7 @@ class JobQueue:
         self.context = context
         self.events = events
         self.loaders = loaders
-        self.wants_nfo = wants_nfo
+        self.site_settings = site_settings
         self._runs: dict[int, _Run] = {}
         self._threads: dict[int, threading.Thread] = {}
         self._wake = threading.Condition(threading.RLock())
@@ -628,16 +633,23 @@ class JobQueue:
                 report, run.log.append, self.config.allow_private_urls,
             )
         )  # fmt: skip
-        if self.wants_nfo(site):
-            row = self._row(job_id)
-            name = "gallery.nfo" if row["kind"] == "images" else "media.nfo"
-            files.append(
-                write_nfo(work / name, row["title"], row["url"], json.loads(row["details"]))
-            )
+        row = self._row(job_id)
+        settings, details = self.site_settings(site), json.loads(row["details"])
+        performers = details.get("performers") or []
+        title, name = row["title"], ""
+        if row["kind"] == "video":
+            title = split_title(title, performers)
+            if settings["detailed_names"]:
+                name = video_name(title, performers, video_height(files[0]))
+            else:
+                name = video_name(row["title"], [], None)
+        if settings["nfo"]:
+            nfo = "gallery.nfo" if row["kind"] == "images" else "media.nfo"
+            files.append(write_nfo(work / nfo, title, row["url"], details))
         with self._wake:
             if run.stop.is_set():
                 raise Stopped
-            self._plan_moves(job_id, work, files)
+            self._plan_moves(job_id, work, files, name)
         self._changed(job_id)
         self._finish(job_id, time.monotonic() - run.started)
 
@@ -657,6 +669,9 @@ class JobQueue:
         if "media_id" in values:
             row = self._row(job_id)
             values["media_id"] = _media_key(row["site_id"], row["url"], values["media_id"])
+        if "title" in values:
+            site = self.registry.find(self._row(job_id)["url"])
+            values["title"] = site.clean_title(values["title"])
         for key, value in values.items():
             assert key in ("title", "media_id", "progress", "details")
             self.db.run(f"UPDATE jobs SET {key} = ? WHERE id = ?", value, job_id)
@@ -678,59 +693,109 @@ class JobQueue:
 
     # Finishing: plan the moves, store the plan, move. A crash at any point can be completed.
 
-    def _plan_moves(self, job_id: int, work: Path, files: list[Path]) -> None:
+    def _plan_moves(self, job_id: int, work: Path, files: list[Path], name: str) -> None:
+        """Choose free names. ``name`` is the wanted name of a video, empty for other kinds."""
         row = self._row(job_id)
-        title = net.safe_name(row["title"])
         folder = Path(row["folder"])
         if row["kind"] == "images":
-            folder = self._free(folder / title)
+            folder = self._free(folder / net.safe_name(row["title"]))
             moves = [[path.name, str(folder / path.name)] for path in files]
         else:
-            suffixes = [path.suffix for path in files]
-            stem = self._free_stem(folder / title, suffixes)
+            stem = folder / (name or net.safe_name(row["title"]))
+            stem = self._free_stem(stem, [path.suffix for path in files], bool(name))
             moves = [[str(path.relative_to(work)), f"{stem}{path.suffix}"] for path in files]
         self.db.run(
-            "UPDATE jobs SET status = ?, progress = 1, moves = ? WHERE id = ?",
-            FINISHING, json.dumps(moves), job_id,
+            "UPDATE jobs SET status = ?, progress = 1, moves = ?, file_name = ? WHERE id = ?",
+            FINISHING, json.dumps(moves), name, job_id,
         )  # fmt: skip
 
-    def _free(self, path: Path, suffix: str = "") -> Path:
-        """Return the path, with a number added if the name is taken."""
-        stem = path.name.removesuffix(suffix)
-        candidate, number = path, 2
-        while (self.config.download_dir / candidate).exists():
-            candidate = path.with_name(f"{stem} ({number}){suffix}")
-            number += 1
-        return candidate
+    def _taken(self) -> Callable[[Path], bool]:
+        """Return a check for names that exist or that a finishing download is about to use."""
+        planned: set[Path] = set()
+        for row in self.db.all("SELECT kind, moves FROM jobs WHERE status = ?", FINISHING):
+            targets = [Path(name) for _, name in json.loads(row["moves"])]
+            planned.update(targets)
+            if row["kind"] == "images":
+                planned.update(target.parent for target in targets)
+        return lambda path: path in planned or (self.config.download_dir / path).exists()
 
-    def _free_stem(self, stem: Path, suffixes: list[str]) -> Path:
-        """Like _free, for files that must keep the same name apart from their endings."""
+    def _free(self, path: Path) -> Path:
+        """Return the path of a folder, with a number added if the name is taken."""
+        return self._free_stem(path, [""])
+
+    def _free_stem(self, stem: Path, endings: list[str], video: bool = False) -> Path:
+        """Return a name that is free with every ending, with a number added if needed.
+
+        A video also avoids names that belong to another video or its .nfo file.
+        """
+        taken = self._taken()
+        if video:
+            endings = list({*endings, ".mp4", ".mkv", ".webm", ".nfo"})
         candidate, number = stem, 2
-        while any((self.config.download_dir / f"{candidate}{end}").exists() for end in suffixes):
+        while any(taken(Path(f"{candidate}{ending}")) for ending in endings):
             candidate = stem.with_name(f"{stem.name} ({number})")
             number += 1
         return candidate
 
     def _guard_finish(self, job_id: int, seconds: float) -> None:
         try:
-            self._finish(job_id, seconds)
+            self._finish(job_id, seconds, recovered=True)
         except OSError as error:
             self._fail(job_id, str(error))
 
-    def _finish(self, job_id: int, seconds: float) -> None:
+    def _reserve_all(self, row: sqlite3.Row, work: Path, recovered: bool) -> list[list[str]]:
+        """Claim every planned name before the first file moves, so they stay together."""
+        root = self.config.download_dir
+        moves: list[list[str]] = json.loads(row["moves"])
+        while True:
+            waiting = [root / name for source, name in moves if (work / source).exists()]
+            created: list[Path] = []
+            for target in waiting:
+                # After a crash, an empty file is the name this job had claimed before.
+                if _create(target):
+                    created.append(target)
+                elif not (recovered and target.is_file() and target.stat().st_size == 0):
+                    break
+            else:
+                return moves
+            # Somebody else just took one of the names: choose new ones for all files.
+            for target in created:
+                target.unlink()
+            with self._wake:
+                moves = self._rename_plan(row, moves, work)
+                self._save_moves(row["id"], moves)
+
+    def _rename_plan(self, row: sqlite3.Row, moves: list[list[str]], work: Path) -> list[list[str]]:
+        root = self.config.download_dir
+        old = Path(moves[0][1])
+        if row["kind"] == "images":
+            folder = self._free(old.parent)
+            result = [[source, str(folder / Path(name).name)] for source, name in moves]
+        else:
+            stem = old.with_name(row["file_name"] or old.stem)
+            endings = [Path(name).suffix for _, name in moves]
+            stem = self._free_stem(stem, endings, bool(row["file_name"]))
+            result = [[source, f"{stem}{Path(name).suffix}"] for source, name in moves]
+        for (source, name), (_, new) in zip(moves, result, strict=True):
+            # After a crash, a part of the files may already be in place.
+            if not (work / source).exists() and (root / name).is_file() and _create(root / new):
+                _move_reserved(root / name, root / new)
+        return result
+
+    def _finish(self, job_id: int, seconds: float, recovered: bool = False) -> None:
         row = self._row(job_id)
         work = self.config.work_dir / row["work_id"]
         root = self.config.download_dir
-        moves = json.loads(row["moves"])
-        for move in moves:
-            source = work / move[0]
-            while source.exists():
-                target = root / move[1]
-                if not _reserve(target):
-                    move[1] = str(self._free(Path(move[1]), target.suffix))
-                    self._save_moves(job_id, moves)
-                    continue
-                _move_reserved(source, target)
+        moves = self._reserve_all(row, work, recovered)
+        try:
+            for source, name in moves:
+                if (work / source).exists():
+                    _move(work / source, root / name)
+        except OSError:
+            for source, name in moves:
+                if (work / source).exists():
+                    (root / name).unlink(missing_ok=True)  # Only the reserved, empty name.
+            raise
         size = sum((root / name).stat().st_size for _, name in moves if (root / name).exists())
         with self.db.transaction():
             now = time.time()
@@ -769,29 +834,35 @@ class JobQueue:
     def _relocate(self, row: sqlite3.Row, folder: Path) -> None:
         root = self.config.download_dir
         moves = json.loads(row["moves"])
-        renamed: dict[Path, Path] = {}
-        stem = Path()
-        if row["kind"] != "images" and moves:
-            endings = [Path(name).suffix for _, name in moves]
-            stem = self._free_stem(folder / Path(moves[0][1]).stem, endings)
-        for move in moves:
-            old = Path(move[1])
-            source = root / old
-            if not source.is_file():
-                continue  # The user moved or deleted it.
+        # Files the user moved or deleted are left alone.
+        present = [move for move in moves if (root / move[1]).is_file()]
+        if not present:
+            return
+        old = Path(present[0][1])
+        while True:
             if row["kind"] == "images":
-                if old.parent not in renamed:
-                    renamed[old.parent] = self._free(folder / old.parent.name)
-                new = renamed[old.parent] / old.name
+                target = self._free(folder / old.parent.name)
+                names = [target / Path(name).name for _, name in present]
             else:
-                new = Path(f"{stem}{old.suffix}")
-            while not _reserve(root / new):
-                new = self._free(new, new.suffix)
-            _move_reserved(source, root / new)
-            move[1] = str(new)
+                endings = [Path(name).suffix for _, name in present]
+                stem = folder / (row["file_name"] or old.stem)
+                stem = self._free_stem(stem, endings, bool(row["file_name"]))
+                names = [Path(f"{stem}{ending}") for ending in endings]
+            created = []
+            for name in names:
+                if not _create(root / name):
+                    break
+                created.append(name)
+            else:
+                break
+            for name in created:
+                (root / name).unlink()
+        for move, name in zip(present, names, strict=True):
+            _move_reserved(root / move[1], root / name)
+            move[1] = str(name)
             self._save_moves(row["id"], moves)
-        for old_folder in renamed:
-            _remove_if_empty(root / old_folder)
+        if row["kind"] == "images":
+            _remove_if_empty(root / old.parent)
 
     def _count(self, row: sqlite3.Row, size: int, seconds: float = 0, failed: int = 0) -> None:
         self.db.run(
@@ -812,13 +883,13 @@ def _media_key(site_id: str, url: str, media_id: str) -> str:
     return f"{urlsplit(url).hostname}:{media_id}" if site_id == "generic" else media_id
 
 
-def _reserve(target: Path) -> bool:
-    """Claim a file name, so nothing is ever overwritten. An empty file counts as claimed."""
+def _create(target: Path) -> bool:
+    """Claim a file name with an empty file, so nothing is ever overwritten."""
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
     except FileExistsError:
-        return target.is_file() and target.stat().st_size == 0
+        return False
     return True
 
 

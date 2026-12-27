@@ -190,17 +190,25 @@ def test_direct_media_address(app: App, media: Media) -> None:
     site = app.root / "config/packages/demo/sites/clips"
     site.mkdir(parents=True)
     (site.parent.parent / "package.toml").write_text('id = "demo"\napi = 1\n')
-    (site / "site.toml").write_text('name = "Clips"\nurls = ["127.0.0.1"]\nkinds = ["video"]\n')
+    (site / "site.toml").write_text(
+        'name = "Clips"\nurls = ["127.0.0.1"]\nkinds = ["video"]\n'
+        "detailed_names = true\nnfo = true\n"
+    )
     base = f"http://127.0.0.1:{media.server_port}"
     (site / "module.py").write_text(
         "from media_inbox.sites import Item\n"
         "def inspect(context, url):\n"
-        f"    return Item(title='Real title', id='7', media_url='{base}/clip.mp4')\n"
+        f"    return Item(title='Real title', id='7', performers=['Ann Example'],\n"
+        f"        media_url='{base}/clip.mp4')\n"
     )
     app.call("POST", "/api/packages/reload")
     app.call("POST", "/api/jobs", {"url": f"{base}/watch/7", "kind": "video"})
     job = wait_for(lambda: app.job("history"), 20)
-    assert job["files"] == ["videos/Real title.mp4"], job
+    # The file is 360 lines high, although the preset allows 1080.
+    name = "videos/Ann Example - Real title [360p]"
+    assert job["files"] == [f"{name}.mp4", f"{name}.nfo"], job
+    folder = app.root / "downloads/videos"
+    assert sorted(f"videos/{path.name}" for path in folder.iterdir()) == job["files"]
 
 
 def test_events(app: App, media: Media) -> None:
