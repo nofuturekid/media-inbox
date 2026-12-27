@@ -6,7 +6,7 @@ import getpass
 import uvicorn
 
 from .app import create_app
-from .config import Config, load_config
+from .config import Config, check_folders, load_config
 from .db import Database
 from .users import Users
 
@@ -40,6 +40,7 @@ def main() -> None:
     if args.command in ("login-off", "set-password"):
         reset(config, args.command, getattr(args, "name", ""))
         return
+    check_folders(config)
     uvicorn.run(
         create_app(config),
         host=config.host,

@@ -673,6 +673,10 @@ def _move(source: Path, target: Path) -> None:
     except OSError:
         # The target folder is another file system: copy next to it, then swap in.
         temporary = target.with_name(f".{source.parent.name}-{source.name}.part")
-        shutil.copyfile(source, temporary)
-        os.replace(temporary, target)
+        try:
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, target)
+        except OSError:
+            temporary.unlink(missing_ok=True)
+            raise
         source.unlink()

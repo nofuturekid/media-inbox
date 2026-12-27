@@ -27,6 +27,9 @@ docker compose up -d
 container runs as user 99 and group 100; both folders must be writable for them, or set `user:`.
 The API is described at `http://<server>:8787/api/docs`.
 
+To keep unfinished downloads away from the target, for example on an SSD, mount a folder at
+`/work`. Finished files are then copied to the target in one step.
+
 Sign-in is off at first: everyone who can reach the server can use it. Do not expose it to the
 internet that way.
 
@@ -41,7 +44,11 @@ changed remotely, is in `config/config.toml`. All entries are optional:
 | `allowed_hosts` | More host names. IP addresses and local names always work |
 | `allow_private_urls` | Allow downloads from the local network. Default: `false` |
 | `package_sources` | [Site packages](docs/site-packages.md) to install |
-| `host`, `port`, `download_dir` | Also available as `MEDIA_INBOX_HOST`, `_PORT` and `_DOWNLOAD_DIR` |
+| `work_dir` | Where unfinished downloads are kept. Default: hidden inside the download folder |
+| `host`, `port`, `download_dir` | Listening address, port and target folder |
+
+`host`, `port`, `download_dir`, `work_dir` and `public_url` can also be set as environment
+variables, for example `MEDIA_INBOX_PUBLIC_URL`.
 
 Locked out? These commands run inside the container:
 

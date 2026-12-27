@@ -23,6 +23,14 @@ server and include killing the server during a download.
 A download is fetched into `<downloads>/.media-inbox/<id>`. When it is complete, the planned
 moves are stored before the first file is moved, so a crash at any point can be completed.
 
+## Container
+
+The [Unraid template](https://github.com/nofuturekid/unraid-templates) and existing installations
+rely on these points. Do not change them without changing the template:
+
+- Port `8787`, folders `/config` and `/downloads`, optionally `/work`; user 99, group 100.
+- The icon stays at `media_inbox/static/icon-512.png`, because installed containers link to it.
+
 ## Builds and releases
 
 There is one workflow, `build.yml`.

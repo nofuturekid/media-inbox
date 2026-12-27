@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+WORK_MOUNT = Path("/work")
+
 
 @dataclass(frozen=True)
 class PackageSource:
@@ -32,10 +34,13 @@ class Config:
     allow_private_urls: bool = False
     package_sources: tuple[PackageSource, ...] = field(default=())
 
+    # Where unfinished downloads are kept; empty means inside the download folder.
+    work_root: Path | None = None
+
     @property
     def work_dir(self) -> Path:
-        """Unfinished downloads. Shares the target file system so moves are atomic."""
-        return self.download_dir / ".media-inbox"
+        """Unfinished downloads. Always an own folder, because leftovers in it are deleted."""
+        return (self.work_root or self.download_dir) / ".media-inbox"
 
 
 def load_config(config_dir: str | Path | None = None) -> Config:
@@ -50,13 +55,16 @@ def load_config(config_dir: str | Path | None = None) -> Config:
 
     known = {
         "host", "port", "download_dir", "public_url",
-        "allowed_hosts", "allow_private_urls", "package_sources",
+        "allowed_hosts", "allow_private_urls", "package_sources", "work_dir",
     }  # fmt: skip
     if unknown := set(data) - known:
         raise ValueError(f"Unknown setting in {path}: {', '.join(sorted(unknown))}")
 
     def value(name: str, default: Any) -> Any:
         return env.get(f"MEDIA_INBOX_{name.upper()}") or data.get(name, default)
+
+    # In the container it is enough to mount something at /work.
+    work = value("work_dir", str(WORK_MOUNT) if WORK_MOUNT.is_mount() else "")
 
     return Config(
         config_dir=root.resolve(),
@@ -67,4 +75,19 @@ def load_config(config_dir: str | Path | None = None) -> Config:
         allowed_hosts=tuple(str(item).lower() for item in data.get("allowed_hosts", [])),
         allow_private_urls=bool(data.get("allow_private_urls", False)),
         package_sources=tuple(PackageSource(**item) for item in data.get("package_sources", [])),
+        work_root=Path(work).expanduser().resolve() if work else None,
     )
+
+
+def check_folders(config: Config) -> None:
+    """Stop with a clear message if a folder cannot be written, the usual first-start problem."""
+    for folder in (config.config_dir, config.download_dir, config.work_dir):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            writable = os.access(folder, os.W_OK | os.X_OK)
+        except OSError:
+            writable = False
+        if not writable:
+            raise SystemExit(
+                f"{folder} is not writable for user {os.getuid()} and group {os.getgid()}."
+            )

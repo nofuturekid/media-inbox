@@ -1,5 +1,8 @@
 import json
+import os
+import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -283,3 +286,21 @@ def test_order_can_be_changed(make: Any, loader: FakeLoader, db: Database) -> No
     assert order(queue) == [parts[2], parts[0], parts[1], first, last]
     with pytest.raises(LookupError):
         queue.move([999])
+
+
+def test_work_folder_on_another_file_system(
+    db: Database, config: Config, loader: FakeLoader
+) -> None:
+    Users(db)
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as other:
+        config = replace(config, work_root=Path(other))
+        assert os.stat(other).st_dev != os.stat(config.download_dir).st_dev
+        queue = JobQueue(
+            db, config, SiteRegistry(), Context(False, lambda _: {}), EventHub(), {"video": loader}
+        )
+        queue.start()
+        job = add(queue)
+        wait_for(status(queue, job, "done"))
+        queue.close()
+    # Nothing but the finished file ever appears in the download folder.
+    assert [path.name for path in config.download_dir.iterdir()] == ["A title.mp4"]
