@@ -43,6 +43,11 @@ def inspect(context, url):
     title = name.replace("-", " ").capitalize()
     if "broken" in name:
         raise ValueError("This page does not exist.")
+    if "long" in name:
+        names = [f"{{['\u00c2me', 'Solomun', 'Recondite'][n % 3]}} {{['live', 'mix'][n % 2]}} {{n}}"
+            for n in range(60)]
+        entries = [Entry(f"{{url}}/fast-{{n}}", name) for n, name in enumerate(names)]
+        return Item(title=title, entries=entries)
     if "list" in name:
         parts = [f"{{url}}/part-{{n}}" for n in range(context.page * 10 - 9, context.page * 10 + 1)]
         titles = [part.rsplit("/", 1)[-1].replace("-", " ").capitalize() for part in parts]

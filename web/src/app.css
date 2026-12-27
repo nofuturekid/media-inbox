@@ -965,6 +965,10 @@ dialog.at::backdrop {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* It keeps its height while a search makes it shorter. */
+.ents.long {
+  height: 42vh;
+}
 /* The box above the list chooses everything in it. */
 .ents.all {
   border-top: 0;

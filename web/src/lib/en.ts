@@ -88,6 +88,10 @@ export const en = {
   itemCount: (n: number) => plural(n, 'item', 'items'),
   loadMore: 'Load more',
   loadEverything: 'Load all pages',
+  filterEntries: 'Filter, for example: techno -mix',
+  selectShown: (n: number) => `Select shown (${n})`,
+  onlyLoaded: (page: number, pages: number) =>
+    `Searches the loaded pages only (${page} of ${pages}).`,
   chooseSomething: 'Choose at least one item.',
   toInbox: 'Decide later',
   shareDone: 'You can close this window.',

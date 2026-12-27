@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Long playlists can be filtered by words; a minus in front of a word hides entries. "Select all" then
+  changes only what is shown.
+
+### Changed
+
+- Nothing is selected at first in playlists with 50 entries or more.
+- "Select all" leaves out entries that were downloaded before. They can still be selected one by one.
+
 ## [2.0.2] - 2026-12-27
 
 ### Changed

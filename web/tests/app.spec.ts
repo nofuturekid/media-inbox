@@ -131,6 +131,57 @@ test('entries of a list are chosen and stay together', async ({ page }) => {
   expect(await order(page)).toEqual([title(name), 'Part 2', 'Part 12', 'Part 20']);
 });
 
+test('a long list starts empty and is filtered by words', async ({ page }) => {
+  const link = `https://clips.example/${unique('long')}`;
+  await paste(page, link);
+  const dialog = page.getByRole('dialog');
+  const filter = dialog.getByRole('searchbox');
+  const all = dialog.getByRole('checkbox', {
+    name: page.viewportSize()!.width > 700 ? /^Select/ : /markieren/,
+  });
+  const shown = dialog.locator('.ents.long label');
+  const selected = (n: number) =>
+    expect(dialog.getByText(new RegExp(`^${n} (of|von) 60`))).toBeVisible();
+  // Nobody loads hundreds of entries by accident.
+  await selected(0);
+  await expect(shown).toHaveCount(60);
+
+  // Accents do not matter, a minus hides, and only what is shown gets selected.
+  await filter.fill('ame -mix');
+  await expect(shown).toHaveCount(10);
+  await all.check();
+  await selected(10);
+  // The next search keeps the first selection.
+  await filter.fill('MIX solomun');
+  await expect(shown).toHaveCount(10);
+  await expect(all).not.toBeChecked();
+  await all.check();
+  await selected(20);
+  await all.uncheck();
+  await selected(10);
+
+  await filter.fill('nothing like this');
+  await expect(shown).toHaveCount(0);
+  await expect(all).toBeDisabled();
+  await filter.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(shown).toHaveCount(60);
+
+  const sent = page.waitForRequest((request) => request.url().endsWith('/api/groups'));
+  await dialog.getByRole('button', { name: /^Audio/ }).click();
+  const titles = (await sent).postDataJSON().entries.map((entry: { title: string }) => entry.title);
+  expect(titles).toHaveLength(10);
+  for (const name of titles) expect(name).toMatch(/^Âme live/);
+
+  await expect(dialog).toBeHidden();
+
+  // "Select all" does not load again what is already there.
+  await expect.poll(async () => (await api(page, 'GET', '/jobs')).length).toBe(0);
+  await paste(page, link);
+  await all.check();
+  await selected(50);
+});
+
 test('the failed entries of a list are one click away', async ({ page }) => {
   const name = unique('partly');
   const entry = (part: string) => ({ url: `https://clips.example/${name}/${part}`, title: part });

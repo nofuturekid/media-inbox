@@ -14,8 +14,14 @@
   import Icon from '../components/Icon.svelte';
   import Thumb from '../components/Thumb.svelte';
   import { app } from '../lib/app.svelte';
+  import { matches } from '../lib/filter';
   import { fromServer, T } from '../lib/i18n.svelte';
   import { host } from '../lib/format';
+
+  /** From this size on, a list can be searched. */
+  const SEARCHABLE = 16;
+  /** From this size on, nothing is selected at first: hardly anybody wants all of it. */
+  const LONG = 50;
 
   let {
     url,
@@ -45,9 +51,20 @@
 
   let chosen = $state<Record<string, boolean>>({});
   let page = $state(1);
+  let search = $state('');
+  let startEmpty = false;
 
   const entries = $derived(details?.entries ?? []);
   const selected = $derived(entries.filter((entry) => chosen[entry.url]));
+  const shown = $derived(entries.filter((entry) => matches(entry.title || entry.url, search)));
+  /** "Select all" leaves out what is already there, unless nothing else is shown. */
+  const selectable = $derived.by(() => {
+    const fresh = shown.filter((entry) => !entry.known.length);
+    return fresh.length ? fresh : shown;
+  });
+  const allSelected = $derived(
+    selectable.length > 0 && selectable.every((entry) => chosen[entry.url]),
+  );
   const site = $derived(details ? details.name || host(details.url) : '');
 
   function take(answer: Details) {
@@ -56,11 +73,17 @@
     always = answer.always;
     page = 1;
     chosen = {};
+    search = '';
+    startEmpty = answer.entries.length >= LONG;
     preselect(answer.entries);
   }
 
   function preselect(entries: Entry[]) {
-    for (const entry of entries) chosen[entry.url] = !entry.known.length;
+    for (const entry of entries) chosen[entry.url] = !startEmpty && !entry.known.length;
+  }
+
+  function selectShown(on: boolean) {
+    for (const entry of on ? selectable : shown) chosen[entry.url] = on;
   }
 
   async function read() {
@@ -169,22 +192,41 @@
 {:else}
   {#if entries.length}
     <b>{details.title}</b>
+    {#if entries.length >= SEARCHABLE}
+      <input
+        class="in"
+        style="margin-top:10px"
+        type="search"
+        placeholder={T.filterEntries}
+        aria-label={T.filterEntries}
+        bind:value={search}
+        onkeydown={(event) => {
+          // The first press only clears the field; it must not close the dialog.
+          if (event.key !== 'Escape' || !search) return;
+          event.preventDefault();
+          event.stopPropagation();
+          search = '';
+        }}
+      />
+      {#if search.trim() && page < details.pages}
+        <p class="mut sm">{T.onlyLoaded(page, details.pages)}</p>
+      {/if}
+    {/if}
     <div class="ents all">
       <label>
         <input
           type="checkbox"
-          checked={selected.length === entries.length}
-          indeterminate={selected.length > 0 && selected.length < entries.length}
-          onchange={(event) => {
-            for (const entry of entries) chosen[entry.url] = event.currentTarget.checked;
-          }}
+          disabled={!shown.length}
+          checked={allSelected}
+          indeterminate={!allSelected && shown.some((entry) => chosen[entry.url])}
+          onchange={(event) => selectShown(event.currentTarget.checked)}
         />
-        <div>{T.selectAll}</div>
+        <div>{search.trim() ? T.selectShown(shown.length) : T.selectAll}</div>
         <span class="mut">{T.chosen(selected.length, entries.length)}</span>
       </label>
     </div>
-    <div class="ents">
-      {#each entries as entry (entry.url)}
+    <div class={['ents', { long: entries.length >= SEARCHABLE }]}>
+      {#each shown as entry (entry.url)}
         <label>
           <input type="checkbox" bind:checked={chosen[entry.url]} />
           <Thumb src={entry.thumbnail} icon={details.kinds[0] ?? 'video'} />
@@ -193,6 +235,8 @@
             {#if entry.known.length}<span class="tag">{T.knownTag}</span>{/if}
           </div>
         </label>
+      {:else}
+        <p class="mut">{T.nothingFound}</p>
       {/each}
     </div>
     {#if page < details.pages}
