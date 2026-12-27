@@ -94,6 +94,7 @@ export const en = {
     `Searches the loaded pages only (${page} of ${pages}).`,
   chooseSomething: 'Choose at least one item.',
   toInbox: 'Decide later',
+  discarded: 'The link was discarded.',
   shareDone: 'You can close this window.',
   noLink: 'There is no link in what was shared.',
   toQueue: 'Go to downloads',

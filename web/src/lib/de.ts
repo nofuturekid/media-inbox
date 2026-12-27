@@ -95,6 +95,7 @@ export const de: Messages = {
   onlyLoaded: (page, pages) => `Durchsucht nur die geladenen Seiten (${page} von ${pages}).`,
   chooseSomething: 'Wähle mindestens einen Eintrag.',
   toInbox: 'Später entscheiden',
+  discarded: 'Der Link wurde verworfen.',
   shareDone: 'Du kannst dieses Fenster schließen.',
   noLink: 'Im Geteilten steckt kein Link.',
   toQueue: 'Zu den Downloads',

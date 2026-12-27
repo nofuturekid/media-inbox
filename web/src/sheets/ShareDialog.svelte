@@ -1,5 +1,6 @@
 <script lang="ts">
   import Dialog from '../components/Dialog.svelte';
+  import Icon from '../components/Icon.svelte';
   import { api, type Job } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { T } from '../lib/i18n.svelte';
@@ -24,14 +25,25 @@
     });
   }
 
-  async function close() {
+  const keep = () => app.try(() => api('POST', '/inbox', { url }), T.keptInInbox);
+
+  /** Closing means no. Whoever only slipped can still keep the link. */
+  function close() {
     overlay.share = null;
-    if (inbox === undefined) {
-      await app.try(() => api('POST', '/inbox', { url }), T.keptInInbox);
-    }
+    if (inbox === undefined) app.say(T.discarded, T.toInbox, keep);
+  }
+
+  async function later() {
+    overlay.share = null;
+    await keep();
   }
 </script>
 
 <Dialog title={T.shareTitle} wide onclose={close}>
   <ShareFlow {url} {inbox} {ask} ondone={done} />
+  {#if inbox === undefined}
+    <button class="b w" style="margin-top:12px" onclick={later}>
+      <Icon name="inbox" />{T.toInbox}
+    </button>
+  {/if}
 </Dialog>

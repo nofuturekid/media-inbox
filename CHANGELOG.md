@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing the question after sharing or pasting a link discards the link. Before, it always ended up
+  in the inbox. "Decide later" still puts it there, and the page for shared links has "Cancel".
+
 ## [2.1.0] - 2026-12-28
 
 ### Added

@@ -84,11 +84,36 @@ test('a link is asked about once, then loaded and moved to the history', async (
   await expect(page.locator('tr', { hasText: title(second) })).toContainText('Video');
 });
 
-test('closing the question keeps the link in the inbox', async ({ page }) => {
+test('closing the question discards the link', async ({ page }) => {
+  const inbox = async () => (await api(page, 'GET', '/inbox')).length;
+  await paste(page, `https://clips.example/${unique('no')}`);
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: say(page, 'Close', 'Schließen') })
+    .click();
+  const toast = page.locator('.toast');
+  await expect(toast).toContainText(say(page, 'discarded', 'verworfen'));
+  expect(await inbox()).toBe(0);
+  expect(await api(page, 'GET', '/jobs')).toEqual([]);
+  // Whoever closed it by accident gets the link back.
+  await toast
+    .getByRole('button', { name: say(page, 'Decide later', 'Später entscheiden') })
+    .click();
+  await expect.poll(inbox).toBe(1);
+
+  // The same from the share menu of a phone.
+  await page.goto(`/share?url=https://clips.example/${unique('no')}`);
+  await page.getByRole('button', { name: say(page, 'Cancel', 'Abbrechen'), exact: true }).click();
+  await expect(page).toHaveURL('/');
+  expect(await inbox()).toBe(1);
+  expect(await api(page, 'GET', '/jobs')).toEqual([]);
+});
+
+test('a link can wait in the inbox', async ({ page }) => {
   const name = unique('later');
   await paste(page, `https://clips.example/${name}`);
-  await expect(page.getByRole('dialog').getByText(title(name))).toBeVisible();
-  await page.keyboard.press('Escape');
+  const later = say(page, 'Decide later', 'Später entscheiden');
+  await page.getByRole('dialog').getByRole('button', { name: later }).click();
   const row = page.locator('tr', { hasText: title(name) });
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: say(page, 'Choose', 'Auswählen') }).click();

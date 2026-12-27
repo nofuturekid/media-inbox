@@ -35,6 +35,12 @@
     message = '';
   }
 
+  function cancel() {
+    // Does nothing in a window the user opened; then the start page is a good place.
+    window.close();
+    app.go('/');
+  }
+
   const keep = () =>
     app.try(async () => {
       await api('POST', '/inbox', { url, title });
@@ -56,6 +62,7 @@
     <button class="b w" style="margin-top:12px" onclick={keep}>
       <Icon name="inbox" />{T.toInbox}
     </button>
+    <button class="b w" style="margin-top:8px" onclick={cancel}><Icon name="x" />{T.cancel}</button>
   {:else}
     <h1>{T.noLink}</h1>
     <button class="b p" onclick={() => app.go('/')}>{T.inbox}</button>
