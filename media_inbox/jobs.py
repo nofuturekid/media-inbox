@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
@@ -18,7 +19,8 @@ from .db import Database
 from .events import EventHub
 from .loaders import Stopped, Task
 from .loaders.options import check_options
-from .sites import KINDS, Context, Item, SiteRegistry
+from .nfo import write_nfo
+from .sites import KINDS, Context, Item, Site, SiteRegistry
 
 QUEUED, RUNNING, FINISHING, PAUSED = "queued", "running", "finishing", "paused"
 DONE, FAILED, CANCELED = "done", "failed", "canceled"
@@ -67,6 +69,7 @@ class JobQueue:
     def __init__(
         self, db: Database, config: Config, registry: SiteRegistry, context: Context,
         events: EventHub, loaders: dict[str, Loader],
+        wants_nfo: Callable[[Site], bool] = lambda site: site.nfo,
     ):  # fmt: skip
         self.db = db
         self.config = config
@@ -74,6 +77,7 @@ class JobQueue:
         self.context = context
         self.events = events
         self.loaders = loaders
+        self.wants_nfo = wants_nfo
         self._runs: dict[int, _Run] = {}
         self._threads: dict[int, threading.Thread] = {}
         self._wake = threading.Condition(threading.RLock())
@@ -615,7 +619,7 @@ class JobQueue:
             item = site.inspect(self.context, row["url"])
             if item.entries:
                 raise ValueError("This is an overview. Please choose single entries.")
-            report(title=item.title, media_id=item.id)
+            report(title=item.title, media_id=item.id, details=item.details())
         if run.stop.is_set():
             raise Stopped
         files = self.loaders[row["kind"]].load(
@@ -624,6 +628,12 @@ class JobQueue:
                 report, run.log.append, self.config.allow_private_urls,
             )
         )  # fmt: skip
+        if self.wants_nfo(site):
+            row = self._row(job_id)
+            name = "gallery.nfo" if row["kind"] == "images" else "media.nfo"
+            files.append(
+                write_nfo(work / name, row["title"], row["url"], json.loads(row["details"]))
+            )
         with self._wake:
             if run.stop.is_set():
                 raise Stopped
@@ -636,6 +646,10 @@ class JobQueue:
         run.speed = values.pop("speed", run.speed)
         run.eta = values.pop("eta", run.eta)
         values = {key: value for key, value in values.items() if value != ""}
+        if "details" in values:
+            # The site module and yt-dlp may both know something.
+            known = json.loads(self._row(job_id)["details"])
+            values["details"] = json.dumps({**known, **values["details"]})
         # Progress arrives many times per second and is only stored now and then.
         if set(values) <= {"progress"} and now - run.saved < 1:
             return
@@ -644,7 +658,7 @@ class JobQueue:
             row = self._row(job_id)
             values["media_id"] = _media_key(row["site_id"], row["url"], values["media_id"])
         for key, value in values.items():
-            assert key in ("title", "media_id", "progress")
+            assert key in ("title", "media_id", "progress", "details")
             self.db.run(f"UPDATE jobs SET {key} = ? WHERE id = ?", value, job_id)
         if "media_id" in values:
             with self._wake:
@@ -672,13 +686,9 @@ class JobQueue:
             folder = self._free(folder / title)
             moves = [[path.name, str(folder / path.name)] for path in files]
         else:
-            moves = [
-                [
-                    str(path.relative_to(work)),
-                    str(self._free(folder / (title + path.suffix), path.suffix)),
-                ]
-                for path in files
-            ]
+            suffixes = [path.suffix for path in files]
+            stem = self._free_stem(folder / title, suffixes)
+            moves = [[str(path.relative_to(work)), f"{stem}{path.suffix}"] for path in files]
         self.db.run(
             "UPDATE jobs SET status = ?, progress = 1, moves = ? WHERE id = ?",
             FINISHING, json.dumps(moves), job_id,
@@ -690,6 +700,14 @@ class JobQueue:
         candidate, number = path, 2
         while (self.config.download_dir / candidate).exists():
             candidate = path.with_name(f"{stem} ({number}){suffix}")
+            number += 1
+        return candidate
+
+    def _free_stem(self, stem: Path, suffixes: list[str]) -> Path:
+        """Like _free, for files that must keep the same name apart from their endings."""
+        candidate, number = stem, 2
+        while any((self.config.download_dir / f"{candidate}{end}").exists() for end in suffixes):
+            candidate = stem.with_name(f"{stem.name} ({number})")
             number += 1
         return candidate
 
@@ -752,6 +770,10 @@ class JobQueue:
         root = self.config.download_dir
         moves = json.loads(row["moves"])
         renamed: dict[Path, Path] = {}
+        stem = Path()
+        if row["kind"] != "images" and moves:
+            endings = [Path(name).suffix for _, name in moves]
+            stem = self._free_stem(folder / Path(moves[0][1]).stem, endings)
         for move in moves:
             old = Path(move[1])
             source = root / old
@@ -762,7 +784,7 @@ class JobQueue:
                     renamed[old.parent] = self._free(folder / old.parent.name)
                 new = renamed[old.parent] / old.name
             else:
-                new = self._free(folder / old.name, old.suffix)
+                new = Path(f"{stem}{old.suffix}")
             while not _reserve(root / new):
                 new = self._free(new, new.suffix)
             _move_reserved(source, root / new)

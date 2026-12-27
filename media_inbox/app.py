@@ -53,6 +53,7 @@ class Services:
         self.queue = JobQueue(
             self.db, config, self.registry, self.context, self.events,
             {"video": video, "audio": video, "images": ImageLoader()},
+            lambda site: bool(self.library.site_settings(site)["nfo"]),
         )  # fmt: skip
         self._stop = threading.Event()
 
@@ -249,6 +250,8 @@ class SiteBody(BaseModel):
 
     folder: str | None = None
     enabled: bool | None = None
+    # Write an .nfo file next to each download.
+    nfo: bool | None = None
 
 
 class TargetBody(BaseModel):
@@ -805,7 +808,7 @@ def add_library_routes(app: FastAPI) -> None:
         site = app.registry.get(site_id)
         if site.id != site_id:
             raise LookupError("This site does not exist.")
-        app.library.change_site(site, body.folder, body.enabled)
+        app.library.change_site(site, **body.model_dump())
 
 
 def add_download_routes(app: FastAPI) -> None:

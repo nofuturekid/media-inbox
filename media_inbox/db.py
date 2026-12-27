@@ -187,6 +187,11 @@ MIGRATIONS = [
     ALTER TABLE jobs ADD COLUMN again INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX jobs_url ON jobs(url);
     """,
+    """
+    ALTER TABLE jobs ADD COLUMN details TEXT NOT NULL DEFAULT '{}';
+    -- Whether to write .nfo files; empty means what the package says.
+    ALTER TABLE site_settings ADD COLUMN nfo INTEGER;
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {

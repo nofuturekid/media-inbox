@@ -1,4 +1,5 @@
 import json
+import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from media_inbox.app import create_app
 from media_inbox.config import Config
 from media_inbox.db import Database
 from media_inbox.loaders import Task
+from media_inbox.nfo import write_nfo
 
 from .conftest import wait_for
 from .test_app import PASSWORD, other
@@ -217,3 +219,42 @@ def test_addresses_of_the_same_page(client: TestClient) -> None:
     assert client.post("/api/jobs", json=body).status_code == 409
     answer = client.post("/api/share", json={"url": "https://clips.example/07"}).json()
     assert answer["known"] == ["video"]
+
+
+def test_nfo_files_only_where_wanted(client: TestClient, config: Config) -> None:
+    root = config.download_dir
+    assert load(client)["files"] == ["videos/Title.mp4"]
+    client.patch("/api/sites/demo/clips", json={"nfo": True})
+    client.patch("/api/sites/demo/photos", json={"nfo": True})
+    job = load(client)
+    assert job["files"] == ["videos/Title (2).mp4", "videos/Title (2).nfo"]
+    movie = ET.parse(root / job["files"][1]).getroot()
+    assert movie.tag == "movie" and movie.findtext("title") == "Title"
+    assert movie.findtext("tag") == "Nature"
+    assert movie.findtext("url") == "https://clips.example/1"
+    # Both files keep the same name when they move.
+    (root / "videos/Best").mkdir()
+    (root / "videos/Best/Title (2).nfo").write_text("mine")
+    best = category(client, "Best")
+    client.patch("/api/jobs/category", json={"jobs": [job["id"]], "category": best})
+    files = client.get("/api/jobs?view=history").json()[0]["files"]
+    assert files == ["videos/Best/Title (2) (2).mp4", "videos/Best/Title (2) (2).nfo"]
+    album = load(client, url="https://photos.example/1", kind="images")
+    assert album["files"][-1] == "special/Title/gallery.nfo"
+    client.delete(f"/api/jobs/{album['id']}?files=true")
+    assert not (root / "special/Title").exists()
+    # Other settings of the site are not affected.
+    settings = {s["id"]: s for s in client.get("/api/sites").json()["sites"]}
+    assert settings["demo/photos"]["folder"] == "special" and settings["demo/photos"]["enabled"]
+
+
+def test_nfo_content(tmp_path: Path) -> None:
+    details = {
+        "date": "2026-01-02", "description": "a < b \x00", "studio": "S",
+        "performers": ["A", "B"], "tags": ["x"], "id": "7",
+    }  # fmt: skip
+    root = ET.parse(write_nfo(tmp_path / "a.nfo", "T", "https://a.example/?a=1&b=2", details))
+    assert root.findtext("premiered") == "2026-01-02"
+    assert root.findtext("plot") == "a < b"
+    assert [name.text for name in root.findall("actor/name")] == ["A", "B"]
+    assert root.findtext("url") == "https://a.example/?a=1&b=2"

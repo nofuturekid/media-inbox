@@ -4,11 +4,13 @@ import json
 import threading
 from pathlib import Path
 
+from ..sites import item_from_ytdlp
 from ..ytdlp import YtDlp, error_message
 from . import Task
 from .options import check_options
 
 _META = "MI-META "
+_FIELDS = "id,title,upload_date,description,channel,uploader,tags,cast"
 _PROGRESS = "MI-PROGRESS "
 _FILE = "MI-FILE "
 
@@ -19,7 +21,7 @@ def build_args(task: Task) -> list[str]:
     args = [
         "--no-playlist", "--playlist-items", "1", "--continue", "--newline", "--no-mtime",
         "--no-simulate", "--progress", "--embed-metadata",
-        "--print", f"before_dl:{_META}%(.{{id,title}})j",
+        "--print", f"before_dl:{_META}%(.{{{_FIELDS}}})j",
         "--print", f"after_move:{_FILE}%(filepath)s",
         "--progress-template",
         f"download:{_PROGRESS}"
@@ -80,7 +82,8 @@ class VideoLoader:
                     if direct:
                         continue  # The site module knows better than a bare media address.
                     data = json.loads(line.removeprefix(_META))
-                    task.report(title=data.get("title") or "", media_id=data.get("id") or "")
+                    item = item_from_ytdlp(data)
+                    task.report(title=item.title, media_id=item.id, details=item.details())
                 elif line.startswith(_FILE):
                     files.append(task.work / line.removeprefix(_FILE))
                 elif line:

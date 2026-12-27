@@ -41,6 +41,10 @@ class Item:
     id: str = ""
     kinds: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
+    date: str = ""  # YYYY-MM-DD
+    description: str = ""
+    studio: str = ""
+    performers: list[str] = field(default_factory=list)
     entries: list[Entry] = field(default_factory=list)
     # Large overviews return one page of entries at a time.
     pages: int = 1
@@ -48,6 +52,11 @@ class Item:
     # A direct address for yt-dlp, if it cannot read the page itself.
     media_url: str = ""
     headers: dict[str, str] = field(default_factory=dict)
+
+    def details(self) -> dict[str, Any]:
+        """Return what is worth keeping about a download."""
+        names = ("id", "tags", "date", "description", "studio", "performers")
+        return {name: value for name in names if (value := getattr(self, name))}
 
     def to_dict(self) -> dict[str, Any]:
         """Return plain data for the API."""
@@ -89,6 +98,8 @@ class Site:
     settings: dict[str, Any] = field(default_factory=dict, compare=False)
     # Target folder instead of the one for the kind.
     folder: str = ""
+    # Write an .nfo file next to each download.
+    nfo: bool = False
 
     def match(self, url: str) -> int:
         """Return how specific this site matches a URL; 0 means not at all."""
@@ -126,14 +137,24 @@ class Site:
 GENERIC = Site("generic", "", (), ("video", "audio"))
 
 
-def read_with_ytdlp(context: Context, url: str) -> Item:
-    """Turn yt-dlp metadata into an Item."""
-    data = context.ytdlp(url)
-    item = Item(
+def item_from_ytdlp(data: dict[str, Any]) -> Item:
+    """Take over the general fields of yt-dlp metadata."""
+    date = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", str(data.get("upload_date") or ""))
+    return Item(
         title=str(data.get("title") or ""),
         id=str(data.get("id") or ""),
         tags=[str(tag) for tag in data.get("tags") or []],
+        date="-".join(date.groups()) if date else "",
+        description=str(data.get("description") or ""),
+        studio=str(data.get("channel") or data.get("uploader") or ""),
+        performers=[str(name) for name in data.get("cast") or []],
     )
+
+
+def read_with_ytdlp(context: Context, url: str) -> Item:
+    """Turn yt-dlp metadata into an Item."""
+    data = context.ytdlp(url)
+    item = item_from_ytdlp(data)
     if data.get("_type") in ("playlist", "multi_video"):
         item.entries = [
             Entry(
@@ -210,6 +231,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
     return Site(
         f"{package_id}/{name}" if package_id != "builtin" else name,
         str(data.get("name", name)), urls, kinds, package_id, module, settings, folder_name,
+        data.get("nfo") is True,
     )  # fmt: skip
 
 

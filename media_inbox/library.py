@@ -201,23 +201,34 @@ class Library:
     # Sites
 
     def site_settings(self, site: Site) -> dict[str, Any]:
-        """Return folder and state of a site for everyone."""
+        """Return the settings of a site for everyone; the package provides the defaults."""
         row = self.db.one("SELECT * FROM site_settings WHERE site_id = ?", site.id)
         return {
             "folder": row["folder"] if row and row["folder"] is not None else site.folder,
             "enabled": bool(row["enabled"]) if row else True,
+            "nfo": bool(row["nfo"]) if row and row["nfo"] is not None else site.nfo,
         }
 
-    def change_site(self, site: Site, folder: str | None, enabled: bool | None) -> None:
-        """Change folder or state of a site. An empty folder means the folder of the kind."""
-        current = self.site_settings(site)
-        self.db.run(
-            "INSERT INTO site_settings VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET "
-            "folder = excluded.folder, enabled = excluded.enabled",
-            site.id,
-            current["folder"] if folder is None else net.clean_folder(folder),
-            current["enabled"] if enabled is None else enabled,
-        )
+    def change_site(
+        self, site: Site, folder: str | None = None, enabled: bool | None = None,
+        nfo: bool | None = None,
+    ) -> None:  # fmt: skip
+        """Change settings of a site; None keeps a value.
+
+        An empty folder means the folder of the kind.
+        """
+        if folder is not None:
+            folder = net.clean_folder(folder)
+        with self.db.transaction():
+            self.db.run(
+                "INSERT INTO site_settings (site_id, enabled) VALUES (?, 1) ON CONFLICT DO NOTHING",
+                site.id,
+            )
+            for name, value in (("folder", folder), ("enabled", enabled), ("nfo", nfo)):
+                if value is not None:
+                    self.db.run(
+                        f"UPDATE site_settings SET {name} = ? WHERE site_id = ?", value, site.id
+                    )
 
     @staticmethod
     def _site_key(site: Site, url: str) -> str:
