@@ -90,7 +90,7 @@ def test_many_performers_are_only_shortened_by_whole_names() -> None:
         "A title"
     )
     # Text without spaces can only be cut between two characters.
-    assert 170 < len(name("東" * 200, []).encode()) <= MAX_BYTES
+    assert 170 < len(name("ü" * 200, []).encode()) <= MAX_BYTES
 
 
 def test_no_info_json_is_requested(tmp_path: Path) -> None:

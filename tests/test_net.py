@@ -29,7 +29,11 @@ def test_file_names() -> None:
         == "RocknRoll Vol. 1 - Live more"
     )
     assert net.safe_name("#One, Two!") == "One Two"
-    assert net.safe_name("Größe 1.5 हिन्दी 東京") == "Größe 1.5 हिन्दी 東京"
+    # Players such as car radios show other scripts as boxes.
+    assert net.safe_name("Größe 1.5 हिन्दी 東京 Москва ٣") == "Größe 1.5"
+    assert net.safe_name("Âme \u2013 Déjà vu, e\u0301te\u0301") == "Âme - Déjà vu été"
+    assert net.safe_name("OUT 组合 - 阿衣莫 - 鼓版 - FULL") == "OUT - FULL"
+    assert net.safe_name("東京 - 夜") == "download"
     assert net.safe_name("..") == "download"
     assert net.safe_name("CON") == "_CON"
     assert len(net.safe_name("ü" * 300).encode()) <= 180

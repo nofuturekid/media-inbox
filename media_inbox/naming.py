@@ -51,7 +51,7 @@ def video_name(title: str, performers: list[str], height: int | None) -> str:
 def shorten(text: str, limit: int) -> str:
     """Cut a text between two words.
 
-    Only text without any space, for example in Chinese, is cut between two characters.
+    Only text without any space is cut between two characters.
     """
     if _size(text) <= limit:
         return text

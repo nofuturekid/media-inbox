@@ -90,20 +90,26 @@ _PLAIN = str.maketrans({char: "-" for char in "\u2010\u2011\u2012\u2013\u2014\u2
 _APOSTROPHES = re.compile("['`\u00b4\u2018\u2019\u201b]")
 
 
+def _is_latin(char: str) -> bool:
+    """Tell whether this is a letter from A to Z, also with an accent, or one such as ß."""
+    return char.isalpha() and unicodedata.name(char, "").startswith("LATIN ")
+
+
 def clean_name(name: str) -> str:
-    """Reduce a title to letters, digits, spaces, dots, hyphens and underscores.
+    """Reduce a title to Latin letters, digits, spaces, dots, hyphens and underscores.
 
     Such names work everywhere: on Windows, SMB shares, car radios and in scripts.
     """
     name = _APOSTROPHES.sub("", name.translate(_PLAIN))
     name = "".join(
-        # Letters include their marks, which some scripts cannot do without.
-        char if char in " -_." or unicodedata.category(char)[0] in "LMN" else " "
+        char if char in " -_.0123456789" or _is_latin(char) else " "
         for char in unicodedata.normalize("NFKC", name)
-        # Variation selectors and the keycap frame belong to emoji.
-        if not "\ufe00" <= char <= "\ufe0f" and char != "\u20e3"
+        # Marks that are not part of a letter by now belong to emoji or other scripts.
+        if unicodedata.category(char)[0] != "M"
     )
     name = re.sub(r"\.{2,}", ".", re.sub(r"\s+", " ", name))
+    # What stood between two hyphens may be gone.
+    name = re.sub(r" -(?: -)+(?= |$)", " -", name)
     # A removed character may leave a lonely space in front of a dot.
     return re.sub(r" +\.(?= |$)", "", name).strip(" .-_")
 

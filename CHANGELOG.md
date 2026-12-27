@@ -7,8 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-27
+
 ### Changed
 
+- File names contain Latin letters, digits and a few characters such as hyphens only. Players such as
+  car radios cannot show other scripts. Existing files keep their names.
 - A click on "2 failed" of a playlist shows exactly these downloads, and "Retry all" repeats them.
 - A playlist has a box above the list that selects everything or nothing. The button "None" did not
   say what it does.
@@ -63,6 +67,7 @@ empty config folder. Files that were downloaded already are not touched.
 - Settings, history, presets and API tokens of version 1 are not read.
 - Bookmarklets; the share menu and the browser extension replace them.
 
-[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/nofuturekid/media-inbox/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/nofuturekid/media-inbox/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/nofuturekid/media-inbox/releases/tag/v2.0.0
