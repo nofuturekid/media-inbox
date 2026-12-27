@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -190,6 +191,29 @@ def test_delete(make: Any, config: Config) -> None:
     with pytest.raises(AlreadyLoaded):
         add(queue, "a")
     add(queue, "c")
+
+
+def test_delete_right_after_finishing(make: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    queue = make()
+    errors: list[Any] = []
+    monkeypatch.setattr(threading, "excepthook", errors.append)
+    changed, deleting = queue._changed, []
+
+    def delete_first(job_id: int) -> Any:
+        if job_id not in queue._runs and queue._row(job_id)["status"] == "done" and not deleting:
+            deleting.append(threading.Thread(target=queue.delete, args=(job_id,)))
+            deleting[0].start()
+            # Long enough for the deletion, if nothing holds it back.
+            deleting[0].join(0.5)
+        return changed(job_id)
+
+    monkeypatch.setattr(queue, "_changed", delete_first)
+    job = add(queue)
+    wait_for(lambda: deleting and not deleting[0].is_alive())
+    wait_for(lambda: job["id"] not in queue._threads)
+    assert errors == []
+    with pytest.raises(LookupError):
+        queue.get(job["id"])
 
 
 def test_order(make: Any, loader: FakeLoader, db: Database) -> None:

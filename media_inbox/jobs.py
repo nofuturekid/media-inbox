@@ -639,7 +639,8 @@ class JobQueue:
                 del self._runs[job_id]
                 del self._threads[job_id]
                 self._wake.notify_all()
-            self._changed(job_id)
+                # Inside the lock: a moment later the user may have deleted the download.
+                self._changed(job_id)
 
     def _load(self, job_id: int, run: _Run) -> None:
         row = self._row(job_id)
