@@ -28,8 +28,8 @@ jobs:
   extension:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
@@ -50,7 +50,7 @@ jobs:
           mv new.json manifest.json
           zip -qr "$RUNNER_TEMP/media-inbox-extension.zip" . -x "store/*"
           echo "Version $version" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: media-inbox-extension
           path: ${{ runner.temp }}/media-inbox-extension.zip
