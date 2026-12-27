@@ -1,3 +1,4 @@
 name = "YouTube Music"
 urls = ["music.youtube.com"]
 kinds = ["audio", "video"]
+single = ['^music\.youtube\.com/watch\?(?!.*\blist=)']

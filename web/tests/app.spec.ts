@@ -131,6 +131,39 @@ test('entries of a list are chosen and stay together', async ({ page }) => {
   expect(await order(page)).toEqual([title(name), 'Part 2', 'Part 12', 'Part 20']);
 });
 
+test('the choice does not wait for a slow site', async ({ page }) => {
+  const name = unique('single-fast');
+  await paste(page, `https://clips.example/${name}`);
+  const dialog = page.getByRole('dialog');
+  const video = dialog.getByRole('button', { name: /^Video/ });
+  await expect(video).toBeEnabled({ timeout: 1000 });
+  await expect(dialog.getByRole('status')).toBeVisible();
+  const before = await video.boundingBox();
+  // The title appears later and does not move the button somebody is about to press.
+  await expect(dialog.getByText(title(name))).toBeVisible();
+  expect(await video.boundingBox()).toEqual(before);
+  await page.keyboard.press('Escape');
+
+  // Nobody has to wait for the title at all.
+  const hasty = unique('single-fast');
+  await paste(page, `https://clips.example/${hasty}`);
+  await dialog.getByRole('button', { name: /^Video/ }).click({ timeout: 1000 });
+  await expect(dialog).toBeHidden();
+  await page.goto('/history');
+  await expect(page.locator('tr', { hasText: title(hasty) })).toBeVisible();
+});
+
+test('a single link can turn out to be a list or broken', async ({ page }) => {
+  await paste(page, `https://clips.example/${unique('single-list')}`);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: /^Video/ })).toBeEnabled({ timeout: 1000 });
+  await expect(dialog.getByText(/10 (of|von) 10/)).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await paste(page, `https://clips.example/${unique('single-broken')}`);
+  await expect(dialog.getByText('This page does not exist.')).toBeVisible();
+});
+
 test('a long list starts empty and is filtered by words', async ({ page }) => {
   const link = `https://clips.example/${unique('long')}`;
   await paste(page, link);

@@ -248,6 +248,8 @@ class InspectBody(LinkBody):
     """A link, and for overviews the page to read."""
 
     page: int = Field(1, ge=1)
+    # Answer without reading if the address alone tells enough; "reading" is true then.
+    quick: bool = False
 
 
 class JobBody(LinkBody):
@@ -966,9 +968,18 @@ def describe(app: Services, current: Session, url: str, site: Site, item: Item) 
         **result, "url": url, "site": site.id, "name": site.name, "known": known[0],
         "suggested_kind": choice["kind"] if choice["kind"] in item.kinds else item.kinds[0],
         "always": bool(choice["always"]),
+        "reading": False,
         "categories": app.library.categories(current.user, site.id),
         "suggested_category": app.library.suggest_category(current.user, site, url, item.tags),
     }  # fmt: skip
+
+
+def describe_unread(
+    app: Services, current: Session, url: str, site: Site, title: str = ""
+) -> dict[str, Any]:
+    """Return what is known about a single item without contacting its site."""
+    item = Item(title=title, kinds=list(site.kinds))
+    return {**describe(app, current, url, site, item), "reading": True}
 
 
 def add_link_routes(app: FastAPI) -> None:
@@ -984,7 +995,15 @@ def add_link_routes(app: FastAPI) -> None:
     def inspect(body: InspectBody, app: App, current: Adding) -> dict[str, Any]:
         """Read title, kinds and entries of a link."""
         url = app.registry.check(body.url, app.config.allow_private_urls)
+        site = app.registry.find(url)
+        if body.quick and site.is_single(url):
+            return describe_unread(app, current, url, site)
         return describe(app, current, url, *read_link(app, url, body.page))
+
+    def read(app: Services, current: Session, url: str, title: str) -> dict[str, Any]:
+        site, item = read_link(app, url)
+        item.title = item.title or title
+        return describe(app, current, url, site, item)
 
     @app.post("/api/share")
     def share(body: ShareBody, app: App, current: Adding) -> dict[str, Any]:
@@ -997,20 +1016,24 @@ def add_link_routes(app: FastAPI) -> None:
         if not app.library.site_settings(site)["enabled"]:
             app.inbox.add(current.user.id, url, body.title)
             return {"action": "inbox", "name": site.name}
-        site, item = read_link(app, url)
-        item.title = item.title or body.title
-        details = describe(app, current, url, site, item)
-        if item.entries:
+        if site.is_single(url):
+            details = describe_unread(app, current, url, site, body.title)
+        else:
+            details = read(app, current, url, body.title)
+        if details["entries"]:
             return {"action": "choose", **details}
-        sure = len(item.kinds) == 1 or (details["always"] and details["suggested_kind"])
+        sure = len(details["kinds"]) == 1 or details["always"]
+        if sure and details["reading"] and any(entry["tags"] for entry in details["categories"]):
+            # The category depends on the tags, and nobody is asked who could correct it.
+            details = read(app, current, url, body.title)
         kind = details["suggested_kind"]
         if not sure or kind in details["known"]:
             return {"action": "ask", **details}
         category = details["suggested_category"]
         plan = app.library.plan(current.user, site, kind, category_id=category)
         job = app.queue.add(
-            current.user.id, url, kind, plan.options, plan.folder, item.title,
-            category_id=category, thumbnail=item.thumbnail,
+            current.user.id, url, kind, plan.options, plan.folder, details["title"],
+            category_id=category, thumbnail=details["thumbnail"],
         )  # fmt: skip
         return {"action": "started", "job": job, "always": details["always"]}
 

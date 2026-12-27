@@ -41,6 +41,7 @@
 
   let details = $state<Details | null>(null);
   let error = $state('');
+  let readError = $state('');
   let busy = $state(false);
 
   let category = $state<number | null>(null);
@@ -76,6 +77,7 @@
     search = '';
     startEmpty = answer.entries.length >= LONG;
     preselect(answer.entries);
+    if (answer.reading) void fill();
   }
 
   function preselect(entries: Entry[]) {
@@ -86,12 +88,29 @@
     for (const entry of on ? selectable : shown) chosen[entry.url] = on;
   }
 
+  /** The choice is already there; title, picture and the rest follow. */
+  async function fill() {
+    const mine = details!;
+    try {
+      const answer = await api<Details>('POST', '/inspect', { url });
+      if (details !== mine) return;
+      // Something that turns out to be a list has its own page to choose from.
+      if (answer.entries.length) return take(answer);
+      if (category === mine.suggested_category) category = answer.suggested_category;
+      details = { ...answer, title: answer.title || mine.title };
+    } catch (problem) {
+      if (details !== mine) return;
+      details = { ...mine, reading: false };
+      readError = fromServer((problem as Error).message);
+    }
+  }
+
   async function read() {
-    error = '';
+    error = readError = '';
     details = null;
     try {
       if (ask || inbox !== undefined) {
-        take(await api<Details>('POST', '/inspect', { url }));
+        take(await api<Details>('POST', '/inspect', { url, quick: true }));
         return;
       }
       const answer = await api<ShareAnswer>('POST', '/share', { url, title });
@@ -251,11 +270,20 @@
   {:else}
     <div class="pv">
       <Thumb src={details.thumbnail} icon={details.kinds[0] ?? 'video'} />
-      <div><b>{details.title || details.url}</b><span class="mut sm">{site}</span></div>
+      <div style="flex:1">
+        {#if details.reading && !details.title}
+          <div class="sk" style="width:80%" role="status" aria-label={T.reading}></div>
+        {:else}<b>{details.title || details.url}</b>{/if}
+        <span class="mut sm">{site}</span>
+        <!-- Here, a late message does not move the buttons. -->
+        {#if readError}<div class="sm" style="color:var(--bad)">{readError}</div>
+        {:else if details.known.length}
+          <div class="sm" style="color:var(--warn)">
+            {T.knownAs(details.known.map((kind) => T[kind]).join(', '))}
+          </div>
+        {/if}
+      </div>
     </div>
-    {#if details.known.length}
-      <div class="note">{T.knownAs(details.known.map((kind) => T[kind]).join(', '))}</div>
-    {/if}
   {/if}
 
   <CategoryPicker categories={details.categories} site={details.site} bind:value={category} />

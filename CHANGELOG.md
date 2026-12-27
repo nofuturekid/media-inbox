@@ -7,14 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-28
+
 ### Added
 
 - Long playlists can be filtered by words; a minus in front of a word hides entries. "Select all" then
   changes only what is shown.
-
 - Conversions have their own limit, "Simultaneous conversions". Downloads go on while finished ones
   are converted.
 - A conversion shows how far it is.
+- Links to single videos on YouTube, YouTube Music, Vimeo, Dailymotion and Twitch can be chosen at
+  once. The title follows a moment later, and nobody has to wait for it. Site packages can do the
+  same with `single`.
 
 ### Changed
 
@@ -83,7 +87,8 @@ empty config folder. Files that were downloaded already are not touched.
 - Settings, history, presets and API tokens of version 1 are not read.
 - Bookmarklets; the share menu and the browser extension replace them.
 
-[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/nofuturekid/media-inbox/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/nofuturekid/media-inbox/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/nofuturekid/media-inbox/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/nofuturekid/media-inbox/releases/tag/v2.0.0

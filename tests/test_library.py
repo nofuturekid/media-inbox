@@ -37,7 +37,7 @@ def client(config: Config, db: Database) -> Iterator[TestClient]:
     package = config.config_dir / "packages/demo"
     for name, kinds, extra in (
         ("photos", '["images"]', 'folder = "special"\n'),
-        ("clips", '["video", "audio"]', ""),
+        ("clips", '["video", "audio"]', "single = ['^clips\\.example/one/']\n"),
     ):
         site = package / "sites" / name
         site.mkdir(parents=True)
@@ -157,6 +157,51 @@ def test_share_asks_once_and_then_always(client: TestClient) -> None:
     client.delete("/api/sites/always/demo/clips")
     third = client.post("/api/share", json={"url": "https://clips.example/3"}).json()
     assert third["action"] == "ask" and third["suggested_kind"] == "audio"
+
+
+def test_single_items_are_not_read_before_asking(client: TestClient) -> None:
+    # Reading this address fails, so an answer proves that nobody tried.
+    link = {"url": "https://clips.example/one/broken", "title": "Shared"}
+    for path, extra in (("share", {}), ("inspect", {"quick": True})):
+        answer = client.post(f"/api/{path}", json={**link, **extra}).json()
+        assert answer["reading"] and answer["kinds"] == ["video", "audio"]
+    assert client.post("/api/inspect", json=link).status_code == 502
+    unknown = {"url": "https://clips.example/broken", "quick": True}
+    assert client.post("/api/inspect", json=unknown).status_code == 502
+
+    loaded = {"url": "https://clips.example/one/3"}
+    load(client, **loaded, kind="audio", always=True)
+    again = client.post("/api/share", json=loaded).json()
+    assert again["action"] == "ask" and again["known"] == ["audio"]
+    good = {"url": "https://clips.example/one/1"}
+    started = client.post("/api/share", json=good).json()
+    assert started["action"] == "started" and started["job"]["title"] == ""
+    assert finished(client, started["job"]["id"])["title"] == "Title"
+    # A category that depends on tags is worth the wait: nobody is asked who could correct it.
+    category(client, "Wild", sites=["demo/clips"], tags=["nature"])
+    started = client.post("/api/share", json={"url": "https://clips.example/one/2"}).json()
+    assert finished(client, started["job"]["id"])["folder"] == "music/Wild"
+
+
+def test_addresses_of_single_items() -> None:
+    registry = SiteRegistry()
+    for address, single in {
+        "https://www.youtube.com/watch?v=abcdefghijk": True,
+        "https://m.youtube.com/watch?v=abcdefghijk&t=5": True,
+        "https://youtu.be/abcdefghijk?si=x": True,
+        "https://www.youtube.com/shorts/abcdefghijk": True,
+        "https://music.youtube.com/watch?v=abcdefghijk&si=x": True,
+        "https://vimeo.com/12345": True,
+        # Lists have to be read, because their entries are chosen.
+        "https://www.youtube.com/watch?v=abcdefghijk&list=PL1": False,
+        "https://youtu.be/abcdefghijk?list=PL1": False,
+        "https://www.youtube.com/playlist?list=PL1": False,
+        "https://www.youtube.com/@channel": False,
+        "https://music.youtube.com/playlist?list=PL1": False,
+        "https://vimeo.com/channels/12345": False,
+        "https://elsewhere.example/watch?v=abcdefghijk": False,
+    }.items():
+        assert registry.find(address).is_single(address) is single, address
 
 
 def test_share_with_one_kind_list_and_disabled_site(client: TestClient) -> None:

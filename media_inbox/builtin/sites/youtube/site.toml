@@ -1,3 +1,7 @@
 name = "YouTube"
 urls = ["youtube.com", "youtu.be"]
 kinds = ["video", "audio"]
+single = [
+    '^(www\.|m\.)?youtube\.com/(watch\?(?!.*\blist=)|shorts/)',
+    '^youtu\.be/[\w-]{11}(\?(?!.*\blist=)|$)',
+]

@@ -23,11 +23,13 @@ from media_inbox.db import Database
 
 PORT = 8797
 SITES = {
-    "clips": ('["video", "audio"]', "detailed_names = true\nnfo = true\n"),
+    "clips": ('["video", "audio"]', "detailed_names = true\nnfo = true\nsingle = ['/single']\n"),
     "tunes": ('["audio"]', ""),
     "photos": ('["images"]', 'folder = "albums"\n'),
 }
 MODULE = """
+import time
+
 from media_inbox.sites import Entry, Item
 
 SOURCE = "http://127.0.0.1:{port}"
@@ -41,6 +43,8 @@ def picture(text):
 def inspect(context, url):
     name = url.rstrip("/").rsplit("/", 1)[-1]
     title = name.replace("-", " ").capitalize()
+    if name.startswith("single"):
+        time.sleep(1.5)
     if "broken" in name:
         raise ValueError("This page does not exist.")
     if "long" in name:

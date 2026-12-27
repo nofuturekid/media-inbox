@@ -150,6 +150,8 @@ export interface Details {
   entries: Entry[];
   pages: number;
   suggested_kind: Kind;
+  /** Title, picture and the rest are not known yet. */
+  reading: boolean;
   always: boolean;
   categories: Category[];
   suggested_category: number | null;

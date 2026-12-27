@@ -105,6 +105,8 @@ class Site:
     detailed_names: bool = False
     # Patterns whose matches are removed from titles, such as the name of the site.
     title_remove: tuple[re.Pattern[str], ...] = ()
+    # Addresses that are surely one item offering all kinds, so nobody has to wait to choose.
+    single: tuple[re.Pattern[str], ...] = ()
 
     def match(self, url: str) -> int:
         """Return how specific this site matches a URL; 0 means not at all."""
@@ -119,6 +121,12 @@ class Site:
                 continue
             best = max(best, len(pattern))
         return best
+
+    def is_single(self, url: str) -> bool:
+        """Tell from the address alone that a link is one item and not a list."""
+        parts = urlsplit(url)
+        address = f"{parts.hostname or ''}{parts.path}" + (f"?{parts.query}" if parts.query else "")
+        return any(pattern.search(address) for pattern in self.single)
 
     def canonical(self, url: str) -> str:
         """Return the one address for a page that can be reached under several."""
@@ -229,6 +237,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
         settings = dict(data.get("settings", {}))
         folder_name = net.clean_folder(str(data.get("folder", "")))
         title_remove = tuple(re.compile(pattern) for pattern in data.get("title_remove", []))
+        single = tuple(re.compile(pattern) for pattern in data.get("single", []))
     except (OSError, ValueError, KeyError, TypeError, re.error) as error:
         raise ValueError(f"{name}/site.toml is not valid: {error}") from error
     if not _ID.fullmatch(name):
@@ -250,6 +259,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
         f"{package_id}/{name}" if package_id != "builtin" else name,
         str(data.get("name", name)), urls, kinds, package_id, module, settings, folder_name,
         data.get("nfo") is True, data.get("detailed_names") is True, title_remove,
+        single,
     )  # fmt: skip
 
 

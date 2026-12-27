@@ -1,3 +1,4 @@
 name = "Twitch"
 urls = ["twitch.tv"]
 kinds = ["video", "audio"]
+single = ['^(www\.|m\.)?twitch\.tv/videos/\d+']
