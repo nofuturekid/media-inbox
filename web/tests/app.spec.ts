@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /** Every test runs on a wide screen in English and on a phone in German. */
 const say = (page: Page, english: string, german: string) =>
@@ -44,6 +44,12 @@ const addList = (page: Page, name: string, parts: number, speed = 'part') =>
       title: `Part ${i + 1}`,
     })),
   });
+
+async function fillPassword(within: Locator, password: string, repeated = password) {
+  const fields = within.locator('input[autocomplete="new-password"]');
+  await fields.first().fill(password);
+  await fields.last().fill(repeated);
+}
 
 const addVideo = (page: Page, name: string) =>
   api(page, 'POST', '/jobs', {
@@ -227,6 +233,26 @@ test('presets, sites and language can be changed', async ({ page }) => {
   await choose(page, name, 'Delete', 'Löschen');
   await expect(page.locator('tr', { hasText: name })).toBeHidden();
 
+  // A bitrate is only offered for formats that have one.
+  await page.getByRole('button', { name: say(page, 'New preset', 'Neues Preset') }).click();
+  const car = unique('Car');
+  await dialog.getByLabel('Name').fill(car);
+  await dialog.locator('select').first().selectOption('audio');
+  await dialog.getByLabel('Bitrate').selectOption('320');
+  await dialog.getByLabel('Format').selectOption('flac');
+  await expect(dialog.getByLabel('Bitrate')).toBeHidden();
+  await dialog.getByLabel('Format').selectOption('mp3');
+  await expect(dialog.getByLabel('Bitrate')).toHaveValue('320');
+  await dialog.getByLabel(say(page, 'Subfolder', 'Unterordner')).fill('Car');
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(page.locator('tr', { hasText: car })).toContainText('320 kbit/s');
+  await expect(page.locator('tr', { hasText: car })).toContainText('· Car');
+  await choose(page, car, 'Edit', 'Bearbeiten');
+  await dialog.getByLabel('Format').selectOption('flac');
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(page.locator('tr', { hasText: car })).toContainText('FLAC');
+  await choose(page, car, 'Delete', 'Löschen');
+
   await page.goto('/settings/sites');
   await choose(page, 'Photos', 'Customize', 'Anpassen');
   await dialog.getByLabel(say(page, 'Folder', 'Ordner')).fill('../outside');
@@ -255,7 +281,7 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('password');
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('admin');
-  await dialog.getByLabel(say(page, 'Password', 'Passwort')).fill('correct horse');
+  await fillPassword(dialog, 'correct horse');
   await dialog.getByRole('button', { name: say(page, 'Turn on', 'einschalten') }).click();
   await expect(dialog).toBeHidden();
 
@@ -273,6 +299,32 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await expect(dialog).toBeHidden();
   await page.goto('/settings/users');
   await expect(page.locator('tr', { hasText: 'Sam Example' })).toContainText('sam@mail.example');
+
+  // Usernames are unique, and a new password is entered twice.
+  await page.getByRole('button', { name: say(page, 'New user', 'Neuer Benutzer') }).click();
+  const save = dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') });
+  const username = dialog.getByLabel(say(page, 'Username', 'Benutzername')).first();
+  const taken = say(page, 'already taken', 'schon vergeben');
+  await username.fill('SAM@mail.example');
+  await expect(dialog).toContainText(taken);
+  await fillPassword(dialog, 'battery staple');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText(taken);
+  const kim = unique('kim');
+  await username.fill(kim);
+  await expect(dialog.locator('.f').first()).not.toContainText(taken);
+  await fillPassword(dialog, 'battery staple', 'battery stable');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText(say(page, 'not the same', 'nicht überein'));
+  await expect(dialog.locator('input[type=password]')).toHaveCount(2);
+  await dialog
+    .getByRole('button', { name: say(page, 'Show', 'Anzeigen') })
+    .first()
+    .click();
+  await expect(dialog.locator('input[type=password]')).toHaveCount(0);
+  await fillPassword(dialog, 'battery staple');
+  await save.click();
+  await expect(page.locator('tr', { hasText: kim })).toBeVisible();
 
   await page.goto('/settings/devices');
   const pairing = page.waitForResponse('**/api/pairings');
@@ -298,7 +350,7 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await phone.reload();
   await expect(phone.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await phone.getByLabel('Username').fill('sam@mail.example');
-  await phone.getByLabel('Password').fill('wrong');
+  await phone.locator('input[type=password]').fill('wrong');
   await phone.getByRole('button', { name: 'Sign in' }).click();
   await expect(phone.getByRole('alert')).toHaveText('Username or password is wrong.');
   await context.close();
@@ -313,7 +365,7 @@ test('signing in with an external provider', async ({ page, browser }) => {
   await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('password');
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('admin');
-  await dialog.getByLabel(say(page, 'Password', 'Passwort')).fill('correct horse');
+  await fillPassword(dialog, 'correct horse');
   await dialog.getByRole('button', { name: say(page, 'Turn on', 'einschalten') }).click();
   await page.getByRole('button', { name: say(page, 'Set up', 'Einrichten') }).click();
   await dialog.getByLabel(say(page, 'Address', 'Adresse')).fill('http://127.0.0.1:8796/provider');
@@ -378,4 +430,42 @@ test('no page is wider than the screen', async ({ page }) => {
       path,
     ).toBeLessThan(2);
   }
+});
+
+/** The labels of all selects that show nothing, although one of their options is stored. */
+const emptySelects = (page: Page) =>
+  page
+    .locator('select')
+    .evaluateAll((all) =>
+      (all as HTMLSelectElement[])
+        .filter((select) => select.selectedIndex < 0)
+        .map((select) => select.ariaLabel ?? select.closest('label')?.textContent),
+    );
+
+test('every select shows what is stored', async ({ page }) => {
+  await addVideo(page, unique('waiting'));
+  await page.goto('/settings/general');
+  const parallel = page.getByLabel(say(page, 'Simultaneous downloads', 'Gleichzeitige Downloads'));
+  await expect(parallel).toHaveValue('3');
+  await expect(parallel.locator('option:checked')).toHaveText('3');
+  await parallel.selectOption('7');
+  await expect.poll(async () => (await api(page, 'GET', '/settings')).parallel).toBe(7);
+  await page.reload();
+  await expect(parallel).toHaveValue('7');
+
+  for (const path of ['/downloads', '/history', '/settings/general', '/settings/updates']) {
+    await page.goto(path);
+    await expect(page.locator('select').first()).toBeAttached();
+    expect(await emptySelects(page), path).toEqual([]);
+  }
+  const dialog = page.getByRole('dialog');
+  await page.goto('/settings/presets');
+  await page.getByRole('button', { name: say(page, 'New preset', 'Neues Preset') }).click();
+  for (const kind of ['video', 'audio', 'images']) {
+    await dialog.locator('select').first().selectOption(kind);
+    expect(await emptySelects(page), kind).toEqual([]);
+  }
+  await page.goto(`/share?url=https://clips.example/${unique('options')}`);
+  await page.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
+  expect(await emptySelects(page), 'share').toEqual([]);
 });

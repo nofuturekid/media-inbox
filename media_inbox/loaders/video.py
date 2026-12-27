@@ -7,12 +7,18 @@ from pathlib import Path
 from ..sites import item_from_ytdlp
 from ..ytdlp import YtDlp, error_message
 from . import Task
+from .bitrate import convert, finished_file
 from .options import check_options
 
 _META = "MI-META "
 _FIELDS = "id,title,upload_date,description,channel,uploader,tags,cast,thumbnail"
 _PROGRESS = "MI-PROGRESS "
 _FILE = "MI-FILE "
+
+
+def fixed_bitrate(options: dict[str, str]) -> bool:
+    """Whether the audio has to be converted to a certain bitrate."""
+    return options.get("bitrate", "best") != "best"
 
 
 def build_args(task: Task) -> list[str]:
@@ -31,7 +37,8 @@ def build_args(task: Task) -> list[str]:
     ]  # fmt: skip
     if task.kind == "audio":
         args += ["--format", "ba/b", "--extract-audio", "--audio-quality", "0"]
-        if options["format"] != "best":
+        # With a fixed bitrate, the audio is only extracted here and converted afterwards.
+        if options["format"] != "best" and not fixed_bitrate(options):
             args += ["--audio-format", options["format"]]
     else:
         height, container = options["height"], options["container"]
@@ -58,6 +65,16 @@ class VideoLoader:
     def load(self, task: Task) -> list[Path]:
         """Download into the work folder and return the finished files."""
         task.check_stop()
+        options = check_options(task.kind, task.options)
+        if not fixed_bitrate(options):
+            return self._download(task)
+        # The app may have been stopped right after the conversion.
+        finished = finished_file(task.work, options["format"])
+        if finished.is_file():
+            return [finished]
+        return [convert(task, self._download(task)[0], options["format"], options["bitrate"])]
+
+    def _download(self, task: Task) -> list[Path]:
         process = self.ytdlp.start(build_args(task), task.work)
         done = threading.Event()
 

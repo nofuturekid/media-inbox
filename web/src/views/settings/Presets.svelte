@@ -30,11 +30,11 @@
       const run = () => change('POST', `/presets/${preset.id}/default`);
       items.push({ label: T.makeDefault, icon: 'ok', run });
     }
-    const { name, kind, options } = preset;
+    const { name, kind, options, subfolder } = preset;
     items.push({
       label: T.makeCopy,
       icon: 'copy',
-      run: () => (editing = { name, kind, options }),
+      run: () => (editing = { name, kind, options, subfolder }),
     });
     if (mine) {
       const run = () => change('DELETE', `/presets/${preset.id}`);
@@ -58,7 +58,11 @@
   {menu}
 >
   {#snippet main(row)}
-    <Item title={row.name} icon={row.kind} note={describeOptions(row.options)} />
+    <Item
+      title={row.name}
+      icon={row.kind}
+      note={[describeOptions(row.options), row.subfolder].filter(Boolean).join(' · ')}
+    />
   {/snippet}
   {#snippet cell(row, key)}
     {#if key === 'scope'}

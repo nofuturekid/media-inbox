@@ -111,7 +111,8 @@
     if (!details) return;
     busy = true;
     error = '';
-    const common = { kind, preset, category, subfolder, inbox };
+    // An empty field leaves the folder to the preset.
+    const common = { kind, preset, category, subfolder: subfolder.trim() || null, inbox };
     try {
       if (!entries.length) {
         const again = details.known.length > 0;
@@ -138,10 +139,16 @@
   }
 
   const presets = $derived(app.presets.filter((preset) => details?.kinds.includes(preset.kind)));
-  const presetFor = (kind: Kind) => {
-    const own = presets.find((entry) => entry.id === preset && entry.kind === kind);
-    return (own ?? presets.find((entry) => entry.kind === kind && entry.default))?.name ?? '';
-  };
+  const presetFor = (kind: Kind) =>
+    presets.find((entry) => entry.id === preset && entry.kind === kind) ??
+    presets.find((entry) => entry.kind === kind && entry.default);
+  /** What happens if the field for the folder stays empty. */
+  const presetFolder = $derived(
+    (
+      presets.find((entry) => entry.id === preset) ??
+      (details?.kinds.length === 1 ? presetFor(details.kinds[0]!) : undefined)
+    )?.subfolder,
+  );
 </script>
 
 {#if error}
@@ -218,7 +225,7 @@
           onclick={() => load(kind)}
         >
           <Icon name={kind} />{T[kind]}
-          <small>{entries.length ? T.itemCount(selected.length) : presetFor(kind)}</small>
+          <small>{entries.length ? T.itemCount(selected.length) : presetFor(kind)?.name}</small>
         </button>
       {/each}
     </div>
@@ -236,7 +243,7 @@
         </select>
       </Field>
       <Field label={T.extraFolder}>
-        <input class="in" placeholder={T.optional} bind:value={subfolder} />
+        <input class="in" placeholder={presetFolder || T.optional} bind:value={subfolder} />
       </Field>
     </div>
   {:else}

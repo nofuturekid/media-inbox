@@ -4,6 +4,8 @@ A preset defines how (format and quality), a category defines where (subfolder).
 for everyone or for one user. The target of a download is built like this:
 
     <own folder of the user>/<folder of the site or kind>/<category>/<subfolder>
+
+The subfolder comes from the preset, unless one is entered for the download itself.
 """
 
 import json
@@ -15,7 +17,7 @@ from urllib.parse import urlsplit
 
 from . import net
 from .db import Database
-from .loaders.options import check_options
+from .loaders.options import check_options, merge_options
 from .sites import KINDS, Site, SiteRegistry
 from .users import User
 
@@ -90,37 +92,39 @@ class Library:
             {
                 "id": row["id"], "name": row["name"], "kind": row["kind"],
                 "options": json.loads(row["options"]), "shared": row["user_id"] is None,
-                "default": row["id"] in defaults,
+                "default": row["id"] in defaults, "subfolder": row["subfolder"],
             }
             for row in self._visible("presets", user)
         ]  # fmt: skip
 
     def save_preset(
         self, user: User, name: str, kind: str, options: dict[str, str], shared: bool,
-        preset_id: int | None = None,
+        subfolder: str = "", preset_id: int | None = None,
     ) -> int:  # fmt: skip
         """Create or change a preset and return its id."""
         if kind not in KINDS:
             raise ValueError("Please choose video, audio or images.")
         name, options = _name(name), check_options(kind, options)
+        subfolder = net.clean_folder(subfolder)
         owner = self._owner(user, shared)
         if preset_id is None:
-            return self._insert_preset(owner, name, kind, options)
+            return self._insert_preset(owner, name, kind, options, subfolder)
         row = self._row("presets", preset_id, user, change=True)
         if row["kind"] != kind:
             raise ValueError("The kind of a preset cannot be changed.")
         self.db.run(
-            "UPDATE presets SET user_id = ?, name = ?, options = ? WHERE id = ?",
-            owner, name, json.dumps(options), preset_id,
+            "UPDATE presets SET user_id = ?, name = ?, options = ?, subfolder = ? WHERE id = ?",
+            owner, name, json.dumps(options), subfolder, preset_id,
         )  # fmt: skip
         return preset_id
 
     def _insert_preset(
-        self, owner: int | None, name: str, kind: str, options: dict[str, str]
-    ) -> int:
+        self, owner: int | None, name: str, kind: str, options: dict[str, str],
+        subfolder: str = "",
+    ) -> int:  # fmt: skip
         return self.db.insert(
-            "INSERT INTO presets (user_id, name, kind, options) VALUES (?, ?, ?, ?)",
-            owner, name, kind, json.dumps(options),
+            "INSERT INTO presets (user_id, name, kind, options, subfolder) VALUES (?, ?, ?, ?, ?)",
+            owner, name, kind, json.dumps(options), subfolder,
         )  # fmt: skip
 
     def set_default(self, user: User, preset_id: int) -> None:
@@ -291,11 +295,14 @@ class Library:
     def plan(
         self, user: User, site: Site, kind: str, preset_id: int | None = None,
         options: dict[str, str] | None = None, category_id: int | None = None,
-        subfolder: str = "",
+        subfolder: str | None = None,
     ) -> Plan:  # fmt: skip
-        """Combine preset, category and folders."""
+        """Combine preset, category and folders. Without a subfolder, the preset decides."""
         preset = self._default_preset(user, kind, preset_id)
-        combined = {**(json.loads(preset["options"]) if preset else {}), **(options or {})}
+        stored = json.loads(preset["options"]) if preset else {}
+        combined = merge_options(kind, stored, options or {})
+        if subfolder is None:
+            subfolder = preset["subfolder"] if preset else ""
         subfolder = net.clean_folder(subfolder)
         return Plan(
             check_options(kind, combined), self.folder(user, site, kind, category_id, subfolder),

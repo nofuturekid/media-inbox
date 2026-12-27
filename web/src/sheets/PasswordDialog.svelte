@@ -1,8 +1,8 @@
 <!-- Sensitive changes ask again who is there. -->
 <script lang="ts">
   import Dialog from '../components/Dialog.svelte';
-  import Field from '../components/Field.svelte';
   import Icon from '../components/Icon.svelte';
+  import PasswordField from '../components/PasswordField.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { fromServer, T } from '../lib/i18n.svelte';
@@ -39,9 +39,7 @@
 <Dialog title={T.confirmTitle} {error} onclose={() => ondone(false)} onsubmit={confirm}>
   {#if me.user.has_password}
     <p class="mut" style="margin-bottom:14px">{T.confirmText}</p>
-    <Field label={T.password}>
-      <input class="in" type="password" autocomplete="current-password" bind:value={password} />
-    </Field>
+    <PasswordField bind:value={password} />
   {/if}
   {#if me.oidc && me.linked}
     <button class="b w" type="button" onclick={confirmAtProvider}>

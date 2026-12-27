@@ -24,7 +24,10 @@
 </script>
 
 <Dialog title={T.changeUsername} {error} {onclose} onsubmit={save}>
-  <Field label={T.username} help={T.usernameHelp}>
+  <Field
+    label={T.username}
+    help={app.isTaken(username, app.me!.user.id) ? T.usernameTaken : T.usernameHelp}
+  >
     <input class="in" autocomplete="username" autocapitalize="none" bind:value={username} />
   </Field>
   {#snippet footer()}

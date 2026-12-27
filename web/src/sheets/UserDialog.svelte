@@ -1,6 +1,7 @@
 <script lang="ts">
   import Dialog from '../components/Dialog.svelte';
   import Field from '../components/Field.svelte';
+  import NewPassword from '../components/NewPassword.svelte';
   import Row from '../components/Row.svelte';
   import { api, type User } from '../lib/api';
   import { app } from '../lib/app.svelte';
@@ -15,8 +16,10 @@
   let password = $state('');
   const managed = $derived(user.admin_managed ?? false);
   let error = $state('');
+  let problem = $state('');
 
   async function save() {
+    if (problem) return (error = problem);
     try {
       if (user.id) {
         const body = {
@@ -37,7 +40,10 @@
 </script>
 
 <Dialog title={user.id ? T.editUser : T.newUser} {error} {onclose} onsubmit={save}>
-  <Field label={T.username} help={T.usernameHelp}>
+  <Field
+    label={T.username}
+    help={app.isTaken(username, user.id) ? T.usernameTaken : T.usernameHelp}
+  >
     <input class="in" autocomplete="off" autocapitalize="none" bind:value={username} />
   </Field>
   <Field label={T.displayName} help={T.displayNameHelp}>
@@ -49,9 +55,7 @@
       bind:value={display_name}
     />
   </Field>
-  <Field label={T.password} help={user.id ? T.leaveEmpty : T.passwordHelp}>
-    <input class="in" type="password" autocomplete="new-password" bind:value={password} />
-  </Field>
+  <NewPassword help={user.id ? T.leaveEmpty : T.passwordHelp} bind:value={password} bind:problem />
   <Row
     title={T.administrator}
     text={managed ? T.adminByProvider(app.me?.oidc ?? '') : T.administratorHelp}

@@ -25,7 +25,7 @@ from .inbox import Inbox
 from .jobs import ACTIVE, FINISHED, AlreadyLoaded, JobQueue
 from .library import Library, Plan
 from .loaders.images import ImageLoader
-from .loaders.options import OPTIONS
+from .loaders.options import ONLY_FOR, OPTIONS
 from .loaders.video import VideoLoader
 from .oidc import Identity, Oidc, OidcConfig, OidcError, Pending, safe_target
 from .packages import PackageManager, check_source_url
@@ -257,7 +257,8 @@ class JobBody(LinkBody):
     preset: int | None = None
     options: dict[str, str] = {}
     category: int | None = None
-    subfolder: str = ""
+    # None means the one of the preset, an empty text means none.
+    subfolder: str | None = None
     title: str = ""
     # Shown until the download has read the page itself.
     thumbnail: str = Field("", max_length=4000)
@@ -280,6 +281,7 @@ class PresetBody(BaseModel):
     name: str
     kind: Kind
     options: dict[str, str] = {}
+    subfolder: str = ""
     shared: bool = False
 
 
@@ -1031,7 +1033,11 @@ def add_library_routes(app: FastAPI) -> None:
     @app.get("/api/presets")
     def presets(app: App, current: Full) -> dict[str, Any]:
         """Return the presets and the options a preset can have."""
-        return {"presets": app.library.presets(current.user), "options": OPTIONS}
+        return {
+            "presets": app.library.presets(current.user),
+            "options": OPTIONS,
+            "only_for": ONLY_FOR,
+        }
 
     @app.post("/api/presets", status_code=201)
     def add_preset(body: PresetBody, app: App, current: Full) -> dict[str, int]:

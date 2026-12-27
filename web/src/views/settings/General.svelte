@@ -173,7 +173,9 @@
         value={String(settings.parallel)}
         onchange={(event) => save({ parallel: Number(event.currentTarget.value) })}
       >
-        {#each { length: 10 } as _, index (index)}<option>{index + 1}</option>{/each}
+        {#each { length: 10 } as _, index (index)}<option value={String(index + 1)}>
+            {index + 1}
+          </option>{/each}
       </select>
     </Row>
     {#each kinds as kind (kind)}

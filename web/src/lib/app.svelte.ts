@@ -36,6 +36,8 @@ class App {
   categories = $state<Category[]>([]);
   presets = $state<Preset[]>([]);
   presetOptions = $state<Record<string, Record<string, string[]>>>({});
+  /** Options that need certain values of another one: kind, option, [other, values]. */
+  onlyFor = $state<Record<string, Record<string, [string, string[]]>>>({});
   sites = $state<Site[]>([]);
   always = $state<Always[]>([]);
 
@@ -56,6 +58,12 @@ class App {
 
   get several(): boolean {
     return this.users.length > 1;
+  }
+
+  /** Whether somebody else has this username. The server decides; this only warns early. */
+  isTaken(username: string, ownId?: number): boolean {
+    const same = (name: string) => name.trim().normalize('NFKC').toLowerCase();
+    return this.users.some((user) => user.id !== ownId && same(user.username) === same(username));
   }
 
   get isAdmin(): boolean {
@@ -165,7 +173,10 @@ class App {
       api<User[]>('GET', '/users'),
       api<Settings>('GET', '/settings'),
       api<Category[]>('GET', '/categories'),
-      api<{ presets: Preset[]; options: App['presetOptions'] }>('GET', '/presets'),
+      api<{ presets: Preset[]; options: App['presetOptions']; only_for: App['onlyFor'] }>(
+        'GET',
+        '/presets',
+      ),
       api<{ sites: Site[]; always: Always[] }>('GET', '/sites'),
     ]);
     this.users = users;
@@ -173,6 +184,7 @@ class App {
     this.categories = categories;
     this.presets = presets.presets;
     this.presetOptions = presets.options;
+    this.onlyFor = presets.only_for;
     this.sites = sites.sites;
     this.always = sites.always;
   }

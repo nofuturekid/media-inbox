@@ -225,6 +225,10 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     -- Why the last look for updates failed; empty after a successful one.
     ALTER TABLE packages ADD COLUMN check_error TEXT NOT NULL DEFAULT '';
     """,
+    """
+    -- Added to the target folder of downloads with this preset.
+    ALTER TABLE presets ADD COLUMN subfolder TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {

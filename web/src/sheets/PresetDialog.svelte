@@ -13,10 +13,18 @@
     name: preset.name ?? '',
     kind: preset.kind ?? ('video' as Kind),
     options: { ...preset.options } as Record<string, string>,
+    subfolder: preset.subfolder ?? '',
     shared: preset.shared ?? false,
   });
   let error = $state('');
-  const available = $derived(Object.entries(app.presetOptions[draft.kind] ?? {}));
+  const every = $derived(app.presetOptions[draft.kind] ?? {});
+  /** Without the options that make no sense with the others, such as a bitrate for flac. */
+  const available = $derived(
+    Object.entries(every).filter(([name]) => {
+      const [other, values] = app.onlyFor[draft.kind]?.[name] ?? [];
+      return !other || values!.includes(draft.options[other] ?? every[other]![0]!);
+    }),
+  );
 
   async function save() {
     const options = Object.fromEntries(
@@ -43,7 +51,7 @@
     </select>
   </Field>
   {#each available as [name, values] (draft.kind + name)}
-    <Field label={optionLabel(name)}>
+    <Field label={optionLabel(name)} help={name === 'bitrate' ? T.bitrateHelp : ''}>
       <select
         class="in"
         value={draft.options[name] ?? values[0]}
@@ -53,6 +61,9 @@
       </select>
     </Field>
   {/each}
+  <Field label={T.presetFolder} help={T.presetFolderHelp}>
+    <input class="in" placeholder={T.optional} bind:value={draft.subfolder} />
+  </Field>
   {#if app.isAdmin && app.several}
     <label class="chk">
       <input type="checkbox" bind:checked={draft.shared} />{T.shareWithAll}

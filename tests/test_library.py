@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from pathlib import Path
@@ -9,9 +10,12 @@ from fastapi.testclient import TestClient
 
 from media_inbox.app import create_app
 from media_inbox.config import Config
-from media_inbox.db import Database
+from media_inbox.db import MIGRATIONS, Database
+from media_inbox.library import Library
 from media_inbox.loaders import Task
 from media_inbox.nfo import write_nfo
+from media_inbox.sites import SiteRegistry
+from media_inbox.users import Users
 
 from .conftest import wait_for
 from .test_app import PASSWORD, other
@@ -268,3 +272,92 @@ def test_nfo_content(tmp_path: Path) -> None:
     assert root.findtext("plot") == "a < b"
     assert [name.text for name in root.findall("actor/name")] == ["A", "B"]
     assert root.findtext("url") == "https://a.example/?a=1&b=2"
+
+
+def test_bitrate_only_where_it_makes_sense(client: TestClient) -> None:
+    answer = client.get("/api/presets").json()
+    assert answer["options"]["audio"]["bitrate"][0] == "best"
+    assert answer["only_for"]["audio"]["bitrate"] == ["format", ["mp3", "m4a", "opus"]]
+    good = {"name": "Car", "kind": "audio", "options": {"format": "mp3", "bitrate": "320"}}
+    car = client.post("/api/presets", json=good).json()["id"]
+    for options in (
+        {"format": "flac", "bitrate": "320"}, {"format": "best", "bitrate": "128"},
+        {"format": "flac", "bitrate": "best"}, {"format": "mp3", "bitrate": "999"},
+        {"format": "mp3", "bitrate": "320k -f x"},
+    ):  # fmt: skip
+        assert client.post("/api/presets", json={**good, "options": options}).status_code == 400
+        job = {"url": "https://clips.example/x", "kind": "audio", "options": options}
+        assert client.post("/api/jobs", json=job).status_code == 400
+    video = {"url": "https://clips.example/x", "kind": "video", "options": {"bitrate": "320"}}
+    assert client.post("/api/jobs", json=video).status_code == 400
+    assert load(client, kind="audio", preset=car)["options"] == good["options"]
+    assert load(client, kind="audio")["options"] == {"format": "mp3", "bitrate": "best"}
+    # The bitrate of a preset does not follow into another format.
+    flac = load(client, kind="audio", preset=car, options={"format": "flac"})
+    assert flac["options"] == {"format": "flac"}
+    # Loading an old download again keeps what it was.
+    client.post(f"/api/presets/{car}/default")
+    again = load(client, kind="audio", options={"format": "mp3"}, subfolder="")
+    assert again["options"]["bitrate"] == "best"
+
+
+def test_subfolder_of_a_preset(client: TestClient) -> None:
+    body = {"name": "Car", "kind": "audio", "options": {}, "subfolder": " Car / 2026 "}
+    car = client.post("/api/presets", json=body).json()["id"]
+    listed = {p["id"]: p["subfolder"] for p in client.get("/api/presets").json()["presets"]}
+    assert listed.pop(car) == "Car/2026" and set(listed.values()) == {""}
+    assert load(client, kind="audio")["folder"] == "music"
+    assert load(client, kind="audio", preset=car)["folder"] == "music/Car/2026"
+    rock = category(client, "Rock")
+    job = load(client, kind="audio", preset=car, category=rock)
+    assert job["folder"] == "music/Rock/Car/2026"
+    # It stays when the category changes later.
+    client.patch("/api/jobs/category", json={"jobs": [job["id"]], "category": None})
+    queue = client.app.state.services.queue  # type: ignore[attr-defined]
+    assert queue.get(job["id"])["files"][0].startswith("music/Car/2026/Title")
+    # An own folder replaces it, and an empty one means none.
+    assert load(client, kind="audio", preset=car, subfolder="Mine")["folder"] == "music/Mine"
+    assert load(client, kind="audio", preset=car, subfolder="")["folder"] == "music"
+    # It applies as well when nobody is asked.
+    client.post(f"/api/presets/{car}/default")
+    client.patch("/api/me", json={"folder": "sam"})
+    load(client, url="https://clips.example/7", kind="audio", always=True)
+    started = client.post("/api/share", json={"url": "https://clips.example/8"}).json()
+    assert started["job"]["folder"] == "sam/music/Car/2026"
+    for bad in ("../x", "/etc", "a/../../b", "C:\\x", ".hidden"):
+        answer = client.post("/api/presets", json={**body, "subfolder": bad})
+        assert answer.status_code == 400, bad
+        assert client.put(f"/api/presets/{car}", json={**body, "subfolder": bad}).status_code == 400
+    client.put(f"/api/presets/{car}", json={**body, "subfolder": ""})
+    assert load(client, kind="audio", preset=car)["folder"] == "sam/music"
+
+
+def test_presets_from_before_bitrate_and_subfolder(config: Config, tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    before = next(
+        i for i, step in enumerate(MIGRATIONS) if isinstance(step, str) and "subfolder TEXT" in step
+        and "TABLE presets" in step and "CREATE" not in step
+    )  # fmt: skip
+    for step in MIGRATIONS[:before]:
+        if isinstance(step, str):
+            connection.executescript(step)
+        else:
+            step(connection)
+    connection.execute("INSERT INTO settings VALUES ('presets_created', 'true')")
+    connection.execute("INSERT INTO users (username, is_admin, created_at) VALUES ('a', 1, 1)")
+    connection.execute(
+        "INSERT INTO presets (name, kind, options) VALUES ('Old', 'audio', ?)",
+        ('{"format": "mp3"}',),
+    )
+    connection.execute(f"PRAGMA user_version = {before}")
+    connection.commit()
+    connection.close()
+    database = Database(path)
+    registry = SiteRegistry()
+    library, user = Library(database, registry), Users(database).main()
+    plan = library.plan(user, registry.find("https://a.example/"), "audio")
+    assert plan.options == {"format": "mp3", "bitrate": "best"} and plan.folder == "music"
+    assert library.presets(user)[0]["options"] == {"format": "mp3"}
+    database.close()

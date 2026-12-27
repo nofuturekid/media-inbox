@@ -44,6 +44,11 @@ Texts are in `src/lib/en.ts` and `de.ts`; the compiler reports missing translati
 A download is fetched into `<downloads>/.media-inbox/<id>`. When it is complete, the planned
 moves are stored before the first file is moved, so a crash at any point can be completed.
 
+## Database
+
+Installations are in use, so every change must work with their data: append a new step to
+`MIGRATIONS` in `db.py`, never edit an existing one, and never require a fresh database.
+
 ## Container
 
 The [Unraid template](https://github.com/nofuturekid/unraid-templates) and existing installations

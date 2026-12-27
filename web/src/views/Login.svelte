@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../components/Icon.svelte';
   import Field from '../components/Field.svelte';
+  import PasswordField from '../components/PasswordField.svelte';
   import { api, type Me } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { deviceName } from '../lib/device';
@@ -41,9 +42,7 @@
   <Field label={T.username}>
     <input class="in" autocomplete="username" autocapitalize="none" bind:value={username} />
   </Field>
-  <Field label={T.password}>
-    <input class="in" type="password" autocomplete="current-password" bind:value={password} />
-  </Field>
+  <PasswordField bind:value={password} />
   <button class="b p w">{T.signIn}</button>
   {#await login then { oidc }}
     {#if oidc}

@@ -33,6 +33,7 @@ class Media(ThreadingHTTPServer):
     video = b""
     slow = False
     ranges: list[int]
+    files: dict[str, bytes]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -43,11 +44,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         image = self.path.endswith(".png")
-        body = PNG if image else self.server.video
+        body = PNG if image else self.server.files.get(self.path, self.server.video)
         found = re.match(r"bytes=(\d+)-", self.headers.get("Range", ""))
         start = int(found[1]) if found else 0
         self.send_response(206 if found else 200)
-        self.send_header("Content-Type", "image/png" if image else "video/mp4")
+        kind = "audio/mpeg" if self.path.endswith(".mp3") else "video/mp4"
+        self.send_header("Content-Type", "image/png" if image else kind)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(len(body) - start))
         if found:
@@ -78,7 +80,7 @@ def media(tmp_path: Path) -> Iterator[Media]:
         check=True,
     )  # fmt: skip
     server = Media(("127.0.0.1", 0), Handler)
-    server.video, server.ranges = path.read_bytes(), []
+    server.video, server.ranges, server.files = path.read_bytes(), [], {}
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
     server.shutdown()
@@ -163,6 +165,82 @@ def test_audio(app: App, media: Media) -> None:
     app.call("POST", "/api/jobs", {"url": url, "kind": "audio"})
     job = wait_for(lambda: app.job("history"), 40)
     assert job["files"] == ["music/clip.mp3"], job
+
+
+def mp3_bitrates(data: bytes) -> list[int]:
+    """Read the bitrate of every single frame, the way a simple player does."""
+    tables = {
+        3: (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),  # MPEG 1
+        2: (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),  # MPEG 2
+    }
+    rates = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000)}
+    position = 0
+    if data[:3] == b"ID3":
+        size = data[6:10]
+        position = 10 + (size[0] << 21 | size[1] << 14 | size[2] << 7 | size[3])
+    result = []
+    while position + 4 <= len(data) and data[position : position + 3] != b"TAG":
+        head = data[position : position + 4]
+        assert head[0] == 0xFF and head[1] & 0xE6 == 0xE2, "not at the start of a frame"
+        version, padding = head[1] >> 3 & 3, head[2] >> 1 & 1
+        bitrate = tables[version][(head[2] >> 4) - 1]
+        rate = rates[version][head[2] >> 2 & 3]
+        result.append(bitrate)
+        position += (144 if version == 3 else 72) * bitrate * 1000 // rate + padding
+    assert len(result) > 100
+    return result
+
+
+def ffmpeg(*args: str) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
+
+
+@pytest.mark.parametrize(
+    ("source", "bitrate"),
+    [
+        (("-q:a", "4"), "320"),  # A source with variable bitrate, which yt-dlp would only copy.
+        (("-b:a", "128k"), "192"),
+        (("-q:a", "4", "-ar", "22050"), "320"),  # Too low for 320 kbit/s in MP3.
+        (None, "256"),  # The sound of a video.
+    ],
+)
+def test_fixed_bitrate_is_really_constant(
+    app: App, media: Media, tmp_path: Path, source: tuple[str, ...] | None, bitrate: str
+) -> None:
+    path = "clip.mp4"
+    if source:
+        # Tone and silence in turn, so that a variable bitrate does vary.
+        sound = "aevalsrc='if(lt(mod(t,2),1),random(0)*0.5,0)':d=8:s=44100"
+        original = tmp_path / "song.mp3"
+        tags = ("-metadata", "title=Song", "-metadata", "artist=Ann Example")
+        ffmpeg("-f", "lavfi", "-i", sound, *source, *tags, str(original))
+        media.files["/song.mp3"], path = original.read_bytes(), "song.mp3"
+        if "-q:a" in source:
+            assert len(set(mp3_bitrates(original.read_bytes()))) > 1
+    options = {"format": "mp3", "bitrate": bitrate}
+    preset = {"name": "Car", "kind": "audio", "options": options, "subfolder": "Car"}
+    number = app.call("POST", "/api/presets", preset)["id"]
+    url = f"http://127.0.0.1:{media.server_port}/{path}"
+    app.call("POST", "/api/jobs", {"url": url, "kind": "audio", "preset": number})
+    job = wait_for(lambda: app.job("history"), 40)
+    assert job["status"] == "done", job
+    assert job["files"] == [f"music/Car/{path[:4]}.mp3"]
+    data = (app.root / "downloads" / job["files"][0]).read_bytes()
+    assert set(mp3_bitrates(data)) == {int(bitrate)}
+    # The length a player calculates from size and bitrate is right.
+    assert abs(len(data) * 8 / (int(bitrate) * 1000) - 8) < 0.3
+    if source:
+        assert b"Ann Example" in data[:2000] or "Ann Example".encode("utf-16-le") in data[:2000]
+
+
+@pytest.mark.parametrize("audio_format", ["m4a", "opus"])
+def test_fixed_bitrate_of_other_formats(app: App, media: Media, audio_format: str) -> None:
+    url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
+    options = {"format": audio_format, "bitrate": "128"}
+    app.call("POST", "/api/jobs", {"url": url, "kind": "audio", "options": options})
+    job = wait_for(lambda: app.job("history"), 40)
+    assert job["files"] == [f"music/clip.{audio_format}"], job
+    assert (app.root / "downloads" / job["files"][0]).stat().st_size > 20_000
 
 
 def test_images_from_a_package(app: App, media: Media) -> None:

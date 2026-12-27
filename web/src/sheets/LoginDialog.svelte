@@ -2,6 +2,7 @@
 <script lang="ts">
   import Dialog from '../components/Dialog.svelte';
   import Field from '../components/Field.svelte';
+  import NewPassword from '../components/NewPassword.svelte';
   import { api, type Me } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { fromServer, T } from '../lib/i18n.svelte';
@@ -11,8 +12,10 @@
   let username = $state(app.me!.user.username);
   let password = $state('');
   let error = $state('');
+  let problem = $state('');
 
   async function save() {
+    if (problem) return (error = problem);
     try {
       app.setMe(await api<Me>('PUT', '/login', { mode: 'password', username, password }));
       await app.loadLibrary();
@@ -26,12 +29,13 @@
 
 <Dialog title={T.turnOnLogin} {error} {onclose} onsubmit={save}>
   <p class="mut" style="margin-bottom:14px">{T.turnOnLoginText}</p>
-  <Field label={T.username} help={T.usernameHelp}>
+  <Field
+    label={T.username}
+    help={app.isTaken(username, app.me!.user.id) ? T.usernameTaken : T.usernameHelp}
+  >
     <input class="in" autocomplete="username" bind:value={username} />
   </Field>
-  <Field label={T.password} help={T.passwordHelp}>
-    <input class="in" type="password" autocomplete="new-password" bind:value={password} />
-  </Field>
+  <NewPassword bind:value={password} bind:problem />
   {#snippet footer()}
     <button class="b" type="button" onclick={onclose}>{T.cancel}</button>
     <button class="b p">{T.turnOnLogin}</button>
