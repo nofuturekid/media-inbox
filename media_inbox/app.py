@@ -6,7 +6,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -185,6 +185,12 @@ class LinkBody(BaseModel):
     """A link."""
 
     url: str = Field(max_length=4000)
+
+
+class InspectBody(LinkBody):
+    """A link, and for overviews the page to read."""
+
+    page: int = Field(1, ge=1)
 
 
 class JobBody(LinkBody):
@@ -565,12 +571,12 @@ def add_download_routes(app: FastAPI) -> None:
         return {"site": site.id, "name": site.name, "kinds": site.kinds}
 
     @app.post("/api/inspect")
-    def inspect(body: LinkBody, app: App, _: Adding) -> dict[str, Any]:
+    def inspect(body: InspectBody, app: App, _: Adding) -> dict[str, Any]:
         """Read title, kinds and entries of a link."""
         url = net.check_url(body.url, app.config.allow_private_urls)
         site = app.registry.find(url)
         try:
-            item = site.inspect(app.context, url)
+            item = site.inspect(replace(app.context, page=body.page), url)
         except Exception as error:  # pylint: disable=broad-exception-caught
             raise HTTPException(502, f"The link cannot be read: {error}") from error
         result = item.to_dict()

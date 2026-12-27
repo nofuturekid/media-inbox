@@ -148,6 +148,23 @@ def test_known_link(client: TestClient, db: Database) -> None:
     assert answer.json()["user"] == "admin"
 
 
+def test_inspect_reads_the_requested_page(client: TestClient, config: Config) -> None:
+    site = config.config_dir / "packages/demo/sites/list"
+    site.mkdir(parents=True)
+    (site.parent.parent / "package.toml").write_text('id = "demo"\napi = 1\n')
+    (site / "site.toml").write_text('name = "L"\nurls = ["list.example"]\nkinds = ["video"]\n')
+    (site / "module.py").write_text(
+        "from media_inbox.sites import Entry, Item\n"
+        "def inspect(context, url):\n"
+        "    return Item(entries=[Entry(f'{url}/{context.page}')], pages=9)\n"
+    )
+    client.post("/api/packages/reload")
+    body = {"url": "https://list.example", "page": 3}
+    answer = client.post("/api/inspect", json=body).json()
+    assert answer["pages"] == 9
+    assert answer["entries"][0]["url"] == "https://list.example/3"
+
+
 def test_inspect_reports_readable_errors(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

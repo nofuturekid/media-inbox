@@ -3,9 +3,10 @@
 import ipaddress
 import re
 import socket
+import unicodedata
 import urllib.request
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -56,24 +57,48 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_url(url: str, headers: dict[str, str] | None = None, allow_private: bool = False) -> Any:
-    """Open a URL; every redirect target is validated as well."""
+def open_url(
+    url: str,
+    headers: dict[str, str] | None = None,
+    allow_private: bool = False,
+    data: dict[str, str] | list[tuple[str, str]] | None = None,
+) -> Any:
+    """Open a URL, as a form post if there is data. Redirect targets are validated as well."""
     check_url(url, allow_private)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
+    body = None if data is None else urlencode(data).encode()
+    request = urllib.request.Request(
+        url, data=body, headers={"User-Agent": USER_AGENT, **(headers or {})}
+    )
     opener = urllib.request.build_opener(_CheckedRedirects(allow_private))
     return opener.open(request, timeout=30)
 
 
-def fetch_text(url: str, headers: dict[str, str] | None = None, allow_private: bool = False) -> str:
+def fetch_text(
+    url: str,
+    headers: dict[str, str] | None = None,
+    allow_private: bool = False,
+    data: dict[str, str] | list[tuple[str, str]] | None = None,
+) -> str:
     """Download a page as text, limited in size."""
-    with open_url(url, headers, allow_private) as response:
-        data: bytes = response.read(MAX_PAGE_BYTES)
-        return data.decode(response.headers.get_content_charset() or "utf-8", "replace")
+    with open_url(url, headers, allow_private, data) as response:
+        content: bytes = response.read(MAX_PAGE_BYTES)
+        return content.decode(response.headers.get_content_charset() or "utf-8", "replace")
+
+
+# Symbols such as emoji, modifiers and everything invisible or unassigned. Car radios and
+# some network shares cannot handle them.
+_UNWANTED = {"So", "Sk", "Cc", "Cf", "Cs", "Co", "Cn"}
 
 
 def safe_name(name: str, fallback: str = "download") -> str:
-    """Make a file name that works on Linux, Windows and SMB shares."""
-    name = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', " ", name)
+    """Make a readable file name that works on Linux, Windows, SMB shares and car radios."""
+    name = "".join(
+        " " if unicodedata.category(char) in _UNWANTED else char
+        for char in unicodedata.normalize("NFKC", name)
+        # Variation selectors and the keycap frame belong to emoji.
+        if not "\ufe00" <= char <= "\ufe0f" and char != "\u20e3"
+    )
+    name = re.sub(r'[<>:"/\\|?*]+', " ", name)
     name = re.sub(r"\s+", " ", name).strip(" .")
     name = name.encode()[:180].decode("utf-8", "ignore").strip(" .")
     if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name):

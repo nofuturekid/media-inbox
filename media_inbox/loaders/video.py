@@ -62,8 +62,10 @@ def build_args(task: Task) -> list[str]:
     if task.item is not None:
         for name, value in task.item.headers.items():
             args += ["--add-headers", f"{name}:{value}"]
-    url = task.item.media_url if task.item is not None and task.item.media_url else task.url
-    return [*args, "--", url]
+    if task.item is not None and task.item.media_url:
+        # A bare media address has no real title, so none is written into the file.
+        return [*args, "--parse-metadata", ":(?P<meta_title>)", "--", task.item.media_url]
+    return [*args, "--", task.url]
 
 
 class VideoLoader:
@@ -86,6 +88,7 @@ class VideoLoader:
 
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
+        direct = task.item is not None and bool(task.item.media_url)
         files: list[Path] = []
         output: list[str] = []
         try:
@@ -95,6 +98,8 @@ class VideoLoader:
                 if line.startswith(_PROGRESS):
                     self._progress(task, line.removeprefix(_PROGRESS))
                 elif line.startswith(_META):
+                    if direct:
+                        continue  # The site module knows better than a bare media address.
                     data = json.loads(line.removeprefix(_META))
                     task.report(title=data.get("title") or "", media_id=data.get("id") or "")
                 elif line.startswith(_FILE):

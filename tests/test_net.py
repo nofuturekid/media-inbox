@@ -23,6 +23,7 @@ def test_accepted_links() -> None:
 
 def test_file_names() -> None:
     assert net.safe_name('a/b: "c"?') == "a b c"
+    assert net.safe_name("Live \U0001f525 in \uff34okyo \u200b1\ufe0f\u20e3") == "Live in Tokyo 1"
     assert net.safe_name("..") == "download"
     assert net.safe_name("CON") == "_CON"
     assert len(net.safe_name("ü" * 300).encode()) <= 180

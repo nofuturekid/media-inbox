@@ -30,6 +30,7 @@ class Entry:
     url: str
     title: str = ""
     id: str = ""
+    thumbnail: str = ""
 
 
 @dataclass
@@ -41,6 +42,8 @@ class Item:
     kinds: list[str] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     entries: list[Entry] = field(default_factory=list)
+    # Large overviews return one page of entries at a time.
+    pages: int = 1
     images: list[str] = field(default_factory=list)
     # A direct address for yt-dlp, if it cannot read the page itself.
     media_url: str = ""
@@ -58,10 +61,17 @@ class Context:
     allow_private: bool
     # Reads a link with yt-dlp and returns its JSON.
     ytdlp: Callable[[str], dict[str, Any]]
+    # The requested page of an overview, starting at 1.
+    page: int = 1
 
-    def fetch(self, url: str, headers: dict[str, str] | None = None) -> str:
-        """Download a page as text."""
-        return net.fetch_text(url, headers, self.allow_private)
+    def fetch(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        data: dict[str, str] | list[tuple[str, str]] | None = None,
+    ) -> str:
+        """Download a page as text. With data, it is sent as a form."""
+        return net.fetch_text(url, headers, self.allow_private, data)
 
 
 @dataclass(frozen=True)

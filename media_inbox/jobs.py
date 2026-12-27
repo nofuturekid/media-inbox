@@ -356,6 +356,8 @@ class JobQueue:
         item: Item | None = None
         if site.module is not None:
             item = site.inspect(self.context, row["url"])
+            if item.entries:
+                raise ValueError("This is an overview. Please choose single entries.")
             report(title=item.title, media_id=item.id)
         if run.stop.is_set():
             raise Stopped
