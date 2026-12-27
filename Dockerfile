@@ -2,7 +2,8 @@ FROM python:3.13-slim AS build
 RUN pip install --no-cache-dir uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project --no-cache
+# Without compiled files, every start of yt-dlp takes seconds longer.
+RUN uv sync --frozen --no-dev --no-install-project --no-cache --compile-bytecode
 
 FROM python:3.13-slim
 RUN apt-get update \
