@@ -339,6 +339,7 @@ class SettingsBody(BaseModel):
     """Settings for everyone."""
 
     parallel: int | None = Field(None, ge=1, le=10)
+    conversions: int | None = Field(None, ge=1, le=10)
     visibility: Literal["all", "own"] | None = None
     # Days until entries leave the history; 0 keeps them forever.
     history_days: int | None = Field(None, ge=0, le=3650)

@@ -406,3 +406,102 @@ def test_same_media_under_two_addresses(
     # The user wants it anyway.
     queue.resume(second["id"])
     wait_for(status(queue, second, "done"))
+
+
+class ConvertingLoader:
+    """Downloads at once and converts until the job is released."""
+
+    def __init__(self) -> None:
+        self.converting: list[str] = []
+        self.finish: set[str] = set()
+        self.most = 0
+        self.lock = threading.Lock()
+
+    def load(self, task: Task) -> list[Path]:
+        name = task.url.rsplit("/", 1)[-1]
+        path = task.work / "source.mp4"
+        path.write_bytes(b"x")
+        with task.conversion():
+            task.converting()
+            with self.lock:
+                self.converting.append(name)
+                self.most = max(self.most, len(self.converting))
+            try:
+                while name not in self.finish:
+                    task.stop.wait(0.01)
+                    task.check_stop()
+            finally:
+                with self.lock:
+                    self.converting.remove(name)
+        return [path]
+
+
+def steps(queue: JobQueue, jobs: dict[str, dict[str, Any]]) -> dict[str, str]:
+    found = {name: queue.get(job["id"]) for name, job in jobs.items()}
+    return {name: job["step"] or job["status"] for name, job in found.items()}
+
+
+@pytest.fixture
+def converting(make: Any, db: Database) -> Any:
+    """A queue with one place for downloads and one for conversions."""
+    db.save_setting("parallel", 1)
+    db.save_setting("conversions", 1)
+    queue = make()
+    queue.loaders = {"audio": (loader := ConvertingLoader())}
+    return queue, loader
+
+
+def test_downloads_go_on_while_others_are_converted(converting: Any, db: Database) -> None:
+    queue, loader = converting
+    jobs = {name: add(queue, name, kind="audio") for name in "abcd"}
+    # b is loaded although a is still being converted. c is not: the disk would only fill up.
+    expected = {"a": "converting", "b": "waiting", "c": "queued", "d": "queued"}
+    wait_for(lambda: steps(queue, jobs) == expected)
+    loader.finish.add("a")
+    expected = {"a": "done", "b": "converting", "c": "waiting", "d": "queued"}
+    wait_for(lambda: steps(queue, jobs) == expected)
+    assert loader.most == 1
+    # A higher limit helps at once.
+    db.save_setting("conversions", 2)
+    queue.wake()
+    wait_for(lambda: steps(queue, jobs) == {**expected, "c": "converting", "d": "waiting"})
+    loader.finish.update("bcd")
+    wait_for(lambda: set(steps(queue, jobs).values()) == {"done"})
+    assert loader.most == 2
+
+
+def test_waiting_for_conversion_can_be_stopped(converting: Any) -> None:
+    queue, loader = converting
+    jobs = {name: add(queue, name, kind="audio") for name in "abc"}
+    wait_for(lambda: steps(queue, jobs) == {"a": "converting", "b": "waiting", "c": "queued"})
+    queue.pause(jobs["b"]["id"])
+    wait_for(lambda: steps(queue, jobs) == {"a": "converting", "b": "paused", "c": "waiting"})
+    queue.cancel(jobs["c"]["id"])
+    wait_for(status(queue, jobs["c"], "canceled"))
+    queue.resume(jobs["b"]["id"])
+    loader.finish.update("ab")
+    wait_for(status(queue, jobs["b"], "done"))
+
+
+def test_load_now_does_not_wait_for_conversions(converting: Any) -> None:
+    queue, loader = converting
+    jobs = {name: add(queue, name, kind="audio") for name in "abcd"}
+    wait_for(lambda: steps(queue, jobs)["b"] == "waiting")
+    queue.load_now(jobs["d"]["id"])
+    # It is also the next one to be converted.
+    wait_for(lambda: steps(queue, jobs)["d"] == "waiting")
+    loader.finish.add("a")
+    wait_for(lambda: steps(queue, jobs)["d"] == "converting")
+    assert steps(queue, jobs)["b"] == "waiting"
+
+
+def test_restart_while_waiting_for_conversion(converting: Any, make: Any, db: Database) -> None:
+    queue, loader = converting
+    jobs = {name: add(queue, name, kind="audio") for name in "ab"}
+    wait_for(lambda: steps(queue, jobs) == {"a": "converting", "b": "waiting"})
+    queue.close()
+    assert {row["status"] for row in db.all("SELECT status FROM jobs")} == {"queued"}
+    loader.finish.update("ab")
+    queue = make()
+    queue.loaders = {"audio": loader}
+    wait_for(lambda: set(steps(queue, jobs).values()) == {"done"})

@@ -181,7 +181,10 @@ def test_converting_is_announced(app: App, media: Media, bitrate: str) -> None:
             assert line
             if line.startswith(b"data:") and (job := json.loads(line[5:]).get("job")):
                 seen.append((job["status"], job["step"], job["progress"]))
+    steps = [step for status, step, _ in seen if status == "running"]
     assert ("running", "converting", 1) in seen
+    # Nothing claims to be loading before the first bytes arrive.
+    assert steps.index("preparing") < steps.index("") < steps.index("converting")
     assert seen[-1] == ("done", "", 1)
 
 
@@ -259,6 +262,41 @@ def test_fixed_bitrate_of_other_formats(app: App, media: Media, audio_format: st
     job = wait_for(lambda: app.job("history"), 40)
     assert job["files"] == [f"music/clip.{audio_format}"], job
     assert (app.root / "downloads" / job["files"][0]).stat().st_size > 20_000
+
+
+@pytest.mark.parametrize("audio_format", ["mp3", "m4a", "opus"])
+def test_best_quality_of_every_format(app: App, media: Media, audio_format: str) -> None:
+    url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
+    options = {"format": audio_format, "bitrate": "best"}
+    app.call("POST", "/api/jobs", {"url": url, "kind": "audio", "options": options})
+    job = wait_for(lambda: app.job("history"), 40)
+    assert job["files"] == [f"music/clip.{audio_format}"], job
+    target = str(app.root / "downloads" / job["files"][0])
+    command = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]
+    codec = subprocess.run([*command, target], check=True, capture_output=True, text=True).stdout
+    assert codec.strip() == {"m4a": "aac"}.get(audio_format, audio_format)
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGKILL])
+def test_conversion_continues_after_restart(
+    app: App, media: Media, tmp_path: Path, number: int
+) -> None:
+    """Hours of music take minutes to convert; a restart must not load them again."""
+    original = tmp_path / "long.mp3"
+    ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=1500", "-b:a", "64k", str(original))
+    media.files["/long.mp3"] = original.read_bytes()
+    url = f"http://127.0.0.1:{media.server_port}/long.mp3"
+    options = {"format": "mp3", "bitrate": "192"}
+    app.call("POST", "/api/jobs", {"url": url, "kind": "audio", "options": options})
+    seen = wait_for(lambda: (job := app.job()) and job["step_progress"] and job, 40)
+    assert seen["step"] == "converting" and 0 < seen["step_progress"] < 1
+    app.stop(number)
+    # The source is gone, so the download cannot start over.
+    media.files["/long.mp3"] = b""
+    app.start()
+    job = wait_for(lambda: app.job("history"), 60)
+    assert job["status"] == "done", job
+    assert set(mp3_bitrates((app.root / "downloads" / job["files"][0]).read_bytes())) == {192}
 
 
 def test_images_from_a_package(app: App, media: Media) -> None:

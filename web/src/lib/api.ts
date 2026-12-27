@@ -60,7 +60,9 @@ export interface Job {
   speed: number;
   eta: number | null;
   /** What happens after the download itself. */
-  step: '' | 'converting';
+  step: '' | 'preparing' | 'waiting' | 'converting';
+  /** How much of this step is done, if that is known. */
+  step_progress: number | null;
   error: string;
   files: string[];
   options: Record<string, string>;
@@ -160,6 +162,7 @@ export type ShareAnswer =
 
 export interface Settings {
   parallel: number;
+  conversions: number;
   visibility: 'all' | 'own';
   history_days: number;
   folder_video: string;

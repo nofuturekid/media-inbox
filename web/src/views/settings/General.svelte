@@ -23,18 +23,20 @@
 <!-- Without sign-in there is only one person, and no page for their own settings. -->
 {#if app.single}<AppearanceRows />{/if}
 {#if settings}
-  <Row title={T.parallel}>
-    <select
-      class="in"
-      aria-label={T.parallel}
-      value={String(settings.parallel)}
-      onchange={(event) => save({ parallel: Number(event.currentTarget.value) })}
-    >
-      {#each { length: 10 } as _, index (index)}<option value={String(index + 1)}>
-          {index + 1}
-        </option>{/each}
-    </select>
-  </Row>
+  {#each ['parallel', 'conversions'] as const as name (name)}
+    <Row title={T[name]} text={name === 'conversions' ? T.conversionsHelp : undefined}>
+      <select
+        class="in"
+        aria-label={T[name]}
+        value={String(settings[name])}
+        onchange={(event) => save({ [name]: Number(event.currentTarget.value) })}
+      >
+        {#each { length: 10 } as _, index (index)}<option value={String(index + 1)}>
+            {index + 1}
+          </option>{/each}
+      </select>
+    </Row>
+  {/each}
   {#each kinds as kind (kind)}
     <Row title={T.folderFor[kind]}>
       <div style="flex:0 1 220px">

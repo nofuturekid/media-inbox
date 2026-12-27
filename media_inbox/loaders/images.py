@@ -33,7 +33,7 @@ class ImageLoader:
             found = [path for path in task.work.glob(f"{name}.*") if path.suffix != ".part"]
             path = found[0] if found else self._load_one(task, url, name)
             files.append(path if wanted == "original" else self._convert(path, f".{wanted}"))
-            task.report(progress=number / len(urls))
+            task.report(progress=number / len(urls), step="")
         return files
 
     @staticmethod
@@ -96,5 +96,5 @@ class ImageLoader:
                     size += len(chunk)
             if expected and size != expected:
                 raise OSError("The connection was interrupted.")
-        task.report(speed=size / max(time.monotonic() - started, 0.001))
+        task.report(speed=size / max(time.monotonic() - started, 0.001), step="")
         return part.replace(task.work / f"{name}{suffix}")

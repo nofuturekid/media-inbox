@@ -237,6 +237,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "folder_images": "pictures",
     "login": "off",
     "parallel": 3,
+    # A conversion keeps one core busy; the other half is for everything else.
+    "conversions": max(1, (os.cpu_count() or 1) // 2),
     "history_days": 0,
     "visibility": "all",
     "ytdlp_auto_update": "weekly",

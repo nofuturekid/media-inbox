@@ -12,8 +12,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long playlists can be filtered by words; a minus in front of a word hides entries. "Select all" then
   changes only what is shown.
 
+- Conversions have their own limit, "Simultaneous conversions". Downloads go on while finished ones
+  are converted.
+- A conversion shows how far it is.
+
 ### Changed
 
+- A conversion that was interrupted by a restart continues without loading the file again.
+- A download that is not loading yet shows "Preparing" instead of 0%.
 - Nothing is selected at first in playlists with 50 entries or more.
 - "Select all" leaves out entries that were downloaded before. They can still be selected one by one.
 

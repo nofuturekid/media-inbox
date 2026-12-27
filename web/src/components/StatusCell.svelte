@@ -23,6 +23,11 @@
     failed: { look: 'error', icon: 'warning', text: T.stateFailed },
     canceled: { look: 'cancel', icon: 'x', text: T.stateCanceled },
   });
+  const steps = $derived({
+    preparing: T.statePreparing,
+    waiting: T.stateWaiting,
+    converting: T.stateConverting,
+  });
 </script>
 
 {#snippet bar(progress: number, busy = false)}
@@ -55,17 +60,22 @@
   {const job = $derived(row.job)}
   {const state = $derived(states[job.status])}
   {const moving = $derived(['running', 'finishing', 'paused'].includes(job.status))}
-  {const converting = $derived(job.status === 'running' && job.step === 'converting')}
+  {const step = $derived(job.status === 'running' ? job.step : '')}
   <div class={['st', state.look, moving && 'block']}>
     <span class="st">
       <Icon name={state.icon} />
       <span data-pt>
-        {converting ? T.stateConverting : state.text}
-        {#if moving && !converting}{percent(job.progress)}{/if}
+        {step ? steps[step] : state.text}
+        {#if step ? job.step_progress !== null : moving}
+          {percent(step ? job.step_progress! : job.progress)}
+        {/if}
         {#if job.speed}· {speed(job.speed)}{/if}
       </span>
     </span>
-    {#if moving}{@render bar(job.progress, converting)}{/if}
+    {#if moving}{@render bar(
+        step === 'converting' ? (job.step_progress ?? 1) : job.progress,
+        step === 'preparing' || (step === 'converting' && job.step_progress === null),
+      )}{/if}
   </div>
   {#if history && (job.error || job.size)}
     <div class="sm mut">{job.error ? fromServer(job.error) : bytes(job.size)}</div>

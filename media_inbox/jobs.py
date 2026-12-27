@@ -7,7 +7,8 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
@@ -28,6 +29,8 @@ DONE, FAILED, CANCELED = "done", "failed", "canceled"
 ACTIVE = (QUEUED, RUNNING, FINISHING, PAUSED)
 FINISHED = (DONE, FAILED, CANCELED)
 LOG_LIMIT = 20_000
+# What a running job occupies. Files that are moved to their folder occupy nothing.
+LOADING, WAITING, CONVERTING, NOTHING = "loading", "waiting", "converting", ""
 
 
 class Loader(Protocol):
@@ -58,8 +61,10 @@ class _Run:
         self.reason = ""
         self.speed = 0.0
         self.eta: float | None = None
-        # What happens after the download itself, such as "converting".
-        self.step = ""
+        self.place = LOADING
+        # What happens before and after the download itself: preparing, waiting or converting.
+        self.step = "preparing"
+        self.step_progress: float | None = None
         self.log: list[str] = []
         self.published = 0.0
         self.saved = 0.0
@@ -87,6 +92,8 @@ class JobQueue:
         self.site_settings = site_settings
         self._runs: dict[int, _Run] = {}
         self._threads: dict[int, threading.Thread] = {}
+        # Jobs that shall start even if many others still wait for their conversion.
+        self._urgent: set[int] = set()
         self._wake = threading.Condition(threading.RLock())
         self._closing = False
         self._scheduler: threading.Thread | None = None
@@ -303,6 +310,7 @@ class JobQueue:
                 # The worker sets the final state once the loader has stopped.
                 run.then = then
                 run.stop.set()
+                self._wake.notify_all()
                 return self.get(job_id)
             self._set_stopped(row, then)
         return self._changed(job_id)
@@ -354,16 +362,17 @@ class JobQueue:
                     self.resume(job_id)
                 self._to_front(job_id)
                 self._make_room()
+                self._urgent.add(job_id)
                 self._wake.notify_all()
         return self._changed(job_id)
 
     def _make_room(self) -> None:
-        if len(self._runs) < self.db.setting("parallel"):
+        if self._count_places(LOADING) < self.db.setting("parallel"):
             return
         rows = self.db.all("SELECT id FROM jobs WHERE status = ? ORDER BY position DESC", RUNNING)
         for row in rows:
             run = self._runs.get(row["id"])
-            if run is not None and not run.stop.is_set():
+            if run is not None and run.place == LOADING and not run.stop.is_set():
                 run.stop.set()  # The default for a stopped run is to be queued again.
                 return
 
@@ -594,6 +603,7 @@ class JobQueue:
         result["speed"] = run.speed if run else 0
         result["eta"] = run.eta if run else None
         result["step"] = run.step if run else ""
+        result["step_progress"] = run.step_progress if run else None
         return result
 
     def _changed(self, job_id: int) -> dict[str, Any]:
@@ -608,15 +618,12 @@ class JobQueue:
             with self._wake:
                 if self._closing:
                     return
-                row = None
-                if len(self._runs) < self.db.setting("parallel"):
-                    row = self.db.one(
-                        "SELECT id FROM jobs WHERE status = ? ORDER BY position, id LIMIT 1", QUEUED
-                    )
+                row = self._next()
                 if row is None:
                     self._wake.wait()
                     continue
                 job_id = row["id"]
+                self._urgent.discard(job_id)
                 self.db.run("UPDATE jobs SET status = ? WHERE id = ?", RUNNING, job_id)
                 run = self._runs[job_id] = _Run()
                 thread = threading.Thread(
@@ -624,6 +631,57 @@ class JobQueue:
                 )
                 self._threads[job_id] = thread
                 thread.start()
+
+    def _count_places(self, place: str) -> int:
+        return sum(run.place == place for run in self._runs.values())
+
+    def _next(self) -> sqlite3.Row | None:
+        """Return the job to start now, if there is a place for it."""
+        limit = self.db.setting("parallel")
+        if self._count_places(LOADING) >= limit:
+            return None
+        row = self.db.one(
+            "SELECT id FROM jobs WHERE status = ? ORDER BY position, id LIMIT 1", QUEUED
+        )
+        # Without this limit, a fast connection would fill the disk with unconverted files.
+        if row and self._count_places(WAITING) >= limit and row["id"] not in self._urgent:
+            return None
+        return row
+
+    @contextmanager
+    def _conversion(self, job_id: int, run: _Run) -> Iterator[None]:
+        """Give the place of a download to the next one and wait for a place to convert."""
+        with self._wake:
+            run.place = WAITING
+            self._wake.notify_all()
+            since = time.monotonic()
+            while not run.stop.is_set() and not self._may_convert(job_id):
+                if run.step != "waiting":
+                    run.step, run.speed, run.eta = "waiting", 0, None
+                    self._changed(job_id)
+                self._wake.wait()
+            # Waiting is not work and must not count as such.
+            run.started += time.monotonic() - since
+            if run.stop.is_set():
+                raise Stopped
+            run.place = CONVERTING
+            self._wake.notify_all()
+        try:
+            yield
+        finally:
+            with self._wake:
+                run.place = NOTHING
+                self._wake.notify_all()
+
+    def _may_convert(self, job_id: int) -> bool:
+        if self._count_places(CONVERTING) >= self.db.setting("conversions"):
+            return False
+        waiting = tuple(number for number, run in self._runs.items() if run.place == WAITING)
+        first = self.db.one(
+            f"SELECT id FROM jobs WHERE id IN ({_marks(waiting)}) ORDER BY position, id LIMIT 1",
+            *waiting,
+        )
+        return first is not None and first["id"] == job_id
 
     def _run(self, job_id: int, run: _Run) -> None:
         self._changed(job_id)
@@ -670,6 +728,7 @@ class JobQueue:
             Task(
                 row["url"], row["kind"], json.loads(row["options"]), work, item, run.stop,
                 report, run.log.append, self.config.allow_private_urls,
+                lambda: self._conversion(job_id, run),
             )
         )  # fmt: skip
         row = self._row(job_id)
@@ -696,6 +755,7 @@ class JobQueue:
         now = time.monotonic()
         run.speed = values.pop("speed", run.speed)
         run.eta = values.pop("eta", run.eta)
+        run.step_progress = values.pop("step_progress", run.step_progress)
         step = values.pop("step", run.step)
         # These must never be dropped, or the display stands still until the next step.
         urgent = step != run.step or values.get("progress") == 1
@@ -917,7 +977,7 @@ class JobQueue:
         )  # fmt: skip
 
 
-def _marks(values: tuple[str, ...]) -> str:
+def _marks(values: tuple[Any, ...]) -> str:
     return ",".join("?" * len(values))
 
 
