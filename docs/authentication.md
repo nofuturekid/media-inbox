@@ -30,13 +30,38 @@ is locked out when the provider is down:
 Behind a reverse proxy, set `public_url` first, or the redirect address will be wrong.
 
 - An external account is recognized by its issuer and subject only, never by name or e-mail.
-- Without a link, somebody gets a new account only as a member of a group you entered, and never
-  as administrator. Such an account has no password at first; the settings suggest to set one.
+- Without a link, somebody gets a new account only as a member of a group you entered under *Create
+  accounts for these groups*. Such an account has no password at first; the settings suggest to set
+  one.
 - Sensitive changes ask for the password, or for a new sign-in at the provider.
 - With `https` in `public_url`, browsers keep the sign-in at that address only, not at
   `http://<server>:8787`. The sign-in page says so.
 - Leave *Issuer mode* in Authentik at its default. If the provider reports another issuer than the
   address you entered, the app refuses it.
+
+### Administrators
+
+Normally an administrator decides in the app who else is one. With *Administrator groups* the
+provider decides this for all linked accounts, at every external sign-in, when an account is linked,
+and when a change is confirmed at the provider:
+
+- Members of one of these groups become administrators, everybody else stops being one. This also
+  applies to the person who sets it up.
+- An administrator group alone creates no account.
+- The last active administrator always keeps the rights. The same goes for everybody if the
+  provider says nothing about groups; the log mentions both.
+- Accounts without a link are not affected.
+
+A change at the provider takes effect at the next **external** sign-in. Signing in with the password
+keeps the rights of the last external sign-in, so administrators remain administrators while the
+provider is down. Devices that stay signed in do not ask the provider either.
+
+To act at once, use *Settings → Users*:
+
+- **Take away the rights:** possible at any time. They come back at the next external sign-in as
+  long as the person is in the group. Giving rights is only possible through the group.
+- **Lock somebody out:** disable the account. All its devices stop working immediately, whatever the
+  provider says.
 
 ## Locked out?
 

@@ -149,6 +149,12 @@ class App {
     else document.documentElement.dataset.theme = me.user.theme;
   }
 
+  /** Names or rights were changed elsewhere, for example by an administrator. */
+  private async reloadAccount(): Promise<void> {
+    this.setMe(await api<Me>('GET', '/me'));
+    await this.loadLibrary();
+  }
+
   async changeMe(changes: Partial<User>): Promise<void> {
     const user = await api<User>('PATCH', '/me', changes);
     if (this.me) this.setMe({ ...this.me, user });
@@ -198,6 +204,7 @@ class App {
         if (connected) void this.reload(['queue', 'inbox']);
         connected = true;
       } else if (event.type === 'job') this.updateJob(event.job);
+      else if (event.type === 'account') void this.try(() => this.reloadAccount());
       else if (event.type === 'inbox') void this.reload(['inbox']);
       else void this.reload(['queue']);
     };

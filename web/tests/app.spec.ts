@@ -333,6 +333,23 @@ test('signing in with an external provider', async ({ page, browser }) => {
   await expect(page.getByText(say(page, 'Linked to your', 'Mit Deinem Konto'))).toBeVisible();
   await expect(page.locator('.toast')).toContainText(say(page, 'is linked', 'ist verknüpft'));
 
+  // Groups of the provider decide who is an administrator; the user list says so.
+  await page.getByRole('button', { name: say(page, 'Change', 'Ändern'), exact: true }).click();
+  await dialog.getByLabel(say(page, 'Administrator groups', 'Admin-Gruppen')).fill('family');
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(dialog).toBeHidden();
+  await page.goto('/settings/users');
+  await expect(page.locator('tbody')).toContainText(
+    say(page, 'through Authentik', 'über Authentik'),
+  );
+  await page.locator('tbody .men button').first().click();
+  await page.getByRole('button', { name: say(page, 'Edit', 'Bearbeiten'), exact: true }).click();
+  await expect(dialog).toContainText(say(page, 'decides through its groups', 'über seine Gruppen'));
+  await dialog.getByLabel('Administrator').uncheck();
+  await expect(dialog).toContainText(say(page, 'The rights come back', 'Das Recht kommt'));
+  await page.keyboard.press('Escape');
+  await page.goto('/settings/general');
+
   // Now the phone gets in, and what was shared is still there.
   await phone.getByRole('link', { name: 'Sign in with Authentik' }).click();
   await expect(phone.getByText('Holiday')).toBeVisible();

@@ -379,7 +379,15 @@ export const de: Messages = {
   providerLabel: 'Name auf der Anmeldeseite',
   allowedGroups: 'Konten für diese Gruppen anlegen',
   allowedGroupsHelp:
-    'Empfehlung: leer lassen, Konten hier anlegen und verknüpfen. Mitglieder dieser Gruppen bekämen bei der ersten Anmeldung ein Konto ohne Passwort, nie als Administrator.',
+    'Empfehlung: leer lassen, Konten hier anlegen und verknüpfen. Mitglieder dieser Gruppen bekämen bei der ersten Anmeldung ein Konto ohne Passwort.',
+  adminGroups: 'Admin-Gruppen',
+  adminGroupsHelp:
+    'Wenn gesetzt, entscheiden diese Gruppen bei jeder externen Anmeldung, wer von den verknüpften Benutzern Administrator ist. Das gilt auch für Dich. Leer heißt: Das legst Du hier in der App fest.',
+  adminByProvider: (provider) =>
+    `Das entscheidet ${provider} über seine Gruppen. Hier kannst Du das Recht entziehen, aber nicht vergeben.`,
+  adminComesBack:
+    'Das gilt sofort. Das Recht kommt bei der nächsten externen Anmeldung wieder, solange die Person in der Gruppe ist.',
+  managedBy: (provider) => `über ${provider}`,
   turnOff: 'Ausschalten',
   signInResult: {
     linked: 'Dein Konto ist verknüpft.',
@@ -437,6 +445,8 @@ export const serverMessages: Record<string, string> = {
     'Bitte gib eine https-Adresse ohne Benutzernamen ein.',
   'Please set a password first, or you could not sign in any more.':
     'Setze zuerst ein Passwort, sonst könntest Du Dich nicht mehr anmelden.',
+  'The groups of the provider decide who is an administrator.':
+    'Wer Administrator ist, entscheiden die Gruppen des Anbieters.',
   'Please enter the client ID.': 'Bitte gib die Client-ID ein.',
   'There is no previous version.': 'Es gibt keine vorherige Version.',
   'An update is already running.': 'Es läuft schon ein Update.',

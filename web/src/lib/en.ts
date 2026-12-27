@@ -374,7 +374,15 @@ export const en = {
   providerLabel: 'Name on the sign-in page',
   allowedGroups: 'Create accounts for these groups',
   allowedGroupsHelp:
-    'Recommended: leave empty, create accounts here and link them. Members of these groups would get an account without a password when they first sign in, never as administrator.',
+    'Recommended: leave empty, create accounts here and link them. Members of these groups would get an account without a password when they first sign in.',
+  adminGroups: 'Administrator groups',
+  adminGroupsHelp:
+    'If set, these groups decide who of the linked users is an administrator, at every external sign-in. This includes you. Leave empty to decide here in the app.',
+  adminByProvider: (provider: string) =>
+    `${provider} decides through its groups. Rights can be taken away here, but not given.`,
+  adminComesBack:
+    'This applies immediately. The rights come back at the next external sign-in as long as the person is in the group.',
+  managedBy: (provider: string) => `through ${provider}`,
   turnOff: 'Turn off',
   signInResult: {
     linked: 'Your account is linked.',

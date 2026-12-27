@@ -12,7 +12,7 @@ import secrets
 import threading
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -45,6 +45,8 @@ class OidcConfig:
     label: str = "Authentik"
     # Members of these groups get an account when they sign in for the first time.
     groups: tuple[str, ...] = ()
+    # If set, these groups decide who of the linked users is an administrator.
+    admin_groups: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,8 @@ class Identity:
     subject: str
     username: str
     name: str
-    groups: frozenset[str]
+    # None if the provider said nothing about groups, which is not the same as no groups.
+    groups: frozenset[str] | None
     signed_in_at: float
 
     @property
@@ -122,7 +125,8 @@ class Oidc:
         stored = self.db.setting("oidc")
         if not stored:
             return None
-        return OidcConfig(**{**stored, "groups": tuple(stored["groups"])})
+        lists = {name: tuple(stored.get(name, ())) for name in ("groups", "admin_groups")}
+        return OidcConfig(**{**stored, **lists})
 
     def configure(self, config: OidcConfig | None) -> None:
         """Store a configuration after the provider has confirmed its address."""
@@ -135,7 +139,7 @@ class Oidc:
             self._discover(config)
         except OidcError as error:
             raise ValueError(f"The provider cannot be used: {error}") from error
-        self.db.save_setting("oidc", {**config.__dict__, "groups": list(config.groups)})
+        self.db.save_setting("oidc", asdict(config))
 
     # Sign-in
 
@@ -201,9 +205,15 @@ class Oidc:
         issuer = metadata["issuer"]
         self._check_claims(claims, issuer, config.client_id, pending.nonce)
         subject = claims["sub"]
-        if "groups" not in claims and config.groups and "userinfo_endpoint" in metadata:
+        wants_groups = config.groups or config.admin_groups
+        if "groups" not in claims and wants_groups and "userinfo_endpoint" in metadata:
             token = {"Authorization": f"Bearer {answer.get('access_token', '')}"}
-            extra = self._request(metadata["userinfo_endpoint"], token)
+            try:
+                extra = self._request(metadata["userinfo_endpoint"], token)
+            except OidcError as error:
+                # The person is known already; only their groups stay unknown.
+                print(f"External sign-in: {error}", flush=True)
+                extra = {}
             if extra.get("sub") == subject:
                 claims = {**extra, **claims}
         groups = claims.get("groups")
@@ -212,7 +222,7 @@ class Oidc:
             issuer.rstrip("/"), subject,
             str(claims.get("preferred_username") or "").strip(),
             str(claims.get("name") or "").strip(),
-            frozenset(map(str, groups)) if isinstance(groups, list) else frozenset(),
+            frozenset(map(str, groups)) if isinstance(groups, list) else None,
             signed_in if isinstance(signed_in, int | float) else 0,
         )  # fmt: skip
 

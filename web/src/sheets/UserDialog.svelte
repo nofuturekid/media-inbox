@@ -13,6 +13,7 @@
   let display_name = $state(user.display_name ?? '');
   let admin = $state(user.is_admin ?? false);
   let password = $state('');
+  const managed = $derived(user.admin_managed ?? false);
   let error = $state('');
 
   async function save() {
@@ -51,9 +52,19 @@
   <Field label={T.password} help={user.id ? T.leaveEmpty : T.passwordHelp}>
     <input class="in" type="password" autocomplete="new-password" bind:value={password} />
   </Field>
-  <Row title={T.administrator} text={T.administratorHelp}>
-    <input type="checkbox" class="sw" aria-label={T.administrator} bind:checked={admin} />
+  <Row
+    title={T.administrator}
+    text={managed ? T.adminByProvider(app.me?.oidc ?? '') : T.administratorHelp}
+  >
+    <input
+      type="checkbox"
+      class="sw"
+      aria-label={T.administrator}
+      disabled={managed && !user.is_admin}
+      bind:checked={admin}
+    />
   </Row>
+  {#if managed && user.is_admin && !admin}<div class="note">{T.adminComesBack}</div>{/if}
   {#snippet footer()}
     <button class="b" type="button" onclick={onclose}>{T.cancel}</button>
     <button class="b p">{T.save}</button>

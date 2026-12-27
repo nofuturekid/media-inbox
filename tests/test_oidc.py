@@ -35,6 +35,7 @@ class Provider(ThreadingHTTPServer):
         self.changes: dict[str, Any] = {}
         self.codes: dict[str, dict[str, str]] = {}
         self.working = True
+        self.userinfo: dict[str, Any] | None = None
 
     def sign_in(self, url: str) -> str:
         """Do what the browser and the person would do; return the address of the way back."""
@@ -51,6 +52,8 @@ class ProviderHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         issuer = self.server.issuer
+        if self.path.endswith("/userinfo") and self.headers["Authorization"] == "Bearer x":
+            return self.answer(200 if self.server.userinfo else 500, self.server.userinfo or {})
         if not self.server.working or not self.path.endswith("openid-configuration"):
             return self.answer(500, {})
         self.answer(
@@ -59,6 +62,7 @@ class ProviderHandler(BaseHTTPRequestHandler):
                 "issuer": issuer,
                 "authorization_endpoint": issuer + "authorize",
                 "token_endpoint": issuer + "token",
+                "userinfo_endpoint": issuer + "userinfo",
                 "token_endpoint_auth_methods_supported": ["client_secret_basic"],
             },
         )
@@ -298,3 +302,186 @@ def test_command_helps_even_with_an_unusable_config_file(admin: TestClient, conf
     command = [sys.executable, "-m", "media_inbox", "--config-dir", str(config.config_dir)]
     subprocess.run([*command, "login-off"], check=True, timeout=30)
     assert browser(admin).get("/api/me").json()["login"] == "off"
+
+
+# Administrators through groups
+
+
+def set_admin_groups(admin: TestClient, provider: Provider, *groups: str) -> None:
+    body = {"issuer": provider.issuer, "client_id": "inbox", "groups": ["family"]}
+    answer = admin.put("/api/oidc", json={**body, "admin_groups": groups})
+    assert answer.status_code == 200, answer.text
+
+
+def account(admin: TestClient, username: str) -> Any:
+    return next(u for u in admin.get("/api/users").json() if u["username"] == username)
+
+
+def test_groups_decide_at_every_external_sign_in(admin: TestClient, provider: Provider) -> None:
+    sam, phone = browser(admin), browser(admin)
+    provider.person["groups"] = ["family", "bosses"]
+    # Without the setting, groups say nothing about rights.
+    sign_in(sam, provider)
+    assert not account(admin, "sam")["is_admin"]
+    admin.patch(f"/api/users/{account(admin, 'sam')['id']}", json={"is_admin": True})
+    provider.person["groups"] = ["family"]
+    sign_in(sam, provider)
+    assert account(admin, "sam")["is_admin"] and not account(admin, "sam")["admin_managed"]
+
+    set_admin_groups(admin, provider, "bosses", "chiefs")
+    assert admin.get("/api/oidc").json()["admin_groups"] == ["bosses", "chiefs"]
+    assert account(admin, "sam")["admin_managed"]
+    for groups, expected in ((["chiefs"], True), ([], False), (["bosses"], True), (["x"], False)):
+        provider.person["groups"] = groups
+        sign_in(phone, provider)
+        # It applies at once to the session that was there before as well.
+        for client in (sam, phone):
+            assert client.get("/api/me").json()["user"]["is_admin"] == expected
+            status = 200 if expected else 403
+            assert client.patch("/api/settings", json={}).status_code == status
+    # Accounts without a link are left alone.
+    assert account(admin, "admin")["is_admin"] and not account(admin, "admin")["admin_managed"]
+
+
+def test_new_accounts_and_administrator_groups(admin: TestClient, provider: Provider) -> None:
+    set_admin_groups(admin, provider, "bosses")
+    provider.person["groups"] = ["bosses"]
+    assert sign_in(browser(admin), provider) == "/?signin=unknown"
+    assert len(admin.get("/api/users").json()) == 1
+    provider.person["groups"] = ["bosses", "family"]
+    assert sign_in(browser(admin), provider) == "/"
+    assert account(admin, "sam")["is_admin"]
+
+
+@pytest.mark.parametrize("answer", ["missing", "nonsense"])
+def test_missing_groups_change_nothing(
+    admin: TestClient, provider: Provider, capsys: pytest.CaptureFixture[str], answer: str
+) -> None:
+    set_admin_groups(admin, provider, "bosses")
+    provider.person["groups"] = ["bosses", "family"]
+    sam = browser(admin)
+    sign_in(sam, provider)
+    if answer == "missing":
+        del provider.person["groups"]
+    else:
+        provider.person["groups"] = "family"
+    assert sign_in(sam, provider) == "/"
+    assert account(admin, "sam")["is_admin"]
+    assert "the rights of sam stay as they are" in capsys.readouterr().out
+    # They are asked for separately if the token does not contain them.
+    if answer == "missing":
+        provider.userinfo = {"sub": "s-1", "groups": ["family"]}
+        sign_in(sam, provider)
+        assert not account(admin, "sam")["is_admin"]
+        provider.userinfo = {"sub": "s-2", "groups": ["bosses"]}  # Somebody else.
+        sign_in(sam, provider)
+        assert not account(admin, "sam")["is_admin"]
+
+
+def test_last_administrator_keeps_the_rights(
+    admin: TestClient, provider: Provider, capsys: pytest.CaptureFixture[str], db: Database
+) -> None:
+    set_admin_groups(admin, provider, "bosses")
+    url = admin.post("/api/oidc/link", json={}).json()["url"]
+    # Linking compares the groups as well; the only administrator stays one.
+    assert admin.get(provider.sign_in(url)).headers["Location"] == "/?signin=linked"
+    assert account(admin, "admin")["is_admin"]
+    assert "stays the last administrator" in capsys.readouterr().out
+    visitor = browser(admin)
+    assert sign_in(visitor, provider) == "/"
+    assert visitor.get("/api/me").json()["user"]["is_admin"]
+    # A disabled administrator does not count.
+    body = {"username": "kim", "password": PASSWORD, "is_admin": True}
+    kim = admin.post("/api/users", json=body).json()["id"]
+    admin.patch(f"/api/users/{kim}", json={"disabled": True})
+    sign_in(visitor, provider)
+    assert visitor.get("/api/me").json()["user"]["is_admin"]
+    admin.patch(f"/api/users/{kim}", json={"disabled": False})
+    sign_in(visitor, provider)
+    assert not visitor.get("/api/me").json()["user"]["is_admin"]
+
+
+def test_linking_and_confirming_compare_groups(admin: TestClient, provider: Provider) -> None:
+    set_admin_groups(admin, provider, "bosses")
+    admin.post("/api/users", json={"username": "sam", "password": PASSWORD})
+    sam = browser(admin)
+    sam.post("/api/login", json={"username": "sam", "password": PASSWORD})
+    provider.person["groups"] = ["bosses"]
+    url = sam.post("/api/oidc/link", json={}).json()["url"]
+    sam.get(provider.sign_in(url))
+    assert account(admin, "sam")["is_admin"]
+    provider.person["groups"] = []
+    url = sam.post("/api/oidc/confirm", json={}).json()["url"]
+    assert sam.get(provider.sign_in(url)).headers["Location"] == "/?signin=confirmed"
+    assert not account(admin, "sam")["is_admin"]
+    # An answer about somebody else has no influence.
+    provider.person |= {"sub": "s-9", "groups": ["bosses"]}
+    url = sam.post("/api/oidc/confirm", json={}).json()["url"]
+    assert sam.get(provider.sign_in(url)).headers["Location"] == "/?signin=unconfirmed"
+    assert not account(admin, "sam")["is_admin"]
+
+
+def test_password_keeps_the_rights_of_the_last_external_sign_in(
+    admin: TestClient, provider: Provider
+) -> None:
+    set_admin_groups(admin, provider, "bosses")
+    provider.person["groups"] = ["bosses", "family"]
+    sign_in(browser(admin), provider)
+    admin.patch(f"/api/users/{account(admin, 'sam')['id']}", json={"new_password": PASSWORD})
+    provider.person["groups"] = ["family"]
+    provider.working = False
+    sam = browser(admin)
+    answer = sam.post("/api/login", json={"username": "sam", "password": PASSWORD})
+    assert answer.json()["user"]["is_admin"]
+
+
+def test_managing_linked_administrators(admin: TestClient, provider: Provider) -> None:
+    set_admin_groups(admin, provider, "bosses")
+    provider.person["groups"] = ["bosses", "family"]
+    sam = browser(admin)
+    sign_in(sam, provider)
+    path = f"/api/users/{account(admin, 'sam')['id']}"
+    # Saving other changes with the current value is fine.
+    assert admin.patch(path, json={"is_admin": True, "display_name": "S"}).status_code == 200
+    assert not admin.patch(path, json={"is_admin": False}).json()["is_admin"]
+    assert sam.patch("/api/settings", json={}).status_code == 403
+    answer = admin.patch(path, json={"is_admin": True, "display_name": "X"})
+    assert answer.status_code == 400 and account(admin, "sam")["name"] == "S"
+    # The rights come back while the person is in the group.
+    sign_in(sam, provider)
+    assert account(admin, "sam")["is_admin"]
+    # Disabling is what keeps somebody out.
+    admin.patch(path, json={"disabled": True})
+    assert sign_in(sam, provider) == "/?signin=disabled"
+    assert sam.get("/api/me").status_code == 401
+    admin.patch(path, json={"disabled": False, "is_admin": False})
+    # Without the setting, the app decides again. Accounts without a link always could.
+    set_admin_groups(admin, provider)
+    assert admin.patch(path, json={"is_admin": True}).status_code == 200
+    set_admin_groups(admin, provider, "bosses")
+    kim = admin.post("/api/users", json={"username": "kim", "password": PASSWORD}).json()["id"]
+    assert admin.patch(f"/api/users/{kim}", json={"is_admin": True}).status_code == 200
+
+
+def test_open_pages_learn_about_new_rights(admin: TestClient, provider: Provider) -> None:
+    set_admin_groups(admin, provider, "bosses")
+    sign_in(browser(admin), provider)
+    events: list[dict[str, Any]] = []
+    services = admin.app.state.services  # type: ignore[attr-defined]
+    services.events.publish = events.append
+    sign_in(browser(admin), provider)
+    assert events == []
+    provider.person["groups"] = ["bosses"]
+    sign_in(browser(admin), provider)
+    user = account(admin, "sam")["id"]
+    assert events == [{"type": "account", "user_id": user, "private": True}]
+
+
+def test_configuration_from_before_the_setting(
+    admin: TestClient, provider: Provider, db: Database
+) -> None:
+    stored = json.loads(db.one("SELECT value FROM settings WHERE key = 'oidc'")["value"])
+    del stored["admin_groups"]
+    db.save_setting("oidc", stored)
+    assert admin.get("/api/oidc").json()["admin_groups"] == []
+    assert sign_in(browser(admin), provider) == "/"

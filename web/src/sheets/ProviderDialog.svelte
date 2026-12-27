@@ -14,6 +14,7 @@
     client_id: string;
     label: string;
     groups: string[];
+    admin_groups: string[];
     has_secret: boolean;
     redirect_uri: string;
   }
@@ -21,6 +22,7 @@
   let provider = $state<Provider | null>(null);
   let secret = $state('');
   let groups = $state('');
+  let adminGroups = $state('');
   let error = $state('');
   let busy = $state(false);
 
@@ -28,6 +30,7 @@
     (found) => {
       provider = found;
       groups = found.groups.join(', ');
+      adminGroups = found.admin_groups.join(', ');
     },
     (problem) => app.fail(problem),
   );
@@ -48,7 +51,14 @@
   const save = () =>
     change(() => {
       const { issuer, client_id, label } = provider!;
-      const body = { issuer, client_id, label, client_secret: secret, groups: groups.split(',') };
+      const body = {
+        issuer,
+        client_id,
+        label,
+        client_secret: secret,
+        groups: groups.split(','),
+        admin_groups: adminGroups.split(','),
+      };
       return api('PUT', '/oidc', body);
     });
 </script>
@@ -89,6 +99,9 @@
     </Field>
     <Field label={T.allowedGroups} help={T.allowedGroupsHelp}>
       <input class="in" placeholder={T.optional} bind:value={groups} />
+    </Field>
+    <Field label={T.adminGroups} help={T.adminGroupsHelp}>
+      <input class="in" placeholder={T.optional} bind:value={adminGroups} />
     </Field>
     {#snippet footer()}
       {#if app.me?.oidc}

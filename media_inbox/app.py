@@ -165,7 +165,10 @@ class OidcBody(BaseModel):
     client_id: str = Field(max_length=500)
     client_secret: str = Field("", max_length=2000)
     label: str = Field("Authentik", min_length=1, max_length=40)
+    # Members get an account when they sign in for the first time.
     groups: list[str] = []
+    # If set, membership decides who of the linked users is an administrator.
+    admin_groups: list[str] = []
 
 
 class TargetPathBody(BaseModel):
@@ -480,7 +483,7 @@ def profile(app: Services, current: Session) -> dict[str, Any]:
         "device": device_data(current.device) if current.device else None,
         "login": app.db.setting("login"),
         "oidc": provider.label if (provider := app.oidc.config) else None,
-        "linked": app.users.is_linked(current.user.id),
+        "linked": is_linked(app, current.user.id),
         "version": __version__,
     }
 
@@ -724,12 +727,58 @@ def with_result(target: str, code: str) -> str:
     return f"{path}{'&' if '?' in path else '?'}signin={code}{mark}{fragment}"
 
 
+def is_linked(app: Services, user_id: int) -> bool:
+    """Whether a user can sign in at the provider that is set up now."""
+    config = app.oidc.config
+    return config is not None and app.users.is_linked(user_id, config.issuer.rstrip("/"))
+
+
+def admin_managed(app: Services, user_id: int) -> bool:
+    """Whether the groups of the provider decide if this user is an administrator."""
+    config = app.oidc.config
+    return bool(config and config.admin_groups) and is_linked(app, user_id)
+
+
+def account_changed(app: Services, user_id: int) -> None:
+    """Tell the open pages of a user that their rights or names changed."""
+    app.events.publish({"type": "account", "user_id": user_id, "private": True})
+
+
+def follow_groups(app: Services, user: User, identity: Identity) -> User:
+    """Adjust administrator rights after an answer of the provider about this user."""
+    config = app.oidc.config
+    if config is None or not config.admin_groups:
+        return user
+    if identity.groups is None:
+        print(
+            f"External sign-in: no groups in the answer, the rights of {user.username} stay as "
+            "they are.",
+            flush=True,
+        )
+        return user
+    result = app.users.follow_provider(user.id, bool(identity.groups & set(config.admin_groups)))
+    if result == "last":
+        print(
+            f"External sign-in: {user.username} is in no administrator group, but stays the last "
+            "administrator.",
+            flush=True,
+        )
+    elif result == "changed":
+        account_changed(app, user.id)
+    return app.users.get(user.id)
+
+
+def user_data(app: Services, user: User) -> dict[str, Any]:
+    """Describe a user for the list of users."""
+    return {**asdict(user), "admin_managed": admin_managed(app, user.id)}
+
+
 def linked_user(app: Services, identity: Identity) -> User:
     """Return the user of an identity, or create one for a member of an allowed group."""
     user = app.users.by_identity(identity.issuer, identity.subject)
     if user is None:
         config = app.oidc.config
-        if config is None or not identity.groups & set(config.groups):
+        if config is None or not (identity.groups or frozenset()) & set(config.groups):
             raise OidcError("unknown")
         user = app.users.create_linked(
             identity.username, identity.name, identity.issuer, identity.subject
@@ -776,7 +825,7 @@ def add_oidc_routes(app: FastAPI) -> None:
         body: TargetPathBody, request: Request, response: Response, app: App, current: Full
     ) -> dict[str, str]:
         """Confirm a sensitive change by signing in at the provider again."""
-        if not app.users.is_linked(current.user.id):
+        if not is_linked(app, current.user.id):
             raise ValueError("Your account is not linked.")
         return {"url": begin(app, request, response, "confirm", body.target, current.device)}
 
@@ -810,7 +859,7 @@ def add_oidc_routes(app: FastAPI) -> None:
         if pending.purpose == "login":
             if app.db.setting("login") == "off":
                 return ""
-            user = linked_user(app, identity)
+            user = follow_groups(app, linked_user(app, identity), identity)
             _, key = app.users.add_device(user.id, "Browser", fresh=identity.fresh)
             set_cookie(app, request, response, key)
             return ""
@@ -826,9 +875,13 @@ def add_oidc_routes(app: FastAPI) -> None:
                 app.users.link(current.user.id, identity.issuer, identity.subject)
             except ValueError as error:
                 raise OidcError("taken") from error
+            follow_groups(app, current.user, identity)
             return "linked"
         owner = app.users.by_identity(identity.issuer, identity.subject)
-        if owner is None or owner.id != current.user.id or not identity.fresh:
+        if owner is None or owner.id != current.user.id:
+            raise OidcError("unconfirmed")
+        follow_groups(app, owner, identity)
+        if not identity.fresh:
             raise OidcError("unconfirmed")
         app.users.update_device(current.device.id, fresh_until=time.time() + FRESH_SECONDS)
         return "confirmed"
@@ -838,7 +891,8 @@ def add_oidc_routes(app: FastAPI) -> None:
         config = app.oidc.config or OidcConfig()
         return {
             "issuer": config.issuer, "client_id": config.client_id, "label": config.label,
-            "groups": config.groups, "has_secret": bool(config.client_secret),
+            "groups": config.groups, "admin_groups": config.admin_groups,
+            "has_secret": bool(config.client_secret),
             "redirect_uri": redirect_uri(app, request),
         }  # fmt: skip
 
@@ -849,12 +903,16 @@ def add_oidc_routes(app: FastAPI) -> None:
         # The stored secret is never sent to another provider.
         if not secret and old and old.issuer == body.issuer.strip():
             secret = old.client_secret
-        groups = tuple(group.strip() for group in body.groups if group.strip())
+
+        def names(groups: list[str]) -> tuple[str, ...]:
+            return tuple(group.strip() for group in groups if group.strip())
+
         app.oidc.configure(
             OidcConfig(
-                body.issuer.strip(), body.client_id.strip(), secret, body.label.strip(), groups
+                body.issuer.strip(), body.client_id.strip(), secret, body.label.strip(),
+                names(body.groups), names(body.admin_groups),
             )
-        )
+        )  # fmt: skip
 
     @app.delete(OIDC_PATH)
     def turn_off(app: App, _: ConfirmedAdmin) -> None:
@@ -1212,7 +1270,7 @@ def add_admin_routes(app: FastAPI) -> None:
 
     @app.get("/api/users")
     def users(app: App, _: Full) -> list[dict[str, Any]]:
-        return [asdict(user) for user in app.users.all()]
+        return [user_data(app, user) for user in app.users.all()]
 
     @app.post("/api/users", status_code=201)
     def add_user(body: UserBody, app: App, _: ConfirmedAdmin) -> dict[str, Any]:
@@ -1226,10 +1284,16 @@ def add_admin_routes(app: FastAPI) -> None:
     ) -> dict[str, Any]:
         changes = given(body)
         password = changes.pop("new_password", None)
-        user = app.users.update(user_id, **changes)
-        if password is not None:
-            app.users.set_password(user_id, password)
-        return asdict(user)
+        # Rights can always be taken away, but only the provider gives them to linked users.
+        gives_rights = changes.get("is_admin") and not app.users.get(user_id).is_admin
+        if gives_rights and admin_managed(app, user_id):
+            raise ValueError("The groups of the provider decide who is an administrator.")
+        with app.db.transaction():
+            user = app.users.update(user_id, **changes)
+            if password is not None:
+                app.users.set_password(user_id, password)
+        account_changed(app, user_id)
+        return user_data(app, user)
 
     @app.get("/api/settings")
     def settings(app: App, _: Full) -> dict[str, Any]:

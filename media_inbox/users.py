@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass
+from typing import Literal
 
 from . import usernames
 from .db import Database
@@ -215,12 +216,30 @@ class Users:
             raise ValueError("Please set a password first, or you could not sign in any more.")
         self.db.run("DELETE FROM identities WHERE user_id = ?", user_id)
 
-    def is_linked(self, user_id: int) -> bool:
-        """Whether a user can sign in at an external provider."""
-        return self.db.one("SELECT 1 FROM identities WHERE user_id = ?", user_id) is not None
+    def is_linked(self, user_id: int, issuer: str) -> bool:
+        """Whether a user can sign in at this provider."""
+        row = self.db.one(
+            "SELECT 1 FROM identities WHERE user_id = ? AND issuer = ?", user_id, issuer
+        )
+        return row is not None
+
+    def follow_provider(self, user_id: int, is_admin: bool) -> Literal["same", "changed", "last"]:
+        """Give or take administrator rights as the provider says.
+
+        The last active administrator keeps them, or nobody could manage the app any more.
+        """
+        with self.db.transaction():
+            if self.get(user_id).is_admin == is_admin:
+                return "same"
+            if not is_admin and not self.db.one(
+                "SELECT 1 FROM users WHERE is_admin AND NOT disabled AND id != ?", user_id
+            ):
+                return "last"
+            self.db.run("UPDATE users SET is_admin = ? WHERE id = ?", is_admin, user_id)
+            return "changed"
 
     def create_linked(self, username: str, name: str, issuer: str, subject: str) -> User:
-        """Create a user without a password for an identity. Never an administrator.
+        """Create a user without a password for an identity.
 
         The names only describe the new user; they never lead to an existing one.
         """

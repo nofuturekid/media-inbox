@@ -14,6 +14,8 @@ export interface User {
   is_admin: boolean;
   disabled: boolean;
   has_password: boolean;
+  /** Groups of the provider decide about the administrator rights. Only in the list of users. */
+  admin_managed?: boolean;
   language: 'auto' | 'en' | 'de';
   theme: 'auto' | 'light' | 'dark';
   folder: string;

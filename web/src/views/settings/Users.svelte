@@ -50,7 +50,10 @@
     />
   {/snippet}
   {#snippet cell(row)}
-    {#if row.is_admin}<span class="tag own">{T.administrator}</span>{/if}
+    {#if row.is_admin}
+      <span class="tag own">{T.administrator}</span>
+    {/if}
+    {#if row.admin_managed}<span class="sm mut">{T.managedBy(app.me?.oidc ?? '')}</span>{/if}
     {#if row.disabled}<span class="tag">{T.disabled}</span>{/if}
   {/snippet}
 </DataList>
