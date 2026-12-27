@@ -167,7 +167,9 @@ class YtDlp:
             with net.open_url(PYPI_URL) as response:
                 latest = newest_version(json.load(response), self.db.setting("ytdlp_channel"))
         except (OSError, KeyError) as error:
-            raise ValueError("The yt-dlp version cannot be checked right now.") from error
+            self.error = "The yt-dlp version cannot be checked right now."
+            raise ValueError(self.error) from error
+        self.error = ""
         self.db.save_setting("ytdlp_latest", latest)
         self.db.save_setting("ytdlp_checked_at", time.time())
         return latest

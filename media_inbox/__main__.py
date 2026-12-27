@@ -20,9 +20,9 @@ def reset(config_dir: Path, command: str, name: str) -> None:
         print("Sign-in is turned off.")
     else:
         users = Users(db)
-        user = next((u for u in users.all() if u.name.lower() == name.lower()), None)
+        user = users.by_username(name)
         if user is None:
-            raise SystemExit(f"There is no user named {name}.")
+            raise SystemExit(f"There is no user with the username {name}.")
         users.set_password(user.id, getpass.getpass("New password: "))
         print("The password is changed.")
     db.close()
@@ -35,10 +35,10 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("serve", help="start the server (default)")
     commands.add_parser("login-off", help="turn sign-in off")
-    commands.add_parser("set-password", help="set a new password").add_argument("name")
+    commands.add_parser("set-password", help="set a new password").add_argument("username")
     args = parser.parse_args()
     if args.command in ("login-off", "set-password"):
-        reset(find_config_dir(args.config_dir), args.command, getattr(args, "name", ""))
+        reset(find_config_dir(args.config_dir), args.command, getattr(args, "username", ""))
         return
     config = load_config(args.config_dir)
     check_folders(config)

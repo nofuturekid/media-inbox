@@ -89,11 +89,11 @@ class Services:
         while not self._stop.is_set():
             try:
                 self.ytdlp.update_if_due()
-                self.packages.check()
-                if days := self.db.setting("history_days"):
-                    self.queue.clean_history(days)
             except ValueError as error:
                 print(f"Update check: {error}", flush=True)
+            self.packages.check()
+            if days := self.db.setting("history_days"):
+                self.queue.clean_history(days)
             self._stop.wait(3600)
 
 
@@ -135,9 +135,9 @@ class Session:
 
 
 class LoginBody(BaseModel):
-    """Name and password."""
+    """Username and password."""
 
-    name: str
+    username: str
     password: str
     device: str = "Browser"
 
@@ -146,6 +146,8 @@ class LoginModeBody(BaseModel):
     """Turns sign-in on or off."""
 
     mode: Literal["off", "password"]
+    # For the account that turns it on.
+    username: str | None = None
     password: str = ""
 
 
@@ -175,16 +177,24 @@ class TargetPathBody(BaseModel):
 class ProfileBody(BaseModel):
     """Personal settings."""
 
-    name: str | None = Field(None, min_length=1, max_length=60)
+    # Empty means the username is shown.
+    display_name: str | None = None
     language: Literal["auto", "en", "de"] | None = None
     theme: Literal["auto", "light", "dark"] | None = None
     folder: str | None = None
 
 
+class UsernameBody(BaseModel):
+    """The name for signing in."""
+
+    username: str
+
+
 class UserBody(BaseModel):
     """A new user."""
 
-    name: str
+    username: str
+    display_name: str = ""
     password: str
     is_admin: bool = False
 
@@ -192,7 +202,8 @@ class UserBody(BaseModel):
 class UserChangeBody(BaseModel):
     """Changes to a user by an administrator."""
 
-    name: str | None = None
+    username: str | None = None
+    display_name: str | None = None
     is_admin: bool | None = None
     disabled: bool | None = None
     new_password: str | None = None
@@ -566,16 +577,22 @@ def add_account_routes(app: FastAPI) -> None:
     @app.get("/api/login")
     def login_mode(app: App) -> dict[str, str | None]:
         provider = app.oidc.config
-        return {"mode": app.db.setting("login"), "oidc": provider.label if provider else None}
+        secure = app.config.public_url.startswith("https://")
+        return {
+            "mode": app.db.setting("login"),
+            "oidc": provider.label if provider else None,
+            # Browsers only keep the sign-in at this address, not through plain http.
+            "address": app.config.public_url if secure else None,
+        }
 
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response, app: App) -> dict[str, Any]:
         client = request.client.host if request.client else ""
         request.app.state.guard.check(client)
-        user = app.users.check_password(body.name, body.password)
+        user = app.users.check_password(body.username, body.password)
         if user is None:
             request.app.state.guard.failed(client)
-            raise HTTPException(401, "Name or password is wrong.")
+            raise HTTPException(401, "Username or password is wrong.")
         device, key = app.users.add_device(user.id, body.device, fresh=True)
         set_cookie(app, request, response, key)
         return profile(app, Session(user, device))
@@ -587,7 +604,10 @@ def add_account_routes(app: FastAPI) -> None:
         if current.device is None:
             if body.mode == "off":
                 return profile(app, current)
-            app.users.set_password(current.user.id, body.password)
+            with app.db.transaction():
+                if body.username is not None:
+                    app.users.update(current.user.id, username=body.username)
+                app.users.set_password(current.user.id, body.password)
             device, key = app.users.add_device(current.user.id, "Browser", fresh=True)
             set_cookie(app, request, response, key)
             current = Session(app.users.get(current.user.id), device)
@@ -608,7 +628,7 @@ def add_account_routes(app: FastAPI) -> None:
             return
         client = request.client.host if request.client else ""
         request.app.state.guard.check(client)
-        if app.users.check_password(current.user.name, body.password) is None:
+        if app.users.check_password(current.user.username, body.password) is None:
             request.app.state.guard.failed(client)
             raise HTTPException(403, "The password is wrong.")
         app.users.update_device(current.device.id, fresh_until=time.time() + FRESH_SECONDS)
@@ -625,6 +645,10 @@ def add_account_routes(app: FastAPI) -> None:
         if "folder" in changes:
             changes["folder"] = net.clean_folder(changes["folder"])
         return asdict(app.users.update(current.user.id, **changes))
+
+    @app.put("/api/me/username")
+    def change_username(body: UsernameBody, app: App, current: Confirmed) -> dict[str, Any]:
+        return asdict(app.users.update(current.user.id, username=body.username))
 
     @app.put("/api/me/password")
     def change_password(body: PasswordBody, app: App, current: Confirmed) -> None:
@@ -707,7 +731,9 @@ def linked_user(app: Services, identity: Identity) -> User:
         config = app.oidc.config
         if config is None or not identity.groups & set(config.groups):
             raise OidcError("unknown")
-        user = app.users.create_linked(identity.name, identity.issuer, identity.subject)
+        user = app.users.create_linked(
+            identity.username, identity.name, identity.issuer, identity.subject
+        )
     if user.disabled:
         raise OidcError("disabled")
     return user
@@ -1190,7 +1216,9 @@ def add_admin_routes(app: FastAPI) -> None:
 
     @app.post("/api/users", status_code=201)
     def add_user(body: UserBody, app: App, _: ConfirmedAdmin) -> dict[str, Any]:
-        return asdict(app.users.create(body.name, body.password, body.is_admin))
+        return asdict(
+            app.users.create(body.username, body.password, body.is_admin, body.display_name)
+        )
 
     @app.patch("/api/users/{user_id}")
     def change_user(

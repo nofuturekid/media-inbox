@@ -5,6 +5,11 @@ export type Status = 'queued' | 'running' | 'finishing' | 'paused' | 'done' | 'f
 
 export interface User {
   id: number;
+  /** For signing in. */
+  username: string;
+  /** Chosen freely; empty means the username. */
+  display_name: string;
+  /** What is shown. */
   name: string;
   is_admin: boolean;
   disabled: boolean;
@@ -175,6 +180,8 @@ export interface Package {
   revision: string;
   sites: string[];
   error: string;
+  /** Why the last look for updates failed. */
+  check_error: string;
   local: boolean;
   url: string;
   enabled: boolean;

@@ -29,7 +29,9 @@ class Provider(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), ProviderHandler)
         self.issuer = f"http://127.0.0.1:{self.server_port}/app/"
-        self.person: dict[str, Any] = {"sub": "s-1", "name": "Sam", "groups": ["family"]}
+        self.person: dict[str, Any] = {
+            "sub": "s-1", "name": "Sam Example", "preferred_username": "sam", "groups": ["family"],
+        }  # fmt: skip
         self.changes: dict[str, Any] = {}
         self.codes: dict[str, dict[str, str]] = {}
         self.working = True
@@ -123,28 +125,33 @@ def sign_in(client: TestClient, provider: Provider, target: str = "/") -> str:
 
 def test_new_member_of_an_allowed_group(admin: TestClient, provider: Provider) -> None:
     sam = browser(admin)
-    assert sam.get("/api/login").json() == {"mode": "password", "oidc": "Authentik"}
+    assert sam.get("/api/login").json()["oidc"] == "Authentik"
     assert sign_in(sam, provider, "/share?text=https://a.example/x%20y&title=T") == (
         "/share?text=https://a.example/x%20y&title=T"
     )
     me = sam.get("/api/me").json()
-    assert me["user"]["name"] == "Sam" and me["linked"]
+    assert (me["user"]["username"], me["user"]["name"]) == ("sam", "Sam Example")
+    assert me["linked"]
     assert not me["user"]["is_admin"] and not me["user"]["has_password"]
     # The same person again, with another name: still the same user.
-    provider.person |= {"name": "Samuel", "groups": []}
+    provider.person |= {"name": "Samuel", "preferred_username": "other", "groups": []}
     again = browser(admin)
     sign_in(again, provider)
     assert again.get("/api/me").json()["user"]["id"] == me["user"]["id"]
 
 
 def test_names_are_never_used_to_find_a_user(admin: TestClient, provider: Provider) -> None:
-    admin.post("/api/users", json={"name": "Sam", "password": PASSWORD})
-    for person in ({"sub": "s-2", "name": "Sam"}, {"sub": "s-3", "name": "admin"}):
-        provider.person |= person
+    admin.post("/api/users", json={"username": "Sam", "password": PASSWORD})
+    for subject, wanted, expected in (
+        ("s-2", "SAM", "SAM2"), ("s-3", "admin", "admin2"), ("s-4", "", "sam.example"),
+        ("s-5", "Sam  Example ", "sam.example2"), ("s-6", "sam@mail.example", "sam@mail.example"),
+    ):  # fmt: skip
+        provider.person |= {"sub": subject, "preferred_username": wanted}
         visitor = browser(admin)
         assert sign_in(visitor, provider) == "/"
         user = visitor.get("/api/me").json()["user"]
-        assert user["name"] == f"{person['name']} 2" and not user["is_admin"]
+        assert user["username"] == expected and not user["is_admin"]
+        assert user["name"] == "Sam Example"
 
 
 def test_strangers_are_refused(admin: TestClient, provider: Provider) -> None:
@@ -171,9 +178,9 @@ def test_linking_an_existing_account(admin: TestClient, provider: Provider, db: 
     sign_in(phone, provider)
     assert phone.get("/api/me").json()["user"]["is_admin"]
     # An identity belongs to one user only.
-    admin.post("/api/users", json={"name": "Kim", "password": PASSWORD})
+    admin.post("/api/users", json={"username": "Kim", "password": PASSWORD})
     kim = browser(admin)
-    kim.post("/api/login", json={"name": "Kim", "password": PASSWORD})
+    kim.post("/api/login", json={"username": "Kim", "password": PASSWORD})
     url = kim.post("/api/oidc/link", json={}).json()["url"]
     assert kim.get(provider.sign_in(url)).headers["Location"] == "/?signin=taken"
     admin.delete("/api/oidc/link")
@@ -265,7 +272,7 @@ def test_configuration(admin: TestClient, provider: Provider, db: Database) -> N
     for issuer in ("http://auth.example/", "nonsense", provider.issuer + "other/"):
         assert admin.put("/api/oidc", json={**body, "issuer": issuer}).status_code == 400
     sam = browser(admin)
-    sam.post("/api/login", json={"name": "admin", "password": PASSWORD})
+    sam.post("/api/login", json={"username": "admin", "password": PASSWORD})
     db.run("UPDATE devices SET fresh_until = 0")
     assert sam.put("/api/oidc", json=body).status_code == 403
     assert admin.delete("/api/oidc").status_code == 403
@@ -278,7 +285,7 @@ def test_broken_provider_does_not_lock_anybody_out(
     visitor = browser(admin)
     start = visitor.get("/api/oidc/start?target=/history")
     assert start.headers["Location"] == "/history?signin=provider"
-    login = {"name": "admin", "password": PASSWORD}
+    login = {"username": "admin", "password": PASSWORD}
     assert visitor.post("/api/login", json=login).status_code == 200
     # The command works on a running server and with any configuration.
     command = [sys.executable, "-m", "media_inbox", "--config-dir", str(config.config_dir)]

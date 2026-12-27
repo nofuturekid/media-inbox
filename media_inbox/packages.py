@@ -55,6 +55,7 @@ class PackageManager:
             "version": "", "sites": [], "error": "", "local": row is None,
             "url": row["url"] if row else "", "enabled": bool(row["enabled"]) if row else True,
             "revision": row["active"][:10] if row else "",
+            "check_error": row["check_error"] if row else "",
             "can_roll_back": bool(row and row["previous"]),
             "update_available": bool(row and row["latest"] and row["latest"] != row["active"]),
         }  # fmt: skip
@@ -101,7 +102,7 @@ class PackageManager:
                 "INSERT INTO packages (id, url, ref, token, active, latest) "
                 "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET url = excluded.url, "
                 "ref = excluded.ref, token = excluded.token, active = excluded.active, "
-                "latest = excluded.latest, "
+                "latest = excluded.latest, check_error = '', "
                 "previous = CASE WHEN active != excluded.active THEN active ELSE previous END",
                 package.id, source.url, source.ref, source.token, revision, revision,
             )  # fmt: skip
@@ -122,17 +123,25 @@ class PackageManager:
         return errors
 
     def check(self) -> None:
-        """Look for new revisions. Updates are only applied on request."""
+        """Look for new revisions. Updates are only applied on request.
+
+        A failure is kept and shown, or an expired token would look like "no updates".
+        """
         for row in self.db.all("SELECT * FROM packages WHERE url != ''"):
             source = PackageSource(row["url"], row["ref"], row["token"])
+            latest, problem = row["latest"], ""
             try:
                 found = self._git(source, "ls-remote", "--", row["url"], row["ref"] or "HEAD")
-            except ValueError:
-                continue
-            if found.strip():
-                self.db.run(
-                    "UPDATE packages SET latest = ? WHERE id = ?", found.split()[0], row["id"]
-                )
+                if not found.strip():
+                    raise ValueError("The branch or tag does not exist any more.")
+                latest = found.split()[0]
+            except ValueError as error:
+                problem = str(error)
+                print(f"Package {row['id']}: {problem}", flush=True)
+            self.db.run(
+                "UPDATE packages SET latest = ?, check_error = ? WHERE id = ?",
+                latest, problem, row["id"],
+            )  # fmt: skip
         self.reload()
 
     def update(self, package_id: str) -> None:

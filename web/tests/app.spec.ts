@@ -254,9 +254,25 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await page.goto('/settings/general');
   await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('password');
   const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('admin');
   await dialog.getByLabel(say(page, 'Password', 'Passwort')).fill('correct horse');
   await dialog.getByRole('button', { name: say(page, 'Turn on', 'einschalten') }).click();
   await expect(dialog).toBeHidden();
+
+  // The name others see and the one for signing in are separate.
+  const shown = page.getByLabel(say(page, 'Display name', 'Anzeigename'));
+  await shown.fill('Sam Example');
+  await shown.press('Enter');
+  await expect(page.locator('.toast')).toBeHidden({ timeout: 10_000 });
+  await page.getByRole('button', { name: /Change username|Benutzername ändern/ }).click();
+  await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('two words');
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(dialog.getByRole('alert')).toContainText(say(page, 'spaces', 'Leerzeichen'));
+  await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('sam@mail.example');
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(dialog).toBeHidden();
+  await page.goto('/settings/users');
+  await expect(page.locator('tr', { hasText: 'Sam Example' })).toContainText('sam@mail.example');
 
   await page.goto('/settings/devices');
   const pairing = page.waitForResponse('**/api/pairings');
@@ -281,10 +297,10 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   );
   await phone.reload();
   await expect(phone.getByRole('button', { name: 'Sign in' })).toBeVisible();
-  await phone.getByLabel('Name').fill('admin');
+  await phone.getByLabel('Username').fill('sam@mail.example');
   await phone.getByLabel('Password').fill('wrong');
   await phone.getByRole('button', { name: 'Sign in' }).click();
-  await expect(phone.getByRole('alert')).toHaveText('Name or password is wrong.');
+  await expect(phone.getByRole('alert')).toHaveText('Username or password is wrong.');
   await context.close();
 
   await page.goto('/settings/general');
@@ -296,6 +312,7 @@ test('signing in with an external provider', async ({ page, browser }) => {
   await page.goto('/settings/general');
   await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('password');
   const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(say(page, 'Username', 'Benutzername')).fill('admin');
   await dialog.getByLabel(say(page, 'Password', 'Passwort')).fill('correct horse');
   await dialog.getByRole('button', { name: say(page, 'Turn on', 'einschalten') }).click();
   await page.getByRole('button', { name: say(page, 'Set up', 'Einrichten') }).click();

@@ -129,3 +129,29 @@ def test_settings_reach_the_module(packages: PackageManager, registry: SiteRegis
     url = "https://photos.example/a"
     item = registry.find(url).inspect(Context(False, lambda _: {}), url)
     assert item.images == ["https://photos.example/a/1.jpg"]
+
+
+def test_failed_update_check_is_shown_until_one_succeeds(
+    packages: PackageManager, registry: SiteRegistry, tmp_path: Path
+) -> None:
+    repository, moved = tmp_path / "repository", tmp_path / "moved"
+    write_package(repository)
+    commit(repository)
+    packages.install(PackageSource(f"file://{repository}", token="secret"))
+    repository.rename(moved)
+    packages.check()
+    entry = packages.all()[0]
+    assert "cannot be loaded" in entry["check_error"] and "secret" not in str(entry)
+    # The package keeps working, and the problem survives a restart.
+    assert entry["error"] == "" and title(registry) == "One"
+    packages.reload()
+    assert packages.all()[0]["check_error"]
+    moved.rename(repository)
+    packages.check()
+    assert packages.all()[0]["check_error"] == ""
+    # A branch that was deleted is a problem as well.
+    packages.db.run("UPDATE packages SET ref = 'gone'")
+    packages.check()
+    assert "does not exist" in packages.all()[0]["check_error"]
+    packages.install(PackageSource(f"file://{repository}"))
+    assert packages.all()[0]["check_error"] == ""

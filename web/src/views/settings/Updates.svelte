@@ -4,7 +4,7 @@
   import Row from '../../components/Row.svelte';
   import { api, type Package, type Settings, type YtDlp } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
-  import { T } from '../../lib/i18n.svelte';
+  import { fromServer, T } from '../../lib/i18n.svelte';
   import { overlay, type MenuItem } from '../../lib/overlay.svelte';
   import SourceDialog from '../../sheets/SourceDialog.svelte';
 
@@ -74,7 +74,7 @@
   <section>
     <Row
       title="yt-dlp"
-      text={ytdlp.error ||
+      text={fromServer(ytdlp.error) ||
         (ytdlp.update_available
           ? T.versionNew(ytdlp.version, ytdlp.latest)
           : T.versionCurrent(ytdlp.version))}
@@ -136,6 +136,7 @@
     <Row
       title={entry.name}
       text={entry.error ||
+        (entry.check_error && `${T.checkFailed} ${entry.check_error}`) ||
         (entry.update_available
           ? T.versionUpdate(version)
           : [entry.local ? T.packageLocal : T.versionCurrent(version), entry.sites.join(', ')]

@@ -269,6 +269,7 @@ export const de: Messages = {
   readKey: 'Leseschlüssel',
   packageUpdated: 'Das Paket ist aktualisiert.',
   packageLocal: 'Lokaler Ordner',
+  checkFailed: 'Updates können nicht geprüft werden. Ist der Schlüssel abgelaufen?',
 
   devicesIntro: 'Einmal verbunden, bleibt ein Gerät angemeldet, bis Du es entfernst.',
   connectPhone: 'Handy verbinden',
@@ -326,7 +327,14 @@ export const de: Messages = {
   off: 'Aus',
   turnOnLogin: 'Login einschalten',
   turnOnLoginText: 'Wähle ein Passwort für Dein Konto. Auf diesem Gerät bleibst Du angemeldet.',
-  yourName: 'Dein Name',
+  username: 'Benutzername',
+  usernameHelp: 'Zum Anmelden, ohne Leerzeichen. Eine E-Mail-Adresse geht auch.',
+  changeUsername: 'Benutzername ändern',
+  displayName: 'Anzeigename',
+  displayNameHelp: 'Das sehen die anderen. Leer heißt: Benutzername.',
+  noPassword: (provider) =>
+    `Lege ein Passwort fest, damit Du Dich auch ohne ${provider} anmelden kannst.`,
+  setPassword: 'Passwort festlegen',
   parallel: 'Gleichzeitige Downloads',
   keepHistory: 'Verlauf behalten',
   keepHistoryHelp: 'Entfernt nur Einträge, nie Dateien',
@@ -347,6 +355,7 @@ export const de: Messages = {
   leaveEmpty: 'Leer lassen, um es zu behalten',
 
   signIn: 'Anmelden',
+  wrongAddress: 'Unter dieser Adresse bleibst Du nicht angemeldet. Bitte nimm:',
   signInWith: (provider) => `Mit ${provider} anmelden`,
   or: 'oder',
   confirmWith: (provider) => `Mit ${provider} bestätigen`,
@@ -370,7 +379,7 @@ export const de: Messages = {
   providerLabel: 'Name auf der Anmeldeseite',
   allowedGroups: 'Konten für diese Gruppen anlegen',
   allowedGroupsHelp:
-    'Mitglieder bekommen bei der ersten Anmeldung ein Konto, nie als Administrator. Leer heißt: nur verknüpfte Konten.',
+    'Empfehlung: leer lassen, Konten hier anlegen und verknüpfen. Mitglieder dieser Gruppen bekämen bei der ersten Anmeldung ein Konto ohne Passwort, nie als Administrator.',
   turnOff: 'Ausschalten',
   signInResult: {
     linked: 'Dein Konto ist verknüpft.',
@@ -396,12 +405,17 @@ export const serverMessages: Record<string, string> = {
   'This input is not valid.': 'Diese Eingabe ist nicht gültig.',
   'This is not a valid link.': 'Das ist kein gültiger Link.',
   'Links into the local network are not allowed.': 'Links ins eigene Netz sind nicht erlaubt.',
-  'Name or password is wrong.': 'Name oder Passwort ist falsch.',
+  'Username or password is wrong.': 'Benutzername oder Passwort ist falsch.',
+  'Please enter a username.': 'Bitte gib einen Benutzernamen ein.',
+  'A username cannot contain spaces.': 'Ein Benutzername darf keine Leerzeichen enthalten.',
+  'The display name is too long.': 'Der Anzeigename ist zu lang.',
+  'The yt-dlp version cannot be checked right now.':
+    'Die yt-dlp-Version kann gerade nicht geprüft werden.',
   'The password is wrong.': 'Das Passwort ist falsch.',
   'The password needs at least 8 characters.': 'Das Passwort braucht mindestens 8 Zeichen.',
   'Too many attempts. Please wait a few minutes.':
     'Zu viele Versuche. Bitte warte ein paar Minuten.',
-  'This name is already taken.': 'Dieser Name ist schon vergeben.',
+  'This username is already taken.': 'Dieser Benutzername ist schon vergeben.',
   'Please enter a name.': 'Bitte gib einen Namen ein.',
   'At least one administrator is required.': 'Es muss mindestens einen Administrator geben.',
   'Only administrators can do this.': 'Das dürfen nur Administratoren.',

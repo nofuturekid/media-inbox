@@ -258,7 +258,7 @@ class JobQueue:
     def _known(self, url: str, kind: str) -> sqlite3.Row | None:
         """Find an earlier or unfinished download of the same address."""
         return self.db.one(
-            "SELECT k.*, u.name FROM ("
+            "SELECT k.*, COALESCE(NULLIF(u.display_name, ''), u.username) AS name FROM ("
             "SELECT user_id, created_at, 1 AS queued FROM jobs WHERE url = ? AND kind = ? "
             f"AND status IN ({_marks(ACTIVE)}) UNION ALL "
             "SELECT user_id, created_at, 0 FROM memory WHERE url = ? AND kind = ?"

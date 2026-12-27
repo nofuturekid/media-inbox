@@ -43,7 +43,11 @@
   {menu}
 >
   {#snippet main(row)}
-    <Item title={row.name} icon="person" note={row.user.id === app.me?.user.id ? T.me : ''} />
+    <Item
+      title={row.name}
+      icon="person"
+      note={[row.username, row.user.id === app.me?.user.id && T.me].filter(Boolean).join(' · ')}
+    />
   {/snippet}
   {#snippet cell(row)}
     {#if row.is_admin}<span class="tag own">{T.administrator}</span>{/if}

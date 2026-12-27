@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from . import usernames
 from .db import Database
 
 PAIRING_SECONDS = 300
@@ -27,6 +28,11 @@ class User:
     """A person using the app."""
 
     id: int
+    # For signing in; nobody else needs to know it.
+    username: str
+    # Chosen freely; empty means the username.
+    display_name: str
+    # What everybody sees.
     name: str
     is_admin: bool
     disabled: bool
@@ -78,9 +84,17 @@ def verify_password(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(digest, raw[16:]) and stored is not None
 
 
+def _display_name(name: str) -> str:
+    name = " ".join(name.split())
+    if len(name) > 60:
+        raise ValueError("The display name is too long.")
+    return name
+
+
 def _user(row: sqlite3.Row) -> User:
     return User(
-        row["id"], row["name"], bool(row["is_admin"]), bool(row["disabled"]),
+        row["id"], row["username"], row["display_name"], row["display_name"] or row["username"],
+        bool(row["is_admin"]), bool(row["disabled"]),
         row["password_hash"] is not None, row["language"], row["theme"], row["folder"],
     )  # fmt: skip
 
@@ -118,38 +132,42 @@ class Users:
         """Return all users."""
         return [_user(row) for row in self.db.all("SELECT * FROM users ORDER BY id")]
 
-    def create(self, name: str, password: str | None = None, is_admin: bool = False) -> User:
+    def create(
+        self, username: str, password: str | None = None, is_admin: bool = False,
+        display_name: str = "",
+    ) -> User:  # fmt: skip
         """Create a user."""
-        name = name.strip()
-        if not 1 <= len(name) <= 60:
-            raise ValueError("Please enter a name.")
-        try:
+        with self.db.transaction():
             user_id = self.db.insert(
-                "INSERT INTO users (name, is_admin, password_hash, created_at) VALUES (?, ?, ?, ?)",
-                name,
-                is_admin,
-                hash_password(password) if password else None,
-                time.time(),
-            )
-        except sqlite3.IntegrityError as error:
-            raise ValueError("This name is already taken.") from error
+                "INSERT INTO users (username, display_name, is_admin, password_hash, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                self._free_username(username), _display_name(display_name), is_admin,
+                hash_password(password) if password else None, time.time(),
+            )  # fmt: skip
         return self.get(user_id)
+
+    def _free_username(self, username: str, user_id: int | None = None) -> str:
+        """Check a username that a user wants to have."""
+        username = usernames.check(username)
+        for user in self.all():
+            if user.id != user_id and usernames.same(user.username) == usernames.same(username):
+                raise ValueError("This username is already taken.")
+        return username
 
     def update(self, user_id: int, **changes: object) -> User:
         """Change fields of a user, keeping at least one active administrator."""
-        allowed = {"name", "is_admin", "disabled", "language", "theme", "folder"}
+        allowed = {
+            "username", "display_name", "is_admin", "disabled", "language", "theme", "folder",
+        }  # fmt: skip
         assert set(changes) <= allowed
-        if "name" in changes:
-            changes["name"] = str(changes["name"]).strip()
-            if not changes["name"]:
-                raise ValueError("Please enter a name.")
         with self.db.transaction():
             self.get(user_id)
+            if "username" in changes:
+                changes["username"] = self._free_username(str(changes["username"]), user_id)
+            if "display_name" in changes:
+                changes["display_name"] = _display_name(str(changes["display_name"]))
             for key, value in changes.items():
-                try:
-                    self.db.run(f"UPDATE users SET {key} = ? WHERE id = ?", value, user_id)
-                except sqlite3.IntegrityError as error:
-                    raise ValueError("This name is already taken.") from error
+                self.db.run(f"UPDATE users SET {key} = ? WHERE id = ?", value, user_id)
             if not self.db.one("SELECT 1 FROM users WHERE is_admin AND NOT disabled"):
                 raise ValueError("At least one administrator is required.")
         return self.get(user_id)
@@ -161,11 +179,17 @@ class Users:
             "UPDATE users SET password_hash = ? WHERE id = ?", hash_password(password), user_id
         )
 
-    def check_password(self, name: str, password: str) -> User | None:
-        """Return the user if name and password match."""
-        row = self.db.one("SELECT * FROM users WHERE name = ?", name.strip())
+    def by_username(self, username: str) -> User | None:
+        """Return the user with this username, in upper or lower case."""
+        wanted = usernames.same(username.strip())
+        return next((user for user in self.all() if usernames.same(user.username) == wanted), None)
+
+    def check_password(self, username: str, password: str) -> User | None:
+        """Return the user if username and password match."""
+        user = self.by_username(username)
+        row = self.db.one("SELECT password_hash FROM users WHERE id = ?", user.id if user else 0)
         valid = verify_password(password, row["password_hash"] if row else None)
-        return _user(row) if valid and row and not row["disabled"] else None
+        return user if valid and user and not user.disabled else None
 
     # Identities at an external provider, recognized by issuer and subject only
 
@@ -195,16 +219,14 @@ class Users:
         """Whether a user can sign in at an external provider."""
         return self.db.one("SELECT 1 FROM identities WHERE user_id = ?", user_id) is not None
 
-    def create_linked(self, name: str, issuer: str, subject: str) -> User:
-        """Create a user without a password for an identity. Never an administrator."""
-        name = name[:50] or "User"
+    def create_linked(self, username: str, name: str, issuer: str, subject: str) -> User:
+        """Create a user without a password for an identity. Never an administrator.
+
+        The names only describe the new user; they never lead to an existing one.
+        """
         with self.db.transaction():
-            taken = {user.name.lower() for user in self.all()}
-            candidate, number = name, 2
-            while candidate.lower() in taken:
-                candidate = f"{name} {number}"
-                number += 1
-            user = self.create(candidate)
+            taken = [user.username for user in self.all()]
+            user = self.create(usernames.derive([username, name], taken), display_name=name[:60])
             self.link(user.id, issuer, subject)
         return user
 

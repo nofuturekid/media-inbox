@@ -4,13 +4,32 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from . import usernames
+
+
+def _separate_usernames(connection: sqlite3.Connection) -> None:
+    """Split the name of a user into one for signing in and one that is shown."""
+    connection.execute("ALTER TABLE users RENAME COLUMN name TO username")
+    connection.execute("ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+    rows = connection.execute("SELECT id, username FROM users ORDER BY id").fetchall()
+    names = {row["id"]: row["username"] for row in rows}
+    for user_id, name in list(names.items()):
+        others = [other for key, other in names.items() if key != user_id]
+        names[user_id] = usernames.derive([name], others)
+        if names[user_id] != name:
+            connection.execute(
+                "UPDATE users SET username = ?, display_name = ? WHERE id = ?",
+                (names[user_id], name, user_id),
+            )
+
+
 # Append new steps; never edit a step that has been released.
-MIGRATIONS = [
+MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     """
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -201,6 +220,11 @@ MIGRATIONS = [
     """
     ALTER TABLE inbox ADD COLUMN thumbnail TEXT NOT NULL DEFAULT '';
     """,
+    _separate_usernames,
+    """
+    -- Why the last look for updates failed; empty after a successful one.
+    ALTER TABLE packages ADD COLUMN check_error TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -235,10 +259,15 @@ class Database:
         version = self._connection.execute("PRAGMA user_version").fetchone()[0]
         if version > len(MIGRATIONS):
             raise RuntimeError("The database was written by a newer version of Media Inbox.")
-        for number, script in enumerate(MIGRATIONS[version:], version + 1):
-            self._connection.executescript(
-                f"BEGIN; {script}; PRAGMA user_version = {number}; COMMIT;"
-            )
+        for number, step in enumerate(MIGRATIONS[version:], version + 1):
+            if isinstance(step, str):
+                self._connection.executescript(
+                    f"BEGIN; {step}; PRAGMA user_version = {number}; COMMIT;"
+                )
+                continue
+            with self.transaction():
+                step(self._connection)
+                self._connection.execute(f"PRAGMA user_version = {number}")
 
     @contextmanager
     def transaction(self) -> Iterator[None]:

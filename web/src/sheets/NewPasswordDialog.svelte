@@ -24,7 +24,12 @@
   }
 </script>
 
-<Dialog title={T.changePassword} {error} {onclose} onsubmit={save}>
+<Dialog
+  title={app.me!.user.has_password ? T.changePassword : T.setPassword}
+  {error}
+  {onclose}
+  onsubmit={save}
+>
   {#if app.me!.user.has_password}
     <Field label={T.password}>
       <input class="in" type="password" autocomplete="current-password" bind:value={current} />

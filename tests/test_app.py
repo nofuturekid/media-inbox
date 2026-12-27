@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +66,7 @@ def test_other_websites_cannot_change_anything(client: TestClient) -> None:
 def test_sensitive_changes_need_sign_in(client: TestClient) -> None:
     source = {"url": "https://git.example/x"}
     assert client.post("/api/packages", json=source).status_code == 403
-    user = {"name": "Eve", "password": PASSWORD}
+    user = {"username": "Eve", "password": PASSWORD}
     assert client.post("/api/users", json=user).status_code == 403
     assert client.post("/api/devices/tokens", json={"name": "x"}).status_code == 403
 
@@ -73,9 +74,9 @@ def test_sensitive_changes_need_sign_in(client: TestClient) -> None:
 def test_sign_in(signed_in: TestClient) -> None:
     browser = other(signed_in)
     assert browser.get("/api/jobs").status_code == 401
-    wrong = {"name": "admin", "password": "wrong"}
+    wrong = {"username": "admin", "password": "wrong"}
     assert browser.post("/api/login", json=wrong).status_code == 401
-    right = {"name": "admin", "password": PASSWORD}
+    right = {"username": "admin", "password": PASSWORD}
     answer = browser.post("/api/login", json=right)
     assert "HttpOnly" in answer.headers["set-cookie"]
     assert browser.get("/api/jobs").status_code == 200
@@ -86,13 +87,13 @@ def test_sign_in(signed_in: TestClient) -> None:
 def test_guessing_is_slowed_down(signed_in: TestClient) -> None:
     browser = other(signed_in)
     for _ in range(5):
-        browser.post("/api/login", json={"name": "admin", "password": "wrong"})
-    right = {"name": "admin", "password": PASSWORD}
+        browser.post("/api/login", json={"username": "admin", "password": "wrong"})
+    right = {"username": "admin", "password": PASSWORD}
     assert browser.post("/api/login", json=right).status_code == 429
 
 
 def test_password_confirmation(signed_in: TestClient, db: Database) -> None:
-    user = {"name": "Sam", "password": PASSWORD}
+    user = {"username": "Sam", "password": PASSWORD}
     db.run("UPDATE devices SET fresh_until = 0")
     answer = signed_in.post("/api/users", json=user)
     assert answer.status_code == 403 and answer.headers["X-Confirm"] == "password"
@@ -125,9 +126,9 @@ def test_pairing(signed_in: TestClient) -> None:
 
 
 def test_users_are_separate(signed_in: TestClient, db: Database) -> None:
-    signed_in.post("/api/users", json={"name": "Sam", "password": PASSWORD})
+    signed_in.post("/api/users", json={"username": "Sam", "password": PASSWORD})
     sam = other(signed_in)
-    sam.post("/api/login", json={"name": "Sam", "password": PASSWORD})
+    sam.post("/api/login", json={"username": "Sam", "password": PASSWORD})
     assert sam.patch("/api/settings", json={"parallel": 1}).status_code == 403
     own = signed_in.get("/api/devices").json()[0]["id"]
     assert sam.delete(f"/api/devices/{own}").status_code == 404
@@ -200,13 +201,13 @@ def test_groups_and_order(client: TestClient) -> None:
 
 def test_groups_respect_visibility(signed_in: TestClient) -> None:
     signed_in.app.state.services.queue._closing = True  # type: ignore[attr-defined]
-    signed_in.post("/api/users", json={"name": "Sam", "password": PASSWORD})
+    signed_in.post("/api/users", json={"username": "Sam", "password": PASSWORD})
     signed_in.patch("/api/settings", json={"visibility": "own"})
     base = "https://videos.example/"
     body = {"url": base, "kind": "video", "entries": [{"url": base + "1"}]}
     group = signed_in.post("/api/groups", json=body).json()["group"]["id"]
     sam = other(signed_in)
-    sam.post("/api/login", json={"name": "Sam", "password": PASSWORD})
+    sam.post("/api/login", json={"username": "Sam", "password": PASSWORD})
     assert sam.get("/api/groups").json() == []
     assert sam.post(f"/api/groups/{group}/pause").status_code == 404
     assert sam.put("/api/queue/order", json={"groups": [group]}).status_code == 404
@@ -240,3 +241,44 @@ def test_filters_and_whole_queue(client: TestClient, db: Database) -> None:
     client.app.state.services.queue.clean_history(30)  # type: ignore[attr-defined]
     assert len(client.get("/api/jobs?view=history").json()) == 0
     assert client.get("/api/storage").json()["total"] > 0
+
+
+def test_names_of_the_own_account(client: TestClient, db: Database) -> None:
+    # Without sign-in, the username is chosen together with the password.
+    assert client.put("/api/me/username", json={"username": "x"}).status_code == 403
+    body = {"mode": "password", "username": "two words", "password": PASSWORD}
+    assert client.put("/api/login", json=body).status_code == 400
+    assert client.get("/api/login").json()["mode"] == "off"
+    client.put("/api/login", json={**body, "username": "sam"})
+    changed = client.patch("/api/me", json={"display_name": "Sam Example"}).json()
+    assert (changed["username"], changed["name"]) == ("sam", "Sam Example")
+    db.run("UPDATE devices SET fresh_until = 0")
+    answer = client.put("/api/me/username", json={"username": "samuel"})
+    assert answer.headers["X-Confirm"] == "password"
+    client.post("/api/confirm", json={"password": PASSWORD})
+    assert client.put("/api/me/username", json={"username": "samuel"}).status_code == 200
+    assert client.get("/api/me").json()["user"]["username"] == "samuel"
+    login = {"username": "Samuel", "password": PASSWORD}
+    assert other(client).post("/api/login", json=login).status_code == 200
+
+
+def test_address_for_signing_in(config: Config, db: Database) -> None:
+    for address, expected in (("https://inbox.example", "https://inbox.example"), ("", None)):
+        with TestClient(create_app(replace(config, public_url=address))) as client:
+            assert client.get("/api/login").json()["address"] == expected
+
+
+def test_one_failing_check_does_not_stop_the_other(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = client.app.state.services  # type: ignore[attr-defined]
+    checked: list[str] = []
+
+    def fail() -> None:
+        services._stop.set()
+        raise ValueError("offline")
+
+    monkeypatch.setattr(services.ytdlp, "update_if_due", fail)
+    monkeypatch.setattr(services.packages, "check", lambda: checked.append("packages"))
+    services._maintain()
+    assert "packages" in checked

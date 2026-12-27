@@ -203,9 +203,9 @@ def test_inbox(client: TestClient) -> None:
 
 def test_personal_and_shared_entries(client: TestClient) -> None:
     client.put("/api/login", json={"mode": "password", "password": PASSWORD})
-    client.post("/api/users", json={"name": "Sam", "password": PASSWORD})
+    client.post("/api/users", json={"username": "Sam", "password": PASSWORD})
     sam = other(client)
-    sam.post("/api/login", json={"name": "Sam", "password": PASSWORD})
+    sam.post("/api/login", json={"username": "Sam", "password": PASSWORD})
     everyone = category(client, "Everyone", shared=True)
     private = category(client, "Private")
     assert [c["name"] for c in sam.get("/api/categories").json()] == ["Everyone"]

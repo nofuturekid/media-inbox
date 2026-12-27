@@ -67,6 +67,7 @@ class Identity:
 
     issuer: str
     subject: str
+    username: str
     name: str
     groups: frozenset[str]
     signed_in_at: float
@@ -209,7 +210,8 @@ class Oidc:
         signed_in = claims.get("auth_time")
         return Identity(
             issuer.rstrip("/"), subject,
-            str(claims.get("name") or claims.get("preferred_username") or "").strip(),
+            str(claims.get("preferred_username") or "").strip(),
+            str(claims.get("name") or "").strip(),
             frozenset(map(str, groups)) if isinstance(groups, list) else frozenset(),
             signed_in if isinstance(signed_in, int | float) else 0,
         )  # fmt: skip

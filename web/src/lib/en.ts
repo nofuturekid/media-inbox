@@ -264,6 +264,7 @@ export const en = {
   readKey: 'Read-only key',
   packageUpdated: 'The package is updated.',
   packageLocal: 'Local folder',
+  checkFailed: 'Cannot check for updates. Has the key expired?',
 
   devicesIntro: 'Once connected, a device stays signed in until you remove it.',
   connectPhone: 'Connect phone',
@@ -321,7 +322,14 @@ export const en = {
   off: 'Off',
   turnOnLogin: 'Turn on sign-in',
   turnOnLoginText: 'Choose a password for your account. You stay signed in on this device.',
-  yourName: 'Your name',
+  username: 'Username',
+  usernameHelp: 'For signing in, without spaces. An e-mail address works as well.',
+  changeUsername: 'Change username',
+  displayName: 'Display name',
+  displayNameHelp: 'What others see. Leave empty to use the username.',
+  noPassword: (provider: string) =>
+    `Set a password, so that you can sign in without ${provider} as well.`,
+  setPassword: 'Set password',
   parallel: 'Simultaneous downloads',
   keepHistory: 'Keep history',
   keepHistoryHelp: 'Removes entries only, never files',
@@ -342,6 +350,7 @@ export const en = {
   leaveEmpty: 'Leave empty to keep it',
 
   signIn: 'Sign in',
+  wrongAddress: 'You cannot stay signed in at this address. Please use:',
   signInWith: (provider: string) => `Sign in with ${provider}`,
   or: 'or',
   confirmWith: (provider: string) => `Confirm with ${provider}`,
@@ -365,7 +374,7 @@ export const en = {
   providerLabel: 'Name on the sign-in page',
   allowedGroups: 'Create accounts for these groups',
   allowedGroupsHelp:
-    'Members get an account when they first sign in, never as administrator. Leave empty to allow linked accounts only.',
+    'Recommended: leave empty, create accounts here and link them. Members of these groups would get an account without a password when they first sign in, never as administrator.',
   turnOff: 'Turn off',
   signInResult: {
     linked: 'Your account is linked.',

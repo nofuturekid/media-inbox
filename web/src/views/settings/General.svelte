@@ -7,10 +7,12 @@
   import LoginDialog from '../../sheets/LoginDialog.svelte';
   import NewPasswordDialog from '../../sheets/NewPasswordDialog.svelte';
   import ProviderDialog from '../../sheets/ProviderDialog.svelte';
+  import UsernameDialog from '../../sheets/UsernameDialog.svelte';
 
   let turningOn = $state(false);
   let changingPassword = $state(false);
   let settingUp = $state(false);
+  let changingName = $state(false);
 
   const me = $derived(app.me!);
   const settings = $derived(app.settings);
@@ -54,6 +56,12 @@
 </script>
 
 <PageHead title={T.general} />
+{#if me.oidc && me.login !== 'off' && !me.user.has_password}
+  <div class="note flex">
+    <span style="flex:1 1 220px">{T.noPassword(me.oidc)}</span>
+    <button class="b" onclick={() => (changingPassword = true)}>{T.setPassword}</button>
+  </div>
+{/if}
 <section>
   <h2>{T.forMe}</h2>
   {#each kinds as kind (kind)}
@@ -106,8 +114,25 @@
     </select>
   </Row>
   {#if me.login !== 'off'}
+    <Row title={T.displayName} text={T.displayNameHelp}>
+      <div style="flex:0 1 220px">
+        <input
+          class="in"
+          maxlength="60"
+          aria-label={T.displayName}
+          placeholder={me.user.username}
+          value={me.user.display_name}
+          onchange={(event) => saveMe({ display_name: event.currentTarget.value })}
+        />
+      </div>
+    </Row>
+    <Row title={T.username} text={me.user.username}>
+      <button class="b" onclick={() => (changingName = true)}>{T.changeUsername}</button>
+    </Row>
     <Row title={T.password}>
-      <button class="b" onclick={() => (changingPassword = true)}>{T.changePassword}</button>
+      <button class="b" onclick={() => (changingPassword = true)}>
+        {me.user.has_password ? T.changePassword : T.setPassword}
+      </button>
     </Row>
     {#if me.oidc}
       <Row title={me.oidc} text={me.linked ? T.linked : T.notLinked}>
@@ -197,3 +222,4 @@
 {#if turningOn}<LoginDialog onclose={() => (turningOn = false)} />{/if}
 {#if changingPassword}<NewPasswordDialog onclose={() => (changingPassword = false)} />{/if}
 {#if settingUp}<ProviderDialog onclose={() => (settingUp = false)} />{/if}
+{#if changingName}<UsernameDialog onclose={() => (changingName = false)} />{/if}
