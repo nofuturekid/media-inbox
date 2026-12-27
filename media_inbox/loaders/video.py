@@ -3,35 +3,14 @@
 import json
 import threading
 from pathlib import Path
-from typing import Any
 
 from ..ytdlp import YtDlp, error_message
 from . import Task
-
-# Only these options exist. Free yt-dlp arguments could run programs on the server.
-HEIGHTS = ("best", "2160", "1440", "1080", "720", "480")
-CONTAINERS = ("mp4", "mkv")
-AUDIO_FORMATS = ("mp3", "m4a", "opus", "flac", "best")
+from .options import check_options
 
 _META = "MI-META "
 _PROGRESS = "MI-PROGRESS "
 _FILE = "MI-FILE "
-
-
-def check_options(kind: str, options: dict[str, Any]) -> dict[str, Any]:
-    """Validate options and fill in defaults."""
-    allowed: dict[str, tuple[str, ...]] = {}
-    if kind == "video":
-        allowed = {"height": HEIGHTS, "container": CONTAINERS}
-    elif kind == "audio":
-        allowed = {"format": AUDIO_FORMATS}
-    if unknown := set(options) - set(allowed):
-        raise ValueError(f"Unknown option: {', '.join(sorted(unknown))}")
-    result = {name: str(options.get(name, values[0])) for name, values in allowed.items()}
-    for name, values in allowed.items():
-        if result[name] not in values:
-            raise ValueError(f"{name} must be one of {', '.join(values)}.")
-    return result
 
 
 def build_args(task: Task) -> list[str]:

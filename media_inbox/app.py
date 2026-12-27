@@ -19,11 +19,14 @@ from . import __version__, net
 from .config import Config, PackageSource
 from .db import Database
 from .events import EventHub
+from .inbox import Inbox
 from .jobs import ACTIVE, FINISHED, AlreadyLoaded, JobQueue
+from .library import Library, Plan
 from .loaders.images import ImageLoader
+from .loaders.options import OPTIONS
 from .loaders.video import VideoLoader
 from .packages import PackageManager, check_source_url
-from .sites import Context, SiteRegistry
+from .sites import Context, Item, Site, SiteRegistry
 from .users import FRESH_SECONDS, Device, User, Users
 from .ytdlp import YtDlp
 
@@ -44,6 +47,8 @@ class Services:
         self.registry = SiteRegistry()
         self.packages = PackageManager(self.db, self.registry, config.config_dir)
         self.context = Context(config.allow_private_urls, self.ytdlp.read)
+        self.library = Library(self.db, self.registry)
+        self.inbox = Inbox(self.db, self.registry, self.context, self.events)
         video = VideoLoader(self.ytdlp)
         self.queue = JobQueue(
             self.db, config, self.registry, self.context, self.events,
@@ -54,11 +59,13 @@ class Services:
     def start(self) -> None:
         """Start background work."""
         self.queue.start()
+        self.inbox.start()
         threading.Thread(target=self._maintain, name="maintenance", daemon=True).start()
 
     def close(self) -> None:
         """Stop background work."""
         self._stop.set()
+        self.inbox.close()
         self.queue.close()
         self.db.close()
 
@@ -181,6 +188,9 @@ class PairBody(BaseModel):
     kind: Literal["browser", "key"] = "browser"
 
 
+Kind = Literal["video", "audio", "images"]
+
+
 class LinkBody(BaseModel):
     """A link."""
 
@@ -194,13 +204,58 @@ class InspectBody(LinkBody):
 
 
 class JobBody(LinkBody):
-    """A new download."""
+    """A new download. Without a preset, the user's default for the kind applies."""
 
-    kind: Literal["video", "audio", "images"]
+    kind: Kind
+    preset: int | None = None
     options: dict[str, str] = {}
-    folder: str = ""
+    category: int | None = None
+    subfolder: str = ""
     title: str = ""
     again: bool = False
+    # Never ask again for this site; None keeps the current choice.
+    always: bool | None = None
+    # The inbox entry this download comes from; it is removed.
+    inbox: int | None = None
+
+
+class ShareBody(LinkBody):
+    """A shared link."""
+
+    title: str = ""
+
+
+class PresetBody(BaseModel):
+    """A preset."""
+
+    name: str
+    kind: Kind
+    options: dict[str, str] = {}
+    shared: bool = False
+
+
+class CategoryBody(BaseModel):
+    """A category."""
+
+    name: str
+    folder: str = ""
+    sites: list[str] = []
+    tags: list[str] = []
+    shared: bool = False
+
+
+class SiteBody(BaseModel):
+    """Changes to a site for everyone. An empty folder means the folder of the kind."""
+
+    folder: str | None = None
+    enabled: bool | None = None
+
+
+class TargetBody(BaseModel):
+    """A new category for existing downloads."""
+
+    jobs: list[int] = Field(min_length=1)
+    category: int | None = None
 
 
 class EntryBody(LinkBody):
@@ -229,6 +284,9 @@ class SettingsBody(BaseModel):
 
     parallel: int | None = Field(None, ge=1, le=10)
     visibility: Literal["all", "own"] | None = None
+    folder_video: str | None = None
+    folder_audio: str | None = None
+    folder_images: str | None = None
     ytdlp_auto_update: Literal["off", "daily", "weekly"] | None = None
     ytdlp_channel: Literal["stable", "nightly"] | None = None
 
@@ -422,6 +480,10 @@ def create_app(config: Config) -> FastAPI:
     async def missing(_: Request, error: LookupError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, 404)
 
+    @app.exception_handler(PermissionError)
+    async def refused(_: Request, error: PermissionError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, 403)
+
     @app.exception_handler(AlreadyLoaded)
     async def known(_: Request, error: AlreadyLoaded) -> JSONResponse:
         return JSONResponse(
@@ -429,7 +491,9 @@ def create_app(config: Config) -> FastAPI:
         )
 
     add_account_routes(app)
+    add_link_routes(app)
     add_download_routes(app)
+    add_library_routes(app)
     add_admin_routes(app)
     return app
 
@@ -565,6 +629,172 @@ def add_account_routes(app: FastAPI) -> None:
         return {"device": device_data(device), "key": key}
 
 
+def plan_download(app: Services, current: Session, body: JobBody) -> tuple[Site, Plan]:
+    """Combine a request with preset, category and folders."""
+    site = app.registry.find(body.url)
+    plan = app.library.plan(
+        current.user, site, body.kind, body.preset, body.options, body.category, body.subfolder
+    )
+    return site, plan
+
+
+def after_download(app: Services, current: Session, body: JobBody, site: Site) -> None:
+    """Remember the choice and clear the inbox entry."""
+    app.library.remember(current.user, site, body.url, body.kind, body.category, body.always)
+    if body.inbox is not None:
+        app.inbox.remove(current.user.id, body.inbox)
+
+
+def read_link(app: Services, url: str, page: int = 1) -> tuple[Site, Item]:
+    """Read a link. Raises an HTTP error with a readable message."""
+    site = app.registry.find(url)
+    try:
+        return site, site.inspect(replace(app.context, page=page), url)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        raise HTTPException(502, f"The link cannot be read: {error}") from error
+
+
+def describe(app: Services, current: Session, url: str, site: Site, item: Item) -> dict[str, Any]:
+    """Return everything the selection sheet shows."""
+    known = app.queue.known_kinds([url, *(entry.url for entry in item.entries)])
+    choice = app.library.choice(current.user, site, url)
+    result = item.to_dict()
+    del result["headers"]
+    for entry in result["entries"]:
+        entry["known"] = known.get(entry["url"], [])
+    return {
+        **result, "url": url, "site": site.id, "name": site.name, "known": known.get(url, []),
+        "suggested_kind": choice["kind"] if choice["kind"] in item.kinds else item.kinds[0],
+        "always": bool(choice["always"]),
+        "categories": app.library.categories(current.user, site.id),
+        "suggested_category": app.library.suggest_category(current.user, site, url, item.tags),
+    }  # fmt: skip
+
+
+def add_link_routes(app: FastAPI) -> None:
+    """Shared links and the inbox."""
+
+    @app.post("/api/match")
+    def match(body: LinkBody, app: App, _: Adding) -> dict[str, Any]:
+        """Tell immediately which site handles a link, without contacting it."""
+        site = app.registry.find(body.url)
+        return {"site": site.id, "name": site.name, "kinds": site.kinds}
+
+    @app.post("/api/inspect")
+    def inspect(body: InspectBody, app: App, current: Adding) -> dict[str, Any]:
+        """Read title, kinds and entries of a link."""
+        url = net.check_url(body.url, app.config.allow_private_urls)
+        return describe(app, current, url, *read_link(app, url, body.page))
+
+    @app.post("/api/share")
+    def share(body: ShareBody, app: App, current: Adding) -> dict[str, Any]:
+        """Decide what happens with a link: start it, ask, choose entries, or keep it.
+
+        The answer has an ``action``: ``started``, ``ask``, ``choose`` or ``inbox``.
+        """
+        url = net.check_url(body.url, app.config.allow_private_urls)
+        site = app.registry.find(url)
+        if not app.library.site_settings(site)["enabled"]:
+            app.inbox.add(current.user.id, url, body.title)
+            return {"action": "inbox", "name": site.name}
+        site, item = read_link(app, url)
+        item.title = item.title or body.title
+        details = describe(app, current, url, site, item)
+        if item.entries:
+            return {"action": "choose", **details}
+        sure = len(item.kinds) == 1 or (details["always"] and details["suggested_kind"])
+        kind = details["suggested_kind"]
+        if not sure or kind in details["known"]:
+            return {"action": "ask", **details}
+        category = details["suggested_category"]
+        plan = app.library.plan(current.user, site, kind, category_id=category)
+        job = app.queue.add(
+            current.user.id, url, kind, plan.options, plan.folder, item.title,
+            category_id=category,
+        )  # fmt: skip
+        return {"action": "started", "job": job, "always": details["always"]}
+
+    @app.get("/api/inbox")
+    def inbox(app: App, current: Full) -> list[dict[str, Any]]:
+        return app.inbox.list(current.user.id)
+
+    @app.post("/api/inbox", status_code=201)
+    def add_to_inbox(body: ShareBody, app: App, current: Adding) -> dict[str, int]:
+        url = net.check_url(body.url, app.config.allow_private_urls)
+        return {"id": app.inbox.add(current.user.id, url, body.title)}
+
+    @app.delete("/api/inbox/{inbox_id}")
+    def remove_from_inbox(inbox_id: int, app: App, current: Full) -> None:
+        app.inbox.remove(current.user.id, inbox_id)
+
+
+def add_library_routes(app: FastAPI) -> None:
+    """Presets, categories and sites."""
+
+    @app.get("/api/presets")
+    def presets(app: App, current: Full) -> dict[str, Any]:
+        """Return the presets and the options a preset can have."""
+        return {"presets": app.library.presets(current.user), "options": OPTIONS}
+
+    @app.post("/api/presets", status_code=201)
+    def add_preset(body: PresetBody, app: App, current: Full) -> dict[str, int]:
+        return {"id": app.library.save_preset(current.user, **body.model_dump())}
+
+    @app.put("/api/presets/{preset_id}")
+    def change_preset(preset_id: int, body: PresetBody, app: App, current: Full) -> None:
+        app.library.save_preset(current.user, **body.model_dump(), preset_id=preset_id)
+
+    @app.post("/api/presets/{preset_id}/default")
+    def set_default_preset(preset_id: int, app: App, current: Full) -> None:
+        app.library.set_default(current.user, preset_id)
+
+    @app.delete("/api/presets/{preset_id}")
+    def delete_preset(preset_id: int, app: App, current: Full) -> None:
+        app.library.delete("presets", preset_id, current.user)
+
+    @app.get("/api/categories")
+    def categories(app: App, current: Full) -> list[dict[str, Any]]:
+        return app.library.categories(current.user)
+
+    @app.post("/api/categories", status_code=201)
+    def add_category(body: CategoryBody, app: App, current: Full) -> dict[str, int]:
+        return {"id": app.library.save_category(current.user, **body.model_dump())}
+
+    @app.put("/api/categories/{category_id}")
+    def change_category(category_id: int, body: CategoryBody, app: App, current: Full) -> None:
+        app.library.save_category(current.user, **body.model_dump(), category_id=category_id)
+
+    @app.delete("/api/categories/{category_id}")
+    def delete_category(category_id: int, app: App, current: Full) -> None:
+        app.library.delete("categories", category_id, current.user)
+
+    @app.get("/api/sites")
+    def sites(app: App, current: Full) -> dict[str, Any]:
+        """Return every site with its settings, and where the user is no longer asked."""
+        return {
+            "sites": [
+                {
+                    "id": site.id, "name": site.name, "urls": site.urls, "kinds": site.kinds,
+                    "package": site.package, **app.library.site_settings(site),
+                }
+                for site in app.registry.all()
+            ],
+            "always": app.library.always(current.user),
+        }  # fmt: skip
+
+    # Declared before the route below, because a site id can contain a slash.
+    @app.delete("/api/sites/always/{key:path}")
+    def ask_again(key: str, app: App, current: Full) -> None:
+        app.library.ask_again(current.user, key)
+
+    @app.patch("/api/sites/{site_id:path}")
+    def change_site(site_id: str, body: SiteBody, app: App, _: Admin) -> None:
+        site = app.registry.get(site_id)
+        if site.id != site_id:
+            raise LookupError("This site does not exist.")
+        app.library.change_site(site, body.folder, body.enabled)
+
+
 def add_download_routes(app: FastAPI) -> None:
     """Links, queue, history and live events."""
 
@@ -578,38 +808,15 @@ def add_download_routes(app: FastAPI) -> None:
             raise LookupError("Download not found.")
         return job
 
-    @app.get("/api/sites")
-    def sites(app: App, _: Full) -> list[dict[str, Any]]:
-        return [
-            {"id": s.id, "name": s.name, "urls": s.urls, "kinds": s.kinds, "package": s.package}
-            for s in app.registry.all()
-        ]
-
-    @app.post("/api/match")
-    def match(body: LinkBody, app: App, _: Adding) -> dict[str, Any]:
-        """Tell immediately which site handles a link, without contacting it."""
-        site = app.registry.find(body.url)
-        return {"site": site.id, "name": site.name, "kinds": site.kinds}
-
-    @app.post("/api/inspect")
-    def inspect(body: InspectBody, app: App, _: Adding) -> dict[str, Any]:
-        """Read title, kinds and entries of a link."""
-        url = net.check_url(body.url, app.config.allow_private_urls)
-        site = app.registry.find(url)
-        try:
-            item = site.inspect(replace(app.context, page=body.page), url)
-        except Exception as error:  # pylint: disable=broad-exception-caught
-            raise HTTPException(502, f"The link cannot be read: {error}") from error
-        result = item.to_dict()
-        del result["headers"]
-        return {**result, "site": site.id, "name": site.name, "url": url}
-
     @app.post("/api/jobs", status_code=201)
     def add_job(body: JobBody, app: App, current: Adding) -> dict[str, Any]:
-        folder = "/".join(part for part in (current.user.folder, body.folder) if part)
-        return app.queue.add(
-            current.user.id, body.url, body.kind, body.options, folder, body.title, body.again
-        )
+        site, plan = plan_download(app, current, body)
+        job = app.queue.add(
+            current.user.id, body.url, body.kind, plan.options, plan.folder, body.title,
+            body.again, plan.category_id, plan.subfolder,
+        )  # fmt: skip
+        after_download(app, current, body, site)
+        return job
 
     @app.get("/api/jobs")
     def jobs(
@@ -659,12 +866,27 @@ def add_download_routes(app: FastAPI) -> None:
 
     @app.post("/api/groups", status_code=201)
     def add_group(body: GroupBody, app: App, current: Adding) -> dict[str, Any]:
-        folder = "/".join(part for part in (current.user.folder, body.folder) if part)
+        site, plan = plan_download(app, current, body)
         entries = [(entry.url, entry.title) for entry in body.entries]
-        return app.queue.add_group(
-            current.user.id, body.url, body.title, entries, body.kind, body.options, folder,
-            body.again,
+        result = app.queue.add_group(
+            current.user.id, body.url, body.title, entries, body.kind, plan.options, plan.folder,
+            body.again, plan.category_id, plan.subfolder,
         )  # fmt: skip
+        after_download(app, current, body, site)
+        return result
+
+    @app.patch("/api/jobs/category")
+    def change_category(body: TargetBody, app: App, current: Full) -> None:
+        """Change the category; files that are already there move along."""
+        for job_id in body.jobs:
+            job = visible_job(app, current, job_id)
+            site = app.registry.get(job["site_id"])
+            owner = app.users.get(job["user_id"])
+            if body.category is not None:
+                # The person who changes it must be able to see the category.
+                app.library.folder(current.user, site, job["kind"], body.category, "")
+            folder = app.library.folder(owner, site, job["kind"], body.category, job["subfolder"])
+            app.queue.change_folder(job_id, folder, body.category, job["subfolder"])
 
     @app.post("/api/groups/{group_id}/{action}")
     def group_action(
@@ -721,6 +943,8 @@ def add_download_routes(app: FastAPI) -> None:
                     except HTTPException:
                         return
                     checked = time.monotonic()
+                if event and event.get("private") and event["user_id"] != current.user.id:
+                    continue
                 if event and only_user(app, current) in (
                     None,
                     event.get("user_id", current.user.id),
@@ -759,7 +983,8 @@ def add_admin_routes(app: FastAPI) -> None:
     @app.patch("/api/settings")
     def change_settings(body: SettingsBody, app: App, _: Admin) -> dict[str, Any]:
         for name, value in given(body).items():
-            app.db.save_setting(name, value)
+            is_folder = name.startswith("folder_")
+            app.db.save_setting(name, net.clean_folder(value) if is_folder else value)
         app.queue.wake()
         return {name: app.db.setting(name) for name in SettingsBody.model_fields}
 

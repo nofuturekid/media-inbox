@@ -129,9 +129,65 @@ MIGRATIONS = [
     ALTER TABLE jobs ADD COLUMN group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL;
     CREATE INDEX jobs_group ON jobs(group_id);
     """,
+    """
+    -- Presets and categories without a user belong to everyone.
+    CREATE TABLE presets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        options TEXT NOT NULL
+    );
+    CREATE TABLE default_presets (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        preset_id INTEGER NOT NULL REFERENCES presets(id) ON DELETE CASCADE,
+        PRIMARY KEY (user_id, kind)
+    );
+    CREATE TABLE categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        sites TEXT NOT NULL,
+        tags TEXT NOT NULL
+    );
+    CREATE TABLE site_settings (
+        site_id TEXT PRIMARY KEY,
+        folder TEXT,
+        enabled INTEGER NOT NULL
+    );
+    -- What a user chose last for a site, and whether to stop asking.
+    CREATE TABLE choices (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        site_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+        always INTEGER NOT NULL,
+        changed_at REAL NOT NULL,
+        PRIMARY KEY (user_id, site_key)
+    );
+    CREATE TABLE inbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        site_id TEXT NOT NULL,
+        kinds TEXT NOT NULL,
+        overview INTEGER NOT NULL DEFAULT 0,
+        read INTEGER NOT NULL DEFAULT 0,
+        error TEXT NOT NULL DEFAULT '',
+        created_at REAL NOT NULL
+    );
+    ALTER TABLE jobs ADD COLUMN category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL;
+    ALTER TABLE jobs ADD COLUMN subfolder TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "folder_video": "videos",
+    "folder_audio": "music",
+    "folder_images": "pictures",
     "login": "off",
     "parallel": 3,
     "visibility": "all",

@@ -17,7 +17,7 @@ from .config import Config
 from .db import Database
 from .events import EventHub
 from .loaders import Stopped, Task
-from .loaders.video import check_options
+from .loaders.options import check_options
 from .sites import KINDS, Context, Item, SiteRegistry
 
 QUEUED, RUNNING, FINISHING, PAUSED = "queued", "running", "finishing", "paused"
@@ -118,6 +118,7 @@ class JobQueue:
     def add(
         self, user_id: int, url: str, kind: str, options: dict[str, Any] | None = None,
         folder: str = "", title: str = "", again: bool = False,
+        category_id: int | None = None, subfolder: str = "",
     ) -> dict[str, Any]:  # fmt: skip
         """Queue a download. Raises AlreadyLoaded unless ``again`` is set."""
         options, folder = self._check_request(kind, options, folder)
@@ -126,13 +127,16 @@ class JobQueue:
         if not again and (known := self._known(url, kind)):
             raise AlreadyLoaded(known["name"] or "", known["created_at"])
         with self._wake:
-            job_id = self._insert(user_id, url, site_id, kind, options, folder, title, None)
+            job_id = self._insert(
+                user_id, url, site_id, kind, options, folder, title, None, category_id, subfolder
+            )
             self._wake.notify_all()
         return self._changed(job_id)
 
     def add_group(
         self, user_id: int, url: str, title: str, entries: list[tuple[str, str]], kind: str,
         options: dict[str, Any] | None = None, folder: str = "", again: bool = False,
+        category_id: int | None = None, subfolder: str = "",
     ) -> dict[str, Any]:  # fmt: skip
         """Queue several entries (address, title) as one group; known ones are skipped."""
         options, folder = self._check_request(kind, options, folder)
@@ -155,7 +159,16 @@ class JobQueue:
                 )  # fmt: skip
                 for clean, (site_id, entry_title) in new.items():
                     self._insert(
-                        user_id, clean, site_id, kind, options, folder, entry_title, group_id
+                        user_id,
+                        clean,
+                        site_id,
+                        kind,
+                        options,
+                        folder,
+                        entry_title,
+                        group_id,
+                        category_id,
+                        subfolder,
                     )
                 self._wake.notify_all()
             result["group"] = self.group(group_id)
@@ -178,15 +191,27 @@ class JobQueue:
 
     def _insert(
         self, user_id: int, url: str, site_id: str, kind: str, options: dict[str, Any],
-        folder: str, title: str, group_id: int | None,
+        folder: str, title: str, group_id: int | None, category_id: int | None, subfolder: str,
     ) -> int:  # fmt: skip
         return self.db.insert(
             "INSERT INTO jobs (work_id, user_id, url, site_id, kind, options, folder, title, "
-            "status, position, created_at, group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?)",
+            "status, position, created_at, group_id, category_id, subfolder) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?)",
             uuid.uuid4().hex, user_id, url, site_id, kind, json.dumps(options), folder,
-            title.strip()[:500], QUEUED, time.time(), group_id,
+            title.strip()[:500], QUEUED, time.time(), group_id, category_id, subfolder,
         )  # fmt: skip
+
+    def known_kinds(self, urls: list[str]) -> dict[str, list[str]]:
+        """Return which kinds of these links were downloaded before."""
+        result: dict[str, list[str]] = {}
+        for start in range(0, len(urls), 500):
+            part = tuple(urls[start : start + 500])
+            for row in self.db.all(
+                f"SELECT DISTINCT url, kind FROM memory WHERE url IN ({_marks(part)})", *part
+            ):
+                result.setdefault(row["url"], []).append(row["kind"])
+        return result
 
     def _known(self, url: str, kind: str) -> sqlite3.Row | None:
         return self.db.one(
@@ -400,10 +425,7 @@ class JobQueue:
                 folders.add(path.parent)
         if row["kind"] == "images":
             for folder in folders - {root}:
-                try:
-                    folder.rmdir()
-                except OSError:
-                    pass  # Not empty: the user keeps other files there.
+                _remove_if_empty(folder)
 
     def wake(self) -> None:
         """Look at the queue again, for example after a setting changed."""
@@ -464,7 +486,7 @@ class JobQueue:
             for key in (
                 "id", "user_id", "url", "site_id", "kind", "folder", "title", "status",
                 "progress", "size", "seconds", "error", "created_at", "finished_at",
-                "group_id", "position",
+                "group_id", "position", "category_id", "subfolder",
             )
         }  # fmt: skip
         result["options"] = json.loads(row["options"])
@@ -621,22 +643,11 @@ class JobQueue:
             source = work / move[0]
             while source.exists():
                 target = root / move[1]
-                target.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    # Reserve the name first, so nothing is ever overwritten.
-                    os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
-                except FileExistsError:
-                    if target.stat().st_size:
-                        move[1] = str(self._free(Path(move[1]), target.suffix))
-                        self.db.run(
-                            "UPDATE jobs SET moves = ? WHERE id = ?", json.dumps(moves), job_id
-                        )
-                        continue
-                try:
-                    _move(source, target)
-                except OSError:
-                    target.unlink()  # Only the reserved, empty name.
-                    raise
+                if not _reserve(target):
+                    move[1] = str(self._free(Path(move[1]), target.suffix))
+                    self._save_moves(job_id, moves)
+                    continue
+                _move_reserved(source, target)
         size = sum((root / name).stat().st_size for _, name in moves if (root / name).exists())
         with self.db.transaction():
             now = time.time()
@@ -653,6 +664,48 @@ class JobQueue:
             self._count(row, size, seconds=row["seconds"] + seconds)
         shutil.rmtree(work, ignore_errors=True)
 
+    def _save_moves(self, job_id: int, moves: list[list[str]]) -> None:
+        self.db.run("UPDATE jobs SET moves = ? WHERE id = ?", json.dumps(moves), job_id)
+
+    def change_folder(
+        self, job_id: int, folder: str, category_id: int | None, subfolder: str
+    ) -> dict[str, Any]:
+        """Change the target of a download; files that are already there move along."""
+        with self._wake:
+            row = self._row(job_id)
+            if row["status"] == FINISHING:
+                raise ValueError("The download is being finished. Please try again.")
+            if row["status"] == DONE and row["folder"] != folder:
+                self._relocate(row, Path(folder))
+            self.db.run(
+                "UPDATE jobs SET folder = ?, category_id = ?, subfolder = ? WHERE id = ?",
+                folder, category_id, subfolder, job_id,
+            )  # fmt: skip
+        return self._changed(job_id)
+
+    def _relocate(self, row: sqlite3.Row, folder: Path) -> None:
+        root = self.config.download_dir
+        moves = json.loads(row["moves"])
+        renamed: dict[Path, Path] = {}
+        for move in moves:
+            old = Path(move[1])
+            source = root / old
+            if not source.is_file():
+                continue  # The user moved or deleted it.
+            if row["kind"] == "images":
+                if old.parent not in renamed:
+                    renamed[old.parent] = self._free(folder / old.parent.name)
+                new = renamed[old.parent] / old.name
+            else:
+                new = self._free(folder / old.name, old.suffix)
+            while not _reserve(root / new):
+                new = self._free(new, new.suffix)
+            _move_reserved(source, root / new)
+            move[1] = str(new)
+            self._save_moves(row["id"], moves)
+        for old_folder in renamed:
+            _remove_if_empty(root / old_folder)
+
     def _count(self, row: sqlite3.Row, size: int, seconds: float = 0, failed: int = 0) -> None:
         self.db.run(
             "INSERT INTO stats VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET "
@@ -665,6 +718,31 @@ class JobQueue:
 
 def _marks(values: tuple[str, ...]) -> str:
     return ",".join("?" * len(values))
+
+
+def _reserve(target: Path) -> bool:
+    """Claim a file name, so nothing is ever overwritten. An empty file counts as claimed."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+    except FileExistsError:
+        return target.is_file() and target.stat().st_size == 0
+    return True
+
+
+def _move_reserved(source: Path, target: Path) -> None:
+    try:
+        _move(source, target)
+    except OSError:
+        target.unlink()  # Only the reserved, empty name.
+        raise
+
+
+def _remove_if_empty(folder: Path) -> None:
+    try:
+        folder.rmdir()
+    except OSError:
+        pass  # The user keeps other files there.
 
 
 def _move(source: Path, target: Path) -> None:

@@ -11,6 +11,11 @@ Share a link, choose what you want, and the server downloads it.
 - **Downloads** of video, audio and images. Almost every site works through
   [yt-dlp](https://github.com/yt-dlp/yt-dlp); sites with special needs are added as
   [packages](docs/site-packages.md).
+- **A tidy target**: folders for video, audio and images, with categories below them. Changing a
+  category later moves the files.
+- **Presets** for quality and format, for everyone or just for you.
+- **An inbox** for links you want to decide on later.
+- **Few questions**: the app asks only if a site offers several kinds, and remembers "always".
 - **A queue that survives restarts**, including downloads that were running.
 - **yt-dlp updates without a new image**: automatic or on request, tested before use, and
   reversible.

@@ -1,11 +1,13 @@
 """Loads a list of images."""
 
 import json
+import subprocess
 import time
 from pathlib import Path
 
 from .. import net
 from . import Task
+from .options import check_options
 
 TYPES = {
     "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
@@ -23,14 +25,33 @@ class ImageLoader:
         """Download into the work folder and return the finished files."""
         urls = self._urls(task)
         width = max(3, len(str(len(urls))))
+        wanted = check_options("images", task.options)["format"]
         files: list[Path] = []
         for number, url in enumerate(urls, 1):
             task.check_stop()
             name = f"{number:0{width}}"
             found = [path for path in task.work.glob(f"{name}.*") if path.suffix != ".part"]
-            files.append(found[0] if found else self._load_one(task, url, name))
+            path = found[0] if found else self._load_one(task, url, name)
+            files.append(path if wanted == "original" else self._convert(path, f".{wanted}"))
             task.report(progress=number / len(urls))
         return files
+
+    @staticmethod
+    def _convert(path: Path, suffix: str) -> Path:
+        """Convert an image. Animations stay as they are, they would lose all but one frame."""
+        if path.suffix in (suffix, ".gif"):
+            return path
+        target = path.with_suffix(suffix)
+        temporary = path.with_name(f"converted{suffix}")
+        done = subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-i", str(path), "-frames:v", "1", "-q:v", "2",
+             str(temporary)],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False,
+        )  # fmt: skip
+        if done.returncode:
+            raise ValueError(f"Image {path.stem} cannot be converted.")
+        path.unlink()
+        return temporary.replace(target)
 
     @staticmethod
     def _urls(task: Task) -> list[str]:

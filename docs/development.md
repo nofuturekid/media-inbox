@@ -15,6 +15,8 @@ server and include killing the server during a download.
 | `app.py` | HTTP API and access rules |
 | `jobs.py` | Queue, restarts, moving finished files |
 | `loaders/` | Fetch files into a work folder |
+| `library.py` | Presets, categories and target folders |
+| `inbox.py` | Links that wait for a decision |
 | `sites.py`, `packages.py` | Site format, installing packages |
 | `ytdlp.py` | Running and updating yt-dlp |
 | `users.py` | Users, devices, pairing |

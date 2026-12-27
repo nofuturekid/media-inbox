@@ -87,6 +87,8 @@ class Site:
     package: str = ""
     module: ModuleType | None = None
     settings: dict[str, Any] = field(default_factory=dict, compare=False)
+    # Target folder instead of the one for the kind.
+    folder: str = ""
 
     def match(self, url: str) -> int:
         """Return how specific this site matches a URL; 0 means not at all."""
@@ -181,6 +183,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
         urls = tuple(str(url).lower() if "/" not in url else str(url) for url in data["urls"])
         kinds = tuple(data["kinds"])
         settings = dict(data.get("settings", {}))
+        folder_name = net.clean_folder(str(data.get("folder", "")))
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(f"{name}/site.toml is not valid: {error}") from error
     if not _ID.fullmatch(name):
@@ -200,7 +203,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
             raise ValueError(f"{name}/module.py failed: {error}") from error
     return Site(
         f"{package_id}/{name}" if package_id != "builtin" else name,
-        str(data.get("name", name)), urls, kinds, package_id, module, settings,
+        str(data.get("name", name)), urls, kinds, package_id, module, settings, folder_name,
     )  # fmt: skip
 
 
@@ -218,6 +221,10 @@ class SiteRegistry:
     def all(self) -> list[Site]:
         """Return every known site."""
         return [*self._added, *self._builtin]
+
+    def get(self, site_id: str) -> Site:
+        """Return a site by its id, or the generic one if its package is gone."""
+        return next((site for site in self.all() if site.id == site_id), GENERIC)
 
     def find(self, url: str) -> Site:
         """Return the most specific site for a URL, or the generic one."""

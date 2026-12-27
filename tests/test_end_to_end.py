@@ -1,5 +1,6 @@
 """Runs the real server with the real yt-dlp against a local web server."""
 
+import base64
 import json
 import os
 import re
@@ -21,7 +22,10 @@ import pytest
 from .conftest import wait_for
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
-PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+# One white pixel.
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+)
 
 
 class Media(ThreadingHTTPServer):
@@ -158,7 +162,7 @@ def test_audio(app: App, media: Media) -> None:
     url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
     app.call("POST", "/api/jobs", {"url": url, "kind": "audio"})
     job = wait_for(lambda: app.job("history"), 40)
-    assert job["files"] == ["clip.mp3"], job
+    assert job["files"] == ["music/clip.mp3"], job
 
 
 def test_images_from_a_package(app: App, media: Media) -> None:
@@ -173,9 +177,13 @@ def test_images_from_a_package(app: App, media: Media) -> None:
     )
     app.call("POST", "/api/packages/reload")
     url = f"http://127.0.0.1:{media.server_port}/album"
-    app.call("POST", "/api/jobs", {"url": url, "kind": "images"})
+    app.call("POST", "/api/jobs", {"url": url, "kind": "images", "options": {"format": "jpg"}})
     job = wait_for(lambda: app.job("history"), 20)
-    assert job["files"] == ["Album/001.png", "Album/002.png", "Album/003.png"], job
+    assert job["files"] == [
+        "pictures/Album/001.jpg",
+        "pictures/Album/002.jpg",
+        "pictures/Album/003.jpg",
+    ], job
 
 
 def test_direct_media_address(app: App, media: Media) -> None:
@@ -192,7 +200,7 @@ def test_direct_media_address(app: App, media: Media) -> None:
     app.call("POST", "/api/packages/reload")
     app.call("POST", "/api/jobs", {"url": f"{base}/watch/7", "kind": "video"})
     job = wait_for(lambda: app.job("history"), 20)
-    assert job["files"] == ["Real title.mp4"], job
+    assert job["files"] == ["videos/Real title.mp4"], job
 
 
 def test_events(app: App, media: Media) -> None:
