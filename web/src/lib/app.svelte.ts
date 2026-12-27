@@ -47,6 +47,9 @@ class App {
   /** The total speed of the last seconds. */
   speeds = $state<number[]>(Array(30).fill(0));
 
+  /** What came out of a sign-in at an external provider; shown once. */
+  signInResult = $state('');
+
   private toastTimer = 0;
   private reloadTimer = 0;
   private events: EventSource | null = null;
@@ -57,6 +60,16 @@ class App {
 
   get isAdmin(): boolean {
     return this.me?.user.is_admin ?? false;
+  }
+
+  /** Take the result of an external sign-in out of the address. */
+  readSignInResult(): void {
+    const url = new URL(location.href);
+    this.signInResult = url.searchParams.get('signin') ?? '';
+    if (!this.signInResult) return;
+    // Only this one value is removed; what was shared has to stay as it is.
+    const rest = url.search.replace(/([?&])signin=[^&]*$/, '');
+    history.replaceState(null, '', url.pathname + rest + url.hash);
   }
 
   // Navigation
@@ -121,6 +134,8 @@ class App {
     }
     this.online = true;
     this.signedOut = false;
+    if (this.signInResult) this.say(T.signInResult[this.signInResult] ?? '');
+    this.signInResult = '';
     await this.try(async () => {
       await Promise.all([this.loadLibrary(), this.loadInbox(), this.loadQueue()]);
     });

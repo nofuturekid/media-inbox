@@ -21,6 +21,7 @@
     () => app.stop(),
   );
   setLanguage('auto');
+  app.readSignInResult();
   if (location.pathname !== '/pair') void app.start();
 
   $effect(() => {

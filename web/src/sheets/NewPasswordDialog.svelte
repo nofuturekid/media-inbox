@@ -1,7 +1,7 @@
 <script lang="ts">
   import Dialog from '../components/Dialog.svelte';
   import Field from '../components/Field.svelte';
-  import { api } from '../lib/api';
+  import { api, type Me } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { fromServer, T } from '../lib/i18n.svelte';
 
@@ -13,8 +13,9 @@
 
   async function save() {
     try {
-      await api('POST', '/confirm', { password: current });
+      if (app.me!.user.has_password) await api('POST', '/confirm', { password: current });
       await api('PUT', '/me/password', { password: current, new_password: next });
+      app.setMe(await api<Me>('GET', '/me'));
       app.say(T.saved);
       onclose();
     } catch (problem) {
@@ -24,9 +25,11 @@
 </script>
 
 <Dialog title={T.changePassword} {error} {onclose} onsubmit={save}>
-  <Field label={T.password}>
-    <input class="in" type="password" autocomplete="current-password" bind:value={current} />
-  </Field>
+  {#if app.me!.user.has_password}
+    <Field label={T.password}>
+      <input class="in" type="password" autocomplete="current-password" bind:value={current} />
+    </Field>
+  {/if}
   <Field label={T.newPassword} help={T.passwordHelp}>
     <input class="in" type="password" autocomplete="new-password" bind:value={next} />
   </Field>

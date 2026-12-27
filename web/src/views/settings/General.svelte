@@ -6,9 +6,11 @@
   import { T } from '../../lib/i18n.svelte';
   import LoginDialog from '../../sheets/LoginDialog.svelte';
   import NewPasswordDialog from '../../sheets/NewPasswordDialog.svelte';
+  import ProviderDialog from '../../sheets/ProviderDialog.svelte';
 
   let turningOn = $state(false);
   let changingPassword = $state(false);
+  let settingUp = $state(false);
 
   const me = $derived(app.me!);
   const settings = $derived(app.settings);
@@ -29,6 +31,17 @@
       await api('POST', `/presets/${id}/default`);
       await app.loadLibrary();
     });
+
+  const link = () =>
+    app.try(async () => {
+      const body = { target: '/settings/general' };
+      location.assign((await api<{ url: string }>('POST', '/oidc/link', body)).url);
+    });
+  const unlink = () =>
+    app.try(async () => {
+      await api('DELETE', '/oidc/link');
+      app.setMe(await api<Me>('GET', '/me'));
+    }, T.saved);
 
   async function changeLogin(select: HTMLSelectElement) {
     const mode = select.value;
@@ -96,6 +109,14 @@
     <Row title={T.password}>
       <button class="b" onclick={() => (changingPassword = true)}>{T.changePassword}</button>
     </Row>
+    {#if me.oidc}
+      <Row title={me.oidc} text={me.linked ? T.linked : T.notLinked}>
+        {#if !me.linked}<button class="b" onclick={link}>{T.linkAccount}</button>
+        {:else if me.user.has_password}
+          <button class="b" onclick={unlink}>{T.unlinkAccount}</button>
+        {/if}
+      </Row>
+    {/if}
   {/if}
 </section>
 
@@ -113,6 +134,13 @@
         <option value="password">{T.password}</option>
       </select>
     </Row>
+    {#if me.login !== 'off'}
+      <Row title={T.provider} text={me.oidc ? T.providerOn(me.oidc) : T.providerOff}>
+        <button class="b" onclick={() => (settingUp = true)}>
+          {me.oidc ? T.change : T.setUp}
+        </button>
+      </Row>
+    {/if}
     <Row title={T.parallel}>
       <select
         class="in"
@@ -168,3 +196,4 @@
 
 {#if turningOn}<LoginDialog onclose={() => (turningOn = false)} />{/if}
 {#if changingPassword}<NewPasswordDialog onclose={() => (changingPassword = false)} />{/if}
+{#if settingUp}<ProviderDialog onclose={() => (settingUp = false)} />{/if}

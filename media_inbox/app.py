@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
@@ -27,12 +27,15 @@ from .library import Library, Plan
 from .loaders.images import ImageLoader
 from .loaders.options import OPTIONS
 from .loaders.video import VideoLoader
+from .oidc import Identity, Oidc, OidcConfig, OidcError, Pending, safe_target
 from .packages import PackageManager, check_source_url
 from .sites import Context, Item, Site, SiteRegistry
 from .users import FRESH_SECONDS, Device, User, Users
 from .ytdlp import YtDlp
 
 COOKIE = "media_inbox"
+OIDC_COOKIE = "media_inbox_signin"
+OIDC_PATH = "/api/oidc"
 COOKIE_SECONDS = 400 * 86400  # The longest time browsers accept; renewed on every start.
 # The built interface, and files whose address must never change.
 WEB = Path(__file__).parent / "web"
@@ -51,6 +54,7 @@ class Services:
         self.config = config
         self.db = Database(config.config_dir / "media-inbox.db")
         self.users = Users(self.db)
+        self.oidc = Oidc(self.db)
         self.events = EventHub()
         self.ytdlp = YtDlp(self.db, config.config_dir)
         self.registry = SiteRegistry()
@@ -150,6 +154,22 @@ class PasswordBody(BaseModel):
 
     password: str
     new_password: str = ""
+
+
+class OidcBody(BaseModel):
+    """An external provider. An empty secret keeps the stored one."""
+
+    issuer: str = Field(max_length=500)
+    client_id: str = Field(max_length=500)
+    client_secret: str = Field("", max_length=2000)
+    label: str = Field("Authentik", min_length=1, max_length=40)
+    groups: list[str] = []
+
+
+class TargetPathBody(BaseModel):
+    """Where to return to after a sign-in at the provider; only paths of this app."""
+
+    target: str = "/"
 
 
 class ProfileBody(BaseModel):
@@ -445,6 +465,8 @@ def profile(app: Services, current: Session) -> dict[str, Any]:
         "user": asdict(current.user),
         "device": device_data(current.device) if current.device else None,
         "login": app.db.setting("login"),
+        "oidc": provider.label if (provider := app.oidc.config) else None,
+        "linked": app.users.is_linked(current.user.id),
         "version": __version__,
     }
 
@@ -505,6 +527,10 @@ def create_app(config: Config) -> FastAPI:
     async def refused(_: Request, error: PermissionError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, 403)
 
+    @app.exception_handler(OidcError)
+    async def provider_failed(_: Request, error: OidcError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, 502)
+
     @app.exception_handler(AlreadyLoaded)
     async def known(_: Request, error: AlreadyLoaded) -> JSONResponse:
         return JSONResponse(
@@ -518,6 +544,7 @@ def create_app(config: Config) -> FastAPI:
         )
 
     add_account_routes(app)
+    add_oidc_routes(app)
     add_link_routes(app)
     add_download_routes(app)
     add_library_routes(app)
@@ -534,8 +561,9 @@ def add_account_routes(app: FastAPI) -> None:
         return {"status": "ok"}
 
     @app.get("/api/login")
-    def login_mode(app: App) -> dict[str, str]:
-        return {"mode": app.db.setting("login")}
+    def login_mode(app: App) -> dict[str, str | None]:
+        provider = app.oidc.config
+        return {"mode": app.db.setting("login"), "oidc": provider.label if provider else None}
 
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response, app: App) -> dict[str, Any]:
@@ -655,6 +683,153 @@ def add_account_routes(app: FastAPI) -> None:
             set_cookie(app, request, response, key)
             return {"device": device_data(device)}
         return {"device": device_data(device), "key": key}
+
+
+def redirect_uri(app: Services, request: Request) -> str:
+    """Return the address the provider sends the browser back to."""
+    base = app.config.public_url or str(request.base_url).rstrip("/")
+    return f"{base}{OIDC_PATH}/callback"
+
+
+def with_result(target: str, code: str) -> str:
+    """Add the result of a sign-in to an internal address, for the interface to show."""
+    path, mark, fragment = target.partition("#")
+    return f"{path}{'&' if '?' in path else '?'}signin={code}{mark}{fragment}"
+
+
+def linked_user(app: Services, identity: Identity) -> User:
+    """Return the user of an identity, or create one for a member of an allowed group."""
+    user = app.users.by_identity(identity.issuer, identity.subject)
+    if user is None:
+        config = app.oidc.config
+        if config is None or not identity.groups & set(config.groups):
+            raise OidcError("unknown")
+        user = app.users.create_linked(identity.name, identity.issuer, identity.subject)
+    if user.disabled:
+        raise OidcError("disabled")
+    return user
+
+
+def add_oidc_routes(app: FastAPI) -> None:
+    """Sign-in with an external provider."""
+
+    def begin(
+        app: Services, request: Request, response: Response, purpose: Any, target: str,
+        device: Device | None = None,
+    ) -> str:  # fmt: skip
+        url, browser = app.oidc.start(
+            purpose, target, redirect_uri(app, request), device.id if device else None
+        )
+        response.set_cookie(
+            OIDC_COOKIE, browser, max_age=600, path=OIDC_PATH, httponly=True, samesite="lax",
+            secure=is_secure(app, request),
+        )  # fmt: skip
+        return url
+
+    @app.get(f"{OIDC_PATH}/start")
+    def start(request: Request, app: App, target: str = "/") -> Response:
+        response = RedirectResponse("/", 303)
+        try:
+            response.headers["Location"] = begin(app, request, response, "login", target)
+        except OidcError as error:
+            print(f"External sign-in: {error}", flush=True)
+            response.headers["Location"] = with_result(safe_target(target), error.code)
+        return response
+
+    @app.post(f"{OIDC_PATH}/link")
+    def link(
+        body: TargetPathBody, request: Request, response: Response, app: App, current: Confirmed
+    ) -> dict[str, str]:
+        return {"url": begin(app, request, response, "link", body.target, current.device)}
+
+    @app.post(f"{OIDC_PATH}/confirm")
+    def confirm(
+        body: TargetPathBody, request: Request, response: Response, app: App, current: Full
+    ) -> dict[str, str]:
+        """Confirm a sensitive change by signing in at the provider again."""
+        if not app.users.is_linked(current.user.id):
+            raise ValueError("Your account is not linked.")
+        return {"url": begin(app, request, response, "confirm", body.target, current.device)}
+
+    @app.delete(f"{OIDC_PATH}/link")
+    def unlink(app: App, current: Confirmed) -> None:
+        app.users.unlink(current.user.id)
+
+    @app.get(f"{OIDC_PATH}/callback")
+    def callback(
+        request: Request, app: App, state: str = "", code: str = "", error: str = ""
+    ) -> Response:
+        response = RedirectResponse("/", 303)
+        target = "/"
+        try:
+            pending = app.oidc.take(state, request.cookies.get(OIDC_COOKIE, ""))
+            target = pending.target
+            if error or not code:
+                raise OidcError("canceled", error)
+            identity = app.oidc.finish(pending, code)
+            result = complete(request, response, app, pending, identity)
+            response.headers["Location"] = with_result(target, result) if result else target
+        except OidcError as problem:
+            print(f"External sign-in: {problem}", flush=True)
+            response.headers["Location"] = with_result(target, problem.code)
+        response.delete_cookie(OIDC_COOKIE, path=OIDC_PATH)
+        return response
+
+    def complete(
+        request: Request, response: Response, app: Services, pending: Pending, identity: Identity
+    ) -> str:
+        if pending.purpose == "login":
+            if app.db.setting("login") == "off":
+                return ""
+            user = linked_user(app, identity)
+            _, key = app.users.add_device(user.id, "Browser", fresh=identity.fresh)
+            set_cookie(app, request, response, key)
+            return ""
+        # Linking and confirming only work for the signed-in device that asked for it.
+        try:
+            current = session(request, app)
+        except HTTPException as error:
+            raise OidcError("expired") from error
+        if current.device is None or current.device.id != pending.device_id:
+            raise OidcError("expired")
+        if pending.purpose == "link":
+            try:
+                app.users.link(current.user.id, identity.issuer, identity.subject)
+            except ValueError as error:
+                raise OidcError("taken") from error
+            return "linked"
+        owner = app.users.by_identity(identity.issuer, identity.subject)
+        if owner is None or owner.id != current.user.id or not identity.fresh:
+            raise OidcError("unconfirmed")
+        app.users.update_device(current.device.id, fresh_until=time.time() + FRESH_SECONDS)
+        return "confirmed"
+
+    @app.get(OIDC_PATH)
+    def settings(request: Request, app: App, _: Admin) -> dict[str, Any]:
+        config = app.oidc.config or OidcConfig()
+        return {
+            "issuer": config.issuer, "client_id": config.client_id, "label": config.label,
+            "groups": config.groups, "has_secret": bool(config.client_secret),
+            "redirect_uri": redirect_uri(app, request),
+        }  # fmt: skip
+
+    @app.put(OIDC_PATH)
+    def configure(body: OidcBody, app: App, _: ConfirmedAdmin) -> None:
+        old = app.oidc.config
+        secret = body.client_secret.strip()
+        # The stored secret is never sent to another provider.
+        if not secret and old and old.issuer == body.issuer.strip():
+            secret = old.client_secret
+        groups = tuple(group.strip() for group in body.groups if group.strip())
+        app.oidc.configure(
+            OidcConfig(
+                body.issuer.strip(), body.client_id.strip(), secret, body.label.strip(), groups
+            )
+        )
+
+    @app.delete(OIDC_PATH)
+    def turn_off(app: App, _: ConfirmedAdmin) -> None:
+        app.oidc.configure(None)
 
 
 def plan_download(app: Services, current: Session, body: JobBody) -> tuple[Site, Plan]:

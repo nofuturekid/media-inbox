@@ -1331,7 +1331,10 @@ dialog.at::backdrop {
   text-align: center;
   margin-top: 16px;
 }
-nav.main a,
+a.b {
+  color: inherit;
+  text-decoration: none;
+}
 .sub a,
 .seg a {
   color: inherit;

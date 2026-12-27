@@ -347,6 +347,43 @@ export const de: Messages = {
   leaveEmpty: 'Leer lassen, um es zu behalten',
 
   signIn: 'Anmelden',
+  signInWith: (provider) => `Mit ${provider} anmelden`,
+  or: 'oder',
+  confirmWith: (provider) => `Mit ${provider} bestätigen`,
+  confirmWithText:
+    'Du meldest Dich dort noch einmal an und kommst hierher zurück. Wiederhole dann, was Du ändern wolltest.',
+  linked: 'Mit Deinem Konto verknüpft',
+  notLinked: 'Verknüpfen, um Dich dort mit diesem Konto anzumelden',
+  linkAccount: 'Verknüpfen',
+  unlinkAccount: 'Verknüpfung lösen',
+  provider: 'Externe Anmeldung',
+  providerOff: 'Zum Beispiel mit Authentik, zusätzlich zum Passwort',
+  providerOn: (label) => `Eingerichtet: ${label}`,
+  setUp: 'Einrichten',
+  providerAddress: 'Adresse (Issuer)',
+  providerAddressHelp:
+    'In Authentik: „OpenID Configuration Issuer“ des Providers, endet auf /application/o/…/',
+  redirectAddress: 'Trage diese Redirect-Adresse beim Provider ein',
+  clientId: 'Client-ID',
+  clientSecret: 'Client-Secret',
+  secretKept: 'Leer lassen, um das gespeicherte zu behalten',
+  providerLabel: 'Name auf der Anmeldeseite',
+  allowedGroups: 'Konten für diese Gruppen anlegen',
+  allowedGroupsHelp:
+    'Mitglieder bekommen bei der ersten Anmeldung ein Konto, nie als Administrator. Leer heißt: nur verknüpfte Konten.',
+  turnOff: 'Ausschalten',
+  signInResult: {
+    linked: 'Dein Konto ist verknüpft.',
+    confirmed: 'Bestätigt. Wiederhole jetzt Deine Änderung.',
+    unconfirmed: 'Das wurde nicht bestätigt. Melde Dich noch einmal mit dem verknüpften Konto an.',
+    unknown:
+      'Dieses externe Konto ist nicht verknüpft. Melde Dich mit Passwort an und verknüpfe es in den Einstellungen.',
+    taken: 'Dieses externe Konto gehört zu einem anderen Benutzer.',
+    disabled: 'Dieses Konto ist gesperrt.',
+    canceled: 'Die Anmeldung wurde abgebrochen.',
+    expired: 'Die Anmeldung hat zu lange gedauert. Bitte versuch es nochmal.',
+    provider: 'Der Provider hat nicht brauchbar geantwortet. Dein Passwort funktioniert weiter.',
+  },
   confirmTitle: 'Passwort bestätigen',
   confirmText: 'Für diese Änderung wird Dein Passwort gebraucht.',
   confirm: 'Bestätigen',
@@ -384,6 +421,9 @@ export const serverMessages: Record<string, string> = {
     'Der Ordner muss innerhalb des Download-Ordners liegen.',
   'Please enter an https address without a user name.':
     'Bitte gib eine https-Adresse ohne Benutzernamen ein.',
+  'Please set a password first, or you could not sign in any more.':
+    'Setze zuerst ein Passwort, sonst könntest Du Dich nicht mehr anmelden.',
+  'Please enter the client ID.': 'Bitte gib die Client-ID ein.',
   'There is no previous version.': 'Es gibt keine vorherige Version.',
   'An update is already running.': 'Es läuft schon ein Update.',
   'This link is already in the queue.': 'Dieser Link ist schon in der Warteschlange.',

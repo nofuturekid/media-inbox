@@ -292,6 +292,45 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await expect(page.getByLabel(say(page, 'Sign-in', 'Login'))).toHaveValue('off');
 });
 
+test('signing in with an external provider', async ({ page, browser }) => {
+  await page.goto('/settings/general');
+  await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('password');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(say(page, 'Password', 'Passwort')).fill('correct horse');
+  await dialog.getByRole('button', { name: say(page, 'Turn on', 'einschalten') }).click();
+  await page.getByRole('button', { name: say(page, 'Set up', 'Einrichten') }).click();
+  await dialog.getByLabel(say(page, 'Address', 'Adresse')).fill('http://127.0.0.1:8796/provider');
+  await dialog.getByLabel('Client').first().fill('inbox');
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(dialog).toBeHidden();
+
+  // Somebody who is not linked and in no allowed group is told what to do.
+  const context = await browser.newContext({ locale: 'en-US' });
+  const phone = await context.newPage();
+  const shared = `/share?text=${encodeURIComponent('Look: https://clips.example/holiday')}`;
+  await phone.goto(shared);
+  await phone.getByRole('link', { name: 'Sign in with Authentik' }).click();
+  await expect(phone.getByRole('alert')).toContainText('is not linked');
+
+  await page.getByRole('button', { name: say(page, 'Link', 'Verknüpfen'), exact: true }).click();
+  await expect(page.getByText(say(page, 'Linked to your', 'Mit Deinem Konto'))).toBeVisible();
+  await expect(page.locator('.toast')).toContainText(say(page, 'is linked', 'ist verknüpft'));
+
+  // Now the phone gets in, and what was shared is still there.
+  await phone.getByRole('link', { name: 'Sign in with Authentik' }).click();
+  await expect(phone.getByText('Holiday')).toBeVisible();
+  expect(new URL(phone.url()).pathname + new URL(phone.url()).search).toBe(shared);
+  await context.close();
+
+  await page.getByRole('button', { name: say(page, 'Unlink', 'Verknüpfung lösen') }).click();
+  await expect(page.getByText(say(page, 'Link it to', 'Verknüpfen, um'))).toBeVisible();
+  await page.getByRole('button', { name: say(page, 'Change', 'Ändern'), exact: true }).click();
+  await dialog.getByRole('button', { name: say(page, 'Turn off', 'Ausschalten') }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByLabel(say(page, 'Sign-in', 'Login')).selectOption('off');
+  await expect(page.getByLabel(say(page, 'Sign-in', 'Login'))).toHaveValue('off');
+});
+
 test('no page is wider than the screen', async ({ page }) => {
   await addList(page, unique('a-list-with-a-rather-long-name-that-needs-space'), 2);
   const settings = ['general', 'presets', 'categories', 'sites', 'devices', 'updates'];

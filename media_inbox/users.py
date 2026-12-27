@@ -167,6 +167,47 @@ class Users:
         valid = verify_password(password, row["password_hash"] if row else None)
         return _user(row) if valid and row and not row["disabled"] else None
 
+    # Identities at an external provider, recognized by issuer and subject only
+
+    def by_identity(self, issuer: str, subject: str) -> User | None:
+        """Return the user an identity is linked to."""
+        row = self.db.one(
+            "SELECT user_id FROM identities WHERE issuer = ? AND subject = ?", issuer, subject
+        )
+        return self.get(row["user_id"]) if row else None
+
+    def link(self, user_id: int, issuer: str, subject: str) -> None:
+        """Link an identity to a user. It can belong to one user only."""
+        with self.db.transaction():
+            owner = self.by_identity(issuer, subject)
+            if owner is not None and owner.id != user_id:
+                raise ValueError("This external account belongs to another user.")
+            if owner is None:
+                self.db.run("INSERT INTO identities VALUES (?, ?, ?)", issuer, subject, user_id)
+
+    def unlink(self, user_id: int) -> None:
+        """Remove all links of a user who can still sign in with a password."""
+        if not self.get(user_id).has_password:
+            raise ValueError("Please set a password first, or you could not sign in any more.")
+        self.db.run("DELETE FROM identities WHERE user_id = ?", user_id)
+
+    def is_linked(self, user_id: int) -> bool:
+        """Whether a user can sign in at an external provider."""
+        return self.db.one("SELECT 1 FROM identities WHERE user_id = ?", user_id) is not None
+
+    def create_linked(self, name: str, issuer: str, subject: str) -> User:
+        """Create a user without a password for an identity. Never an administrator."""
+        name = name[:50] or "User"
+        with self.db.transaction():
+            taken = {user.name.lower() for user in self.all()}
+            candidate, number = name, 2
+            while candidate.lower() in taken:
+                candidate = f"{name} {number}"
+                number += 1
+            user = self.create(candidate)
+            self.link(user.id, issuer, subject)
+        return user
+
     # Devices
 
     def add_device(

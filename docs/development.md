@@ -38,7 +38,7 @@ Texts are in `src/lib/en.ts` and `de.ts`; the compiler reports missing translati
 | `nfo.py` | Optional `.nfo` files |
 | `sites.py`, `packages.py` | Site format, installing packages |
 | `ytdlp.py` | Running and updating yt-dlp |
-| `users.py` | Users, devices, pairing |
+| `users.py`, `oidc.py` | Users, devices, pairing, external sign-in |
 | `db.py` | Database and its schema |
 
 A download is fetched into `<downloads>/.media-inbox/<id>`. When it is complete, the planned

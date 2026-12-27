@@ -21,8 +21,8 @@ Share a link, choose what you want, and the server downloads it.
   reversible.
 - **For phone and desktop**, in English and German. On Android it can be installed and appears in
   the share menu.
-- **Users and devices**: sign-in is optional. Phones are connected with a one-time code and
-  stay signed in until you remove them.
+- **Users and devices**: sign-in is optional, also with an external provider such as Authentik.
+  Phones are connected with a one-time code and stay signed in until you remove them.
 
 ## Start
 
@@ -57,11 +57,7 @@ changed remotely, is in `config/config.toml`. All entries are optional:
 `host`, `port`, `download_dir`, `work_dir` and `public_url` can also be set as environment
 variables, for example `MEDIA_INBOX_PUBLIC_URL`.
 
-Locked out? These commands run inside the container:
-
-```sh
-python -m media_inbox login-off
-python -m media_inbox set-password admin
-```
+How to turn on sign-in, use Authentik, and what to do if you are locked out:
+[Signing in](docs/authentication.md).
 
 [Development](docs/development.md) · [License](LICENSE)

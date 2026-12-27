@@ -28,6 +28,9 @@ export interface Me {
   user: User;
   device: Device | null;
   login: 'off' | 'password';
+  /** Name of the external provider, if there is one. */
+  oidc: string | null;
+  linked: boolean;
   version: string;
 }
 

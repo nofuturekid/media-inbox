@@ -3,6 +3,8 @@
 The interface tests use it, and it is handy for trying things out in a browser.
 """
 
+import base64
+import json
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import uvicorn
 
@@ -59,7 +62,47 @@ class Source(BaseHTTPRequestHandler):
 
     video = b""
 
+    codes: dict[str, str] = {}
+
+    def provider(self) -> bool:
+        """A sign-in provider where everybody is the same person and nobody has to type."""
+        issuer = f"http://127.0.0.1:{self.server.server_address[1]}/provider"
+        if self.path.startswith("/provider/.well-known/"):
+            data = {
+                "issuer": issuer,
+                "authorization_endpoint": f"{issuer}/authorize",
+                "token_endpoint": f"{issuer}/token",
+            }
+        elif self.path.startswith("/provider/authorize"):
+            query = dict(parse_qsl(urlsplit(self.path).query))
+            self.codes[query["state"]] = query["nonce"]
+            back = urlencode({"code": query["state"], "state": query["state"]})
+            self.send_response(302)
+            self.send_header("Location", f"{query['redirect_uri']}?{back}")
+            self.end_headers()
+            return True
+        elif self.path == "/provider/token":
+            form = dict(parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            claims = {
+                "iss": issuer, "aud": "inbox", "sub": "1", "name": "Sam", "groups": ["family"],
+                "nonce": self.codes.pop(form["code"]), "exp": time.time() + 60,
+                "auth_time": time.time(),
+            }  # fmt: skip
+            content = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode()
+            data = {"id_token": f"e30.{content}.x"}
+        else:
+            return False
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+        return True
+
+    def do_POST(self) -> None:
+        self.provider()
+
     def do_GET(self) -> None:
+        if self.provider():
+            return
         picture = self.path.startswith("/picture/")
         body, kind = self.video, "video/mp4"
         if picture or self.path.endswith(".png"):
@@ -102,7 +145,7 @@ def main() -> None:
             check=True,
         )  # fmt: skip
         Source.video = clip.read_bytes()
-        source = ThreadingHTTPServer(("127.0.0.1", 0), Source)
+        source = ThreadingHTTPServer(("127.0.0.1", 8796), Source)
         source.daemon_threads = True
         threading.Thread(target=source.serve_forever, daemon=True).start()
 

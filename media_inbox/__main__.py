@@ -2,18 +2,19 @@
 
 import argparse
 import getpass
+from pathlib import Path
 
 import uvicorn
 
 from .app import create_app
-from .config import Config, check_folders, load_config
+from .config import check_folders, find_config_dir, load_config
 from .db import Database
 from .users import Users
 
 
-def reset(config: Config, command: str, name: str) -> None:
-    """Help somebody who locked themselves out."""
-    db = Database(config.config_dir / "media-inbox.db")
+def reset(config_dir: Path, command: str, name: str) -> None:
+    """Help somebody who locked themselves out, even if the configuration file is broken."""
+    db = Database(config_dir / "media-inbox.db")
     if command == "login-off":
         db.save_setting("login", "off")
         print("Sign-in is turned off.")
@@ -36,10 +37,10 @@ def main() -> None:
     commands.add_parser("login-off", help="turn sign-in off")
     commands.add_parser("set-password", help="set a new password").add_argument("name")
     args = parser.parse_args()
-    config = load_config(args.config_dir)
     if args.command in ("login-off", "set-password"):
-        reset(config, args.command, getattr(args, "name", ""))
+        reset(find_config_dir(args.config_dir), args.command, getattr(args, "name", ""))
         return
+    config = load_config(args.config_dir)
     check_folders(config)
     uvicorn.run(
         create_app(config),

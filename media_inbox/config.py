@@ -43,13 +43,18 @@ class Config:
         return (self.work_root or self.download_dir) / ".media-inbox"
 
 
+def find_config_dir(config_dir: str | Path | None = None) -> Path:
+    """Return the folder with all settings and the database."""
+    chosen = config_dir or os.environ.get("MEDIA_INBOX_CONFIG_DIR") or "~/.config/media-inbox"
+    root = Path(chosen).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def load_config(config_dir: str | Path | None = None) -> Config:
     """Read ``config.toml`` from the config directory and apply the environment."""
     env = os.environ
-    root = Path(
-        config_dir or env.get("MEDIA_INBOX_CONFIG_DIR") or "~/.config/media-inbox"
-    ).expanduser()
-    root.mkdir(parents=True, exist_ok=True)
+    root = find_config_dir(config_dir)
     path = root / "config.toml"
     data: dict[str, Any] = tomllib.loads(path.read_text("utf-8")) if path.exists() else {}
 
@@ -67,7 +72,7 @@ def load_config(config_dir: str | Path | None = None) -> Config:
     work = value("work_dir", str(WORK_MOUNT) if WORK_MOUNT.is_mount() else "")
 
     return Config(
-        config_dir=root.resolve(),
+        config_dir=root,
         download_dir=Path(value("download_dir", "~/Downloads/media-inbox")).expanduser().resolve(),
         host=str(value("host", "127.0.0.1")),
         port=int(value("port", 8787)),
