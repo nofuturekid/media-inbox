@@ -17,10 +17,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Dialogs put the cursor into their text field, so you can type at once.
 - The choices for deleting say more clearly what happens to the file and the link.
 
 ### Fixed
 
+- "Add links only" is no longer offered for phones and browsers, where it broke the app.
 - If a site blocks the server as a bot, the message says so instead of naming options of yt-dlp.
 - Deleting many entries shows how far it is. "Cancel" stops it; before, it went on unnoticed.
 - Dialogs fill the whole width on phones, and their radio buttons all have the same size.

@@ -439,6 +439,10 @@ test('presets, sites and language can be changed', async ({ page }) => {
   await page.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
   const dialog = page.getByRole('dialog');
   const name = unique('Small');
+  // With several fields, a touch screen would hide them behind its keyboard.
+  const touch = page.viewportSize()!.width < 700;
+  if (touch) await expect(dialog.getByLabel('Name')).not.toBeFocused();
+  else await expect(dialog.getByLabel('Name')).toBeFocused();
   await dialog.getByLabel('Name').fill(name);
   await dialog.getByLabel(say(page, 'Quality', 'Qualität')).selectOption('480');
   await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
@@ -725,7 +729,7 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   const { url } = await (await pairing).json();
   await expect(dialog.getByRole('img', { name: 'QR' })).toBeVisible();
 
-  const device = unique('Phone');
+  let device = unique('Phone');
   const context = await browser.newContext({ locale: 'en-US' });
   const phone = await context.newPage();
   await phone.goto('/');
@@ -736,7 +740,25 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await expect(phone.getByRole('heading', { name: 'Inbox' })).toBeVisible();
 
   await dialog.getByRole('button', { name: say(page, 'Done', 'Fertig') }).click();
-  await choose(page, device, 'Lock', 'Sperren');
+  // The old name is selected, so typing replaces it without a click.
+  await choose(page, device, 'Rename', 'Umbenennen');
+  const nameField = dialog.getByRole('textbox');
+  await expect(nameField).toBeFocused();
+  await expect(nameField).toHaveValue(device);
+  device = unique('Renamed');
+  await page.keyboard.type(device);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('tr', { hasText: device })).toBeVisible();
+  // The app needs full access, so a browser cannot be limited to adding links.
+  await page
+    .getByRole('button', { name: `${say(page, 'Actions for', 'Aktionen für')} ${device}` })
+    .click();
+  await expect(page.getByRole('button', { name: say(page, 'Remove', 'Entfernen') })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: say(page, 'Add links only', 'Nur Links hinzufügen') }),
+  ).toBeHidden();
+  await page.keyboard.press('Escape');
+  await choose(page, device, 'Lock for now', 'Vorerst sperren');
   await expect(page.locator('tr', { hasText: device })).toContainText(
     say(page, 'Locked', 'Gesperrt'),
   );

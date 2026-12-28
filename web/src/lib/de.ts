@@ -304,7 +304,7 @@ export const de: Messages = {
   accessAdd: 'Nur Links hinzufügen',
   thisDevice: 'Dieses Gerät',
   locked: 'Gesperrt',
-  lock: 'Sperren',
+  lock: 'Vorerst sperren',
   unlock: 'Entsperren',
   rename: 'Umbenennen',
   lastUsed: (when) => `Zuletzt ${when}`,

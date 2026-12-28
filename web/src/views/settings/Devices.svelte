@@ -43,12 +43,15 @@
     const items: MenuItem[] = [{ label: T.rename, icon: 'edit', run: () => (renaming = device) }];
     if (device.current) items.push({ label: T.signOut, icon: 'x', run: signOut });
     else {
-      items.push(
-        {
+      // The app itself needs full access, so only keys can be limited to adding links.
+      if (device.kind !== 'browser' || device.scope !== 'full') {
+        items.push({
           label: device.scope === 'full' ? T.accessAdd : T.accessFull,
           icon: 'link',
           run: () => change(device, { scope: device.scope === 'full' ? 'add' : 'full' }),
-        },
+        });
+      }
+      items.push(
         {
           label: device.locked ? T.unlock : T.lock,
           icon: 'key',

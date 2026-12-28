@@ -21,6 +21,16 @@
     footer?: Snippet;
     onsubmit?: () => void;
   } = $props();
+
+  function open(dialog: HTMLDialogElement) {
+    dialog.showModal();
+    const fields = dialog.querySelectorAll<HTMLInputElement>('input.in, select.in, textarea.in');
+    const field = [...fields].find((one) => one.matches('input:enabled'));
+    // On touch screens, the keyboard would cover the other fields.
+    if (!field || (fields.length > 1 && matchMedia('(pointer: coarse)').matches)) return;
+    field.focus();
+    if (fields.length === 1) field.select();
+  }
 </script>
 
 {#snippet content()}
@@ -34,7 +44,7 @@
 <dialog
   class={['dlg', { wide }]}
   aria-label={title}
-  {@attach (dialog) => dialog.showModal()}
+  {@attach open}
   {onclose}
   onpointerdown={(event) => event.target === event.currentTarget && onclose()}
 >

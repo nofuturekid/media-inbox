@@ -300,7 +300,7 @@ export const en = {
   accessAdd: 'Add links only',
   thisDevice: 'This device',
   locked: 'Locked',
-  lock: 'Lock',
+  lock: 'Lock for now',
   unlock: 'Unlock',
   rename: 'Rename',
   lastUsed: (when: string) => `Last used ${when}`,
