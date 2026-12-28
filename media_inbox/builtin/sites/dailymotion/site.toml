@@ -2,3 +2,4 @@ name = "Dailymotion"
 urls = ["dailymotion.com", "dai.ly"]
 kinds = ["video", "audio"]
 single = ['^(www\.)?dailymotion\.com/video/', '^dai\.ly/\w+']
+oembed = "https://www.dailymotion.com/services/oembed"

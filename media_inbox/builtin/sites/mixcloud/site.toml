@@ -1,3 +1,8 @@
 name = "Mixcloud"
 urls = ["mixcloud.com"]
 kinds = ["audio"]
+# The second part of an address is a show, unless it is one of the lists of a user.
+single = [
+    '^(www\.|m\.)?mixcloud\.com/(?!discover/|genres/|search/|categories/)[\w-]+/(?!(uploads|favorites|listens|playlists|reposts|stream|followers|following|posts)(/|\?|$))[^/?]+/?(\?|$)',
+]
+oembed = "https://app.mixcloud.com/oembed/"

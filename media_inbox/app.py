@@ -1033,6 +1033,10 @@ def add_link_routes(app: FastAPI) -> None:
         if sure and details["reading"] and any(entry["tags"] for entry in details["categories"]):
             # The category depends on the tags, and nobody is asked who could correct it.
             details = read(app, current, url, body.title)
+        if sure and details["reading"]:
+            # The download finds the title by itself, but the queue looks better with it.
+            title, details["thumbnail"] = site.preview(app.context, url)
+            details["title"] = title or details["title"]
         kind = details["suggested_kind"]
         if not sure or kind in details["known"]:
             return {"action": "ask", **details}

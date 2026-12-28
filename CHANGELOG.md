@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Single tracks on SoundCloud and shows on Mixcloud start at once, because there is nothing to ask.
+- Title and picture of links to Dailymotion appear almost at once.
+
 ## [2.1.1] - 2026-12-28
 
 ### Changed

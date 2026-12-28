@@ -193,6 +193,8 @@ def test_addresses_of_single_items() -> None:
         "https://www.youtube.com/shorts/abcdefghijk": True,
         "https://music.youtube.com/watch?v=abcdefghijk&si=x": True,
         "https://vimeo.com/12345": True,
+        "https://soundcloud.com/forss/flickermood?si=x": True,
+        "https://www.mixcloud.com/spartacus/party-time/": True,
         # Lists have to be read, because their entries are chosen.
         "https://www.youtube.com/watch?v=abcdefghijk&list=PL1": False,
         "https://youtu.be/abcdefghijk?list=PL1": False,
@@ -200,6 +202,12 @@ def test_addresses_of_single_items() -> None:
         "https://www.youtube.com/@channel": False,
         "https://music.youtube.com/playlist?list=PL1": False,
         "https://vimeo.com/channels/12345": False,
+        "https://soundcloud.com/forss": False,
+        "https://soundcloud.com/forss/sets/soulhack": False,
+        "https://soundcloud.com/forss/likes": False,
+        "https://soundcloud.com/discover/sets/new": False,
+        "https://www.mixcloud.com/spartacus/": False,
+        "https://www.mixcloud.com/spartacus/playlists/best/": False,
         "https://elsewhere.example/watch?v=abcdefghijk": False,
     }.items():
         assert registry.find(address).is_single(address) is single, address

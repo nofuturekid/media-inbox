@@ -1,3 +1,8 @@
 name = "SoundCloud"
 urls = ["soundcloud.com"]
 kinds = ["audio"]
+# The second part of an address is a track, unless it is one of the lists of a user.
+single = [
+    '^(www\.|m\.)?soundcloud\.com/(?!discover/|search/|you/|charts/|stations/)[\w-]+/(?!(sets|tracks|albums|likes|reposts|popular-tracks|comments|followers|following|spotlight)(/|\?|$))[\w-]+/?(\?|$)',
+]
+oembed = "https://soundcloud.com/oembed"
