@@ -800,6 +800,12 @@ test('deleting many entries shows how far it is and can be stopped', async ({ pa
   });
   await choose(page, title(name), 'Delete …', 'Löschen …');
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio')).toHaveCount(3);
+  // A long text beside it must not squeeze a radio button.
+  const widths = await dialog
+    .getByRole('radio')
+    .evaluateAll((all) => all.map((radio) => radio.getBoundingClientRect().width));
+  expect(widths).toEqual([20, 20, 20]);
   // On a phone, the sheet fills the whole width.
   if (page.viewportSize()!.width < 700) {
     expect((await dialog.boundingBox())!.width).toBe(page.viewportSize()!.width);
