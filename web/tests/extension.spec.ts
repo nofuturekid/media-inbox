@@ -209,7 +209,7 @@ test('with sign-in, it has its own key that can be removed', async () => {
     await popup.press('Connect');
     await popup.see('Connected');
     const devices = await (await api('GET', '/devices')).json();
-    const device = devices.find(({ name }: { name: string }) => name.startsWith('Chrome'));
+    const device = devices.find(({ kind }: { kind: string }) => kind === 'key');
     expect(device.scope).toBe('add');
 
     popup = await click('https://clips.example/fast-with-key');
