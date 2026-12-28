@@ -42,3 +42,15 @@ sends the package; texts and pictures are changed there by hand.
 - **storage:** remember the address of the user's server.
 - **Remote code:** no. **Host permissions:** none.
 - **Data usage:** web history (the address the user sends, only to their own server).
+
+## Test instructions
+
+> The extension needs a self-hosted Media Inbox server (free, open source). Setup:
+> https://github.com/nofuturekid/media-inbox#readme
+>
+> 1. Start the server and open it in a tab, for example http://localhost:8787.
+> 2. Click the extension there and press "Connect".
+> 3. Open any web page and click the extension: a window of the server opens with the address of
+>    that page.
+>
+> No account is needed; sign-in is off by default.
