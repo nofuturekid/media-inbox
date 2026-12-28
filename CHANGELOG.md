@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.1.1] - 2026-12-28
 
+### Changed
+
+- Title and picture of links to YouTube, YouTube Music and Vimeo appear almost at once instead of
+  after several seconds. Site packages can do the same with `oembed`.
+
 ### Fixed
 
 - Closing the question after sharing or pasting a link discards the link. Before, it always ended up

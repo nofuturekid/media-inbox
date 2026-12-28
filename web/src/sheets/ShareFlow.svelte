@@ -54,6 +54,8 @@
   let page = $state(1);
   let search = $state('');
   let startEmpty = false;
+  /** Late answers that belong to an earlier link are ignored. */
+  let current = 0;
 
   const entries = $derived(details?.entries ?? []);
   const selected = $derived(entries.filter((entry) => chosen[entry.url]));
@@ -69,6 +71,7 @@
   const site = $derived(details ? details.name || host(details.url) : '');
 
   function take(answer: Details) {
+    current++;
     details = answer;
     category = answer.suggested_category;
     always = answer.always;
@@ -90,17 +93,26 @@
 
   /** The choice is already there; title, picture and the rest follow. */
   async function fill() {
-    const mine = details!;
+    const mine = current;
+    const before = details!;
+    api<{ title: string; thumbnail: string }>('POST', '/preview', { url })
+      .then(({ title, thumbnail }) => {
+        if (current !== mine || !details!.reading) return;
+        details!.title = title || details!.title;
+        details!.thumbnail = thumbnail;
+      })
+      // The full reading tells more, also about errors.
+      .catch(() => {});
     try {
       const answer = await api<Details>('POST', '/inspect', { url });
-      if (details !== mine) return;
+      if (current !== mine) return;
       // Something that turns out to be a list has its own page to choose from.
       if (answer.entries.length) return take(answer);
-      if (category === mine.suggested_category) category = answer.suggested_category;
-      details = { ...answer, title: answer.title || mine.title };
+      if (category === before.suggested_category) category = answer.suggested_category;
+      details = { ...answer, title: answer.title || details!.title };
     } catch (problem) {
-      if (details !== mine) return;
-      details = { ...mine, reading: false };
+      if (current !== mine) return;
+      details = { ...details!, reading: false };
       readError = fromServer((problem as Error).message);
     }
   }
@@ -108,6 +120,7 @@
   async function read() {
     error = readError = '';
     details = null;
+    current++;
     try {
       if (ask || inbox !== undefined) {
         take(await api<Details>('POST', '/inspect', { url, quick: true }));

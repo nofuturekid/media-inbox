@@ -5,3 +5,6 @@ single = [
     '^(www\.|m\.)?youtube\.com/(watch\?(?!.*\blist=)|shorts/)',
     '^youtu\.be/[\w-]{11}(\?(?!.*\blist=)|$)',
 ]
+oembed = "https://www.youtube.com/oembed"
+# Solving the scripts of the player takes seconds and only matters for the download.
+read_args = ["--extractor-args", "youtube:player_skip=js"]

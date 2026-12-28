@@ -991,6 +991,13 @@ def add_link_routes(app: FastAPI) -> None:
         site = app.registry.find(body.url)
         return {"site": site.id, "name": site.name, "kinds": site.kinds}
 
+    @app.post("/api/preview")
+    def preview(body: LinkBody, app: App, _: Adding) -> dict[str, str]:
+        """Return title and picture if the site tells them faster than a full reading."""
+        url = app.registry.check(body.url, app.config.allow_private_urls)
+        title, thumbnail = app.registry.find(url).preview(app.context, url)
+        return {"title": title, "thumbnail": thumbnail}
+
     @app.post("/api/inspect")
     def inspect(body: InspectBody, app: App, current: Adding) -> dict[str, Any]:
         """Read title, kinds and entries of a link."""

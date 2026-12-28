@@ -23,7 +23,11 @@ from media_inbox.db import Database
 
 PORT = 8797
 SITES = {
-    "clips": ('["video", "audio"]', "detailed_names = true\nnfo = true\nsingle = ['/single']\n"),
+    "clips": (
+        '["video", "audio"]',
+        "detailed_names = true\nnfo = true\nsingle = ['/single']\n"
+        'oembed = "http://127.0.0.1:8796/oembed"\n',
+    ),
     "tunes": ('["audio"]', ""),
     "photos": ('["images"]', 'folder = "albums"\n'),
 }
@@ -111,6 +115,13 @@ class Source(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.provider():
+            return
+        if self.path.startswith("/oembed"):
+            # Only some links have a preview, like private videos elsewhere.
+            name = dict(parse_qsl(urlsplit(self.path).query))["url"].rsplit("/", 1)[-1]
+            self.send_response(200 if "preview" in name else 401)
+            self.end_headers()
+            self.wfile.write(json.dumps({"title": name.replace("-", " ").capitalize()}).encode())
             return
         picture = self.path.startswith("/picture/")
         body, kind = self.video, "video/mp4"

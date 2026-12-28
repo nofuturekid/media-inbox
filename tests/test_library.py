@@ -8,13 +8,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from media_inbox import net
 from media_inbox.app import create_app
 from media_inbox.config import Config
 from media_inbox.db import MIGRATIONS, Database
 from media_inbox.library import Library
 from media_inbox.loaders import Task
 from media_inbox.nfo import write_nfo
-from media_inbox.sites import SiteRegistry
+from media_inbox.sites import Context, SiteRegistry
 from media_inbox.users import Users
 
 from .conftest import wait_for
@@ -202,6 +203,31 @@ def test_addresses_of_single_items() -> None:
         "https://elsewhere.example/watch?v=abcdefghijk": False,
     }.items():
         assert registry.find(address).is_single(address) is single, address
+
+
+@pytest.mark.parametrize("name", ["www.youtube.com", "music.youtube.com"])
+def test_youtube_is_read_and_previewed_quickly(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"https://{name}/watch?v=abcdefghijk&t=5"
+    site, asked = SiteRegistry().find(url), []
+    context = Context(False, lambda _, *extra: asked.append(extra) or {"title": "Song"})
+    assert site.inspect(context, url).title == "Song"
+    assert asked == [("--extractor-args", "youtube:player_skip=js")]
+
+    answer = '{"title": "Song", "thumbnail_url": "https://i.example/1.jpg"}'
+
+    def fetch(address: str, *_: Any) -> str:
+        assert address == (
+            "https://www.youtube.com/oembed?format=json"
+            f"&url=https%3A%2F%2F{name}%2Fwatch%3Fv%3Dabcdefghijk%26t%3D5"
+        )
+        return answer
+
+    monkeypatch.setattr(net, "fetch_text", fetch)
+    assert site.preview(context, url) == ("Song", "https://i.example/1.jpg")
+    # Private videos have no preview; the full reading explains why.
+    answer = "Unauthorized"
+    assert site.preview(context, url) == ("", "")
+    assert SiteRegistry().find("https://a.example/").preview(context, url) == ("", "")
 
 
 def test_share_with_one_kind_list_and_disabled_site(client: TestClient) -> None:

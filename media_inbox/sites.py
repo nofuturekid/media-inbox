@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from . import net
 
@@ -70,7 +70,7 @@ class Context:
 
     allow_private: bool
     # Reads a link with yt-dlp and returns its JSON.
-    ytdlp: Callable[[str], dict[str, Any]]
+    ytdlp: Callable[..., dict[str, Any]]
     # The requested page of an overview, starting at 1.
     page: int = 1
     # The [settings] of site.toml.
@@ -107,6 +107,10 @@ class Site:
     title_remove: tuple[re.Pattern[str], ...] = ()
     # Addresses that are surely one item offering all kinds, so nobody has to wait to choose.
     single: tuple[re.Pattern[str], ...] = ()
+    # Where the site tells title and picture of a link quickly (https://oembed.com).
+    oembed: str = ""
+    # Arguments for yt-dlp that make reading faster. Not used for downloads.
+    read_args: tuple[str, ...] = ()
 
     def match(self, url: str) -> int:
         """Return how specific this site matches a URL; 0 means not at all."""
@@ -141,6 +145,18 @@ class Site:
             cleaned = pattern.sub("", cleaned)
         return cleaned.strip() or title
 
+    def preview(self, context: Context, url: str) -> tuple[str, str]:
+        """Return title and picture quickly. Both are empty if the site does not tell them."""
+        if not self.oembed:
+            return "", ""
+        try:
+            query = urlencode({"format": "json", "url": url})
+            data = parse_json(context.fetch(f"{self.oembed}?{query}"))
+        except (OSError, ValueError):
+            return "", ""
+        title = str(data.get("title") or "")
+        return title and self.clean_title(title), str(data.get("thumbnail_url") or "")
+
     def inspect(self, context: Context, url: str) -> Item:
         """Read a link. Raises an exception with a readable message on failure."""
         if self.module is not None and hasattr(self.module, "inspect"):
@@ -148,7 +164,7 @@ class Site:
             if not isinstance(item, Item):
                 raise TypeError(f"The module of {self.name} did not return an Item.")
         else:
-            item = read_with_ytdlp(context, url)
+            item = read_with_ytdlp(context, url, self.read_args)
         item.title = self.clean_title(item.title)
         for entry in item.entries:
             entry.title = self.clean_title(entry.title)
@@ -175,9 +191,9 @@ def item_from_ytdlp(data: dict[str, Any]) -> Item:
     )
 
 
-def read_with_ytdlp(context: Context, url: str) -> Item:
+def read_with_ytdlp(context: Context, url: str, read_args: tuple[str, ...] = ()) -> Item:
     """Turn yt-dlp metadata into an Item."""
-    data = context.ytdlp(url)
+    data = context.ytdlp(url, *read_args)
     item = item_from_ytdlp(data)
     if data.get("_type") in ("playlist", "multi_video"):
         item.entries = [
@@ -238,6 +254,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
         folder_name = net.clean_folder(str(data.get("folder", "")))
         title_remove = tuple(re.compile(pattern) for pattern in data.get("title_remove", []))
         single = tuple(re.compile(pattern) for pattern in data.get("single", []))
+        read_args = tuple(str(argument) for argument in data.get("read_args", []))
     except (OSError, ValueError, KeyError, TypeError, re.error) as error:
         raise ValueError(f"{name}/site.toml is not valid: {error}") from error
     if not _ID.fullmatch(name):
@@ -259,7 +276,7 @@ def _load_site(folder: Path, package_id: str) -> Site:
         f"{package_id}/{name}" if package_id != "builtin" else name,
         str(data.get("name", name)), urls, kinds, package_id, module, settings, folder_name,
         data.get("nfo") is True, data.get("detailed_names") is True, title_remove,
-        single,
+        single, str(data.get("oembed", "")), read_args,
     )  # fmt: skip
 
 

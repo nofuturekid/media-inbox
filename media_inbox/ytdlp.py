@@ -16,7 +16,6 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from packaging.version import InvalidVersion, Version
 
@@ -123,12 +122,14 @@ class YtDlp:
         with self._usage_lock:
             self._used[name] -= 1
 
-    def read(self, url: str) -> dict[str, Any]:
-        """Return the metadata of a link."""
-        if (urlsplit(url).hostname or "").endswith(("youtube.com", "youtu.be")):
-            # Solving the scripts of the player takes seconds and only matters for the download.
+    def read(self, url: str, *faster: str) -> dict[str, Any]:
+        """Return the metadata of a link.
+
+        ``faster`` are arguments that save time but may fail; then it is read without them.
+        """
+        if faster:
             try:
-                return self._read(url, "--extractor-args", "youtube:player_skip=js")
+                return self._read(url, *faster)
             except ValueError:
                 pass
         return self._read(url)

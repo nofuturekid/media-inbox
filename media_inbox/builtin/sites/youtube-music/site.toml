@@ -2,3 +2,6 @@ name = "YouTube Music"
 urls = ["music.youtube.com"]
 kinds = ["audio", "video"]
 single = ['^music\.youtube\.com/watch\?(?!.*\blist=)']
+oembed = "https://www.youtube.com/oembed"
+# Solving the scripts of the player takes seconds and only matters for the download.
+read_args = ["--extractor-args", "youtube:player_skip=js"]

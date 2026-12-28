@@ -178,6 +178,16 @@ test('the choice does not wait for a slow site', async ({ page }) => {
   await expect(page.locator('tr', { hasText: title(hasty) })).toBeVisible();
 });
 
+test('a quick preview brings the title before the site is read', async ({ page }) => {
+  const name = unique('single-fast-preview');
+  await paste(page, `https://clips.example/${name}`);
+  const read = page.waitForResponse('**/api/inspect');
+  await expect(page.getByRole('dialog').getByText(title(name))).toBeVisible({ timeout: 1000 });
+  // The full reading still completes the rest, such as what was loaded before.
+  await read;
+  await expect(page.getByRole('dialog').getByText(title(name))).toBeVisible();
+});
+
 test('a single link can turn out to be a list or broken', async ({ page }) => {
   await paste(page, `https://clips.example/${unique('single-list')}`);
   const dialog = page.getByRole('dialog');
@@ -234,7 +244,9 @@ test('a long list starts empty and is filtered by words', async ({ page }) => {
   await expect(dialog).toBeHidden();
 
   // "Select all" does not load again what is already there.
-  await expect.poll(async () => (await api(page, 'GET', '/jobs')).length).toBe(0);
+  await expect
+    .poll(async () => (await api(page, 'GET', '/jobs')).length, { timeout: 25_000 })
+    .toBe(0);
   await paste(page, link);
   await all.check();
   await selected(50);

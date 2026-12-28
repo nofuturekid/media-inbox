@@ -56,22 +56,22 @@ def test_update_is_used_without_restart_and_can_be_rolled_back(ytdlp: YtDlp) -> 
     assert ytdlp.version == "2026.3.3"
 
 
-def test_youtube_is_read_quickly_but_completely_if_that_fails(
+def test_faster_reading_falls_back_to_the_complete_one(
     ytdlp: YtDlp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked = []
 
     def read(url: str, *extra: str) -> dict[str, Any]:
-        asked.append((url, bool(extra)))
-        if extra and url.endswith("needs-player"):
+        asked.append((url, extra))
+        if extra and url == "slow":
             raise ValueError("No formats")
         return {}
 
     monkeypatch.setattr(ytdlp, "_read", read)
-    quick, slow = "https://www.youtube.com/watch?v=a", "https://youtu.be/needs-player"
-    for url in (quick, slow, "https://a.example/"):
-        ytdlp.read(url)
-    assert asked == [(quick, True), (slow, True), (slow, False), ("https://a.example/", False)]
+    ytdlp.read("quick", "--fast")
+    ytdlp.read("slow", "--fast")
+    ytdlp.read("other")
+    assert asked == [("quick", ("--fast",)), ("slow", ("--fast",)), ("slow", ()), ("other", ())]
 
 
 def test_failed_update_keeps_the_old_version(ytdlp: YtDlp, monkeypatch: pytest.MonkeyPatch) -> None:
