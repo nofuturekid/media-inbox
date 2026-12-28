@@ -93,13 +93,14 @@ class Library:
                 "id": row["id"], "name": row["name"], "kind": row["kind"],
                 "options": json.loads(row["options"]), "shared": row["user_id"] is None,
                 "default": row["id"] in defaults, "subfolder": row["subfolder"],
+                "quick": bool(row["quick"]),
             }
             for row in self._visible("presets", user)
         ]  # fmt: skip
 
     def save_preset(
         self, user: User, name: str, kind: str, options: dict[str, str], shared: bool,
-        subfolder: str = "", preset_id: int | None = None,
+        subfolder: str = "", quick: bool = False, preset_id: int | None = None,
     ) -> int:  # fmt: skip
         """Create or change a preset and return its id."""
         if kind not in KINDS:
@@ -108,23 +109,25 @@ class Library:
         subfolder = net.clean_folder(subfolder)
         owner = self._owner(user, shared)
         if preset_id is None:
-            return self._insert_preset(owner, name, kind, options, subfolder)
+            return self._insert_preset(owner, name, kind, options, subfolder, quick)
         row = self._row("presets", preset_id, user, change=True)
         if row["kind"] != kind:
             raise ValueError("The kind of a preset cannot be changed.")
         self.db.run(
-            "UPDATE presets SET user_id = ?, name = ?, options = ?, subfolder = ? WHERE id = ?",
-            owner, name, json.dumps(options), subfolder, preset_id,
+            "UPDATE presets SET user_id = ?, name = ?, options = ?, subfolder = ?, quick = ? "
+            "WHERE id = ?",
+            owner, name, json.dumps(options), subfolder, quick, preset_id,
         )  # fmt: skip
         return preset_id
 
     def _insert_preset(
         self, owner: int | None, name: str, kind: str, options: dict[str, str],
-        subfolder: str = "",
+        subfolder: str = "", quick: bool = False,
     ) -> int:  # fmt: skip
         return self.db.insert(
-            "INSERT INTO presets (user_id, name, kind, options, subfolder) VALUES (?, ?, ?, ?, ?)",
-            owner, name, kind, json.dumps(options), subfolder,
+            "INSERT INTO presets (user_id, name, kind, options, subfolder, quick) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            owner, name, kind, json.dumps(options), subfolder, quick,
         )  # fmt: skip
 
     def set_default(self, user: User, preset_id: int) -> None:

@@ -162,12 +162,12 @@
     busy = false;
   }
 
-  async function load(kind: Kind) {
+  async function load(kind: Kind, presetId = preset) {
     if (!details) return;
     busy = true;
     error = '';
     // An empty field leaves the folder to the preset.
-    const common = { kind, preset, category, subfolder: subfolder.trim() || null, inbox };
+    const common = { kind, preset: presetId, category, subfolder: subfolder.trim() || null, inbox };
     try {
       if (!entries.length) {
         const again = details.known.length > 0;
@@ -194,6 +194,8 @@
   }
 
   const presets = $derived(app.presets.filter((preset) => details?.kinds.includes(preset.kind)));
+  /** The default presets already are behind the large buttons. */
+  const quick = $derived(presets.filter((entry) => entry.quick && !entry.default));
   const presetFor = (kind: Kind) =>
     presets.find((entry) => entry.id === preset && entry.kind === kind) ??
     presets.find((entry) => entry.kind === kind && entry.default);
@@ -317,6 +319,16 @@
         </button>
       {/each}
     </div>
+    {#if quick.length}
+      <div class="quick">
+        {#each quick as entry (entry.id)}
+          <!-- Only the kind is remembered for a site, not a preset. -->
+          <button class="b" disabled={busy || always} onclick={() => load(entry.kind, entry.id)}>
+            <Icon name={entry.kind} />{entry.name}
+          </button>
+        {/each}
+      </div>
+    {/if}
   {/if}
 
   {#if !entries.length && details.kinds.length > 1}

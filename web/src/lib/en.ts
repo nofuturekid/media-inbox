@@ -222,6 +222,8 @@ export const en = {
   fixedBitrate: (value: string) => `${value} kbit/s, fixed`,
   bitrateHelp:
     'Some car radios show a wrong length with a variable bitrate. A fixed one helps, but never sounds better than the source.',
+  quickPreset: 'Show as a button of its own for new links',
+  ownButton: 'own button',
   presetFolder: 'Subfolder',
   presetFolderHelp:
     'Added to the target folder, for example music/Car. A folder entered for a download replaces it.',

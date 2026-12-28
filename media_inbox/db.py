@@ -229,6 +229,10 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     -- Added to the target folder of downloads with this preset.
     ALTER TABLE presets ADD COLUMN subfolder TEXT NOT NULL DEFAULT '';
     """,
+    """
+    -- The preset has a button of its own when a link is asked about.
+    ALTER TABLE presets ADD COLUMN quick INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {

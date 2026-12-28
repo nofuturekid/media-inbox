@@ -86,7 +86,9 @@
         <Item
           title={row.name}
           icon={row.kind}
-          note={[describeOptions(row.options), row.subfolder].filter(Boolean).join(' · ')}
+          note={[describeOptions(row.options), row.subfolder, row.preset.quick && T.ownButton]
+            .filter(Boolean)
+            .join(' · ')}
         />
       {/snippet}
     </DataList>

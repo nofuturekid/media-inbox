@@ -109,6 +109,42 @@ test('closing the question discards the link', async ({ page }) => {
   expect(await api(page, 'GET', '/jobs')).toEqual([]);
 });
 
+test('a marked preset has a button of its own', async ({ page }) => {
+  const name = unique('Car');
+  const body = { name, kind: 'audio', options: { format: 'mp3' }, subfolder: 'Car', quick: false };
+  await api(page, 'POST', '/presets', body);
+  await page.goto('/settings/presets');
+  await choose(page, name, 'Edit', 'Bearbeiten');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText(say(page, 'Show as a button', 'als eigenen Knopf')).click();
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(page.locator('tr', { hasText: name })).toContainText(
+    say(page, 'own button', 'eigener Knopf'),
+  );
+
+  const link = unique('fast');
+  await paste(page, `clips.example/${link}`);
+  const button = dialog.getByRole('button', { name });
+  await expect(button).toBeEnabled();
+  // A site only remembers the kind, so the preset would be lost next time.
+  const always = dialog.getByText(say(page, 'Always do this for Clips', 'Bei Clips immer so'));
+  await always.click();
+  await expect(button).toBeDisabled();
+  await always.click();
+  await button.click();
+  await expect(dialog).toBeHidden();
+  const jobs = async () =>
+    (await api(page, 'GET', '/jobs?view=history')).filter((job: { url: string }) =>
+      job.url.includes(link),
+    );
+  await expect.poll(async () => (await jobs()).length).toBe(1);
+  expect((await jobs())[0]).toMatchObject({ kind: 'audio', folder: 'music/Car' });
+
+  await page.goto('/settings/presets');
+  await choose(page, name, 'Delete', 'Löschen');
+  await expect(page.locator('tr', { hasText: name })).toBeHidden();
+});
+
 test('a link can wait in the inbox', async ({ page }) => {
   const name = unique('later');
   await paste(page, `https://clips.example/${name}`);

@@ -893,6 +893,16 @@ dialog.at::backdrop {
   font-size: 14px;
   font-weight: 500;
 }
+.quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.quick button {
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
 .pv {
   display: flex;
   gap: 14px;

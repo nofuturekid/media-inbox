@@ -108,6 +108,7 @@ export interface Preset {
   kind: Kind;
   options: Record<string, string>;
   subfolder: string;
+  quick: boolean;
   shared: boolean;
   default: boolean;
 }

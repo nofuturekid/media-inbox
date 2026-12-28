@@ -284,6 +284,8 @@ class PresetBody(BaseModel):
     kind: Kind
     options: dict[str, str] = {}
     subfolder: str = ""
+    # A button of its own when a link is asked about.
+    quick: bool = False
     shared: bool = False
 
 

@@ -380,6 +380,17 @@ def test_bitrate_only_where_it_makes_sense(client: TestClient) -> None:
     assert again["options"]["bitrate"] == "best"
 
 
+def test_preset_with_a_button_of_its_own(client: TestClient) -> None:
+    def quick() -> list[str]:
+        return [p["name"] for p in client.get("/api/presets").json()["presets"] if p["quick"]]
+
+    body = {"name": "Car", "kind": "audio", "options": {}, "quick": True}
+    car = client.post("/api/presets", json=body).json()["id"]
+    assert quick() == ["Car"]
+    client.put(f"/api/presets/{car}", json={**body, "quick": False})
+    assert quick() == []
+
+
 def test_subfolder_of_a_preset(client: TestClient) -> None:
     body = {"name": "Car", "kind": "audio", "options": {}, "subfolder": " Car / 2026 "}
     car = client.post("/api/presets", json=body).json()["id"]

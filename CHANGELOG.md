@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A preset can have a button of its own beside "Video" and "Audio".
+
 ### Changed
 
 - The choices for deleting say more clearly what happens to the file and the link.

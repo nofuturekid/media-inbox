@@ -14,6 +14,7 @@
     kind: preset.kind ?? ('video' as Kind),
     options: { ...preset.options } as Record<string, string>,
     subfolder: preset.subfolder ?? '',
+    quick: preset.quick ?? false,
     shared: preset.shared ?? false,
   });
   let error = $state('');
@@ -64,6 +65,7 @@
   <Field label={T.presetFolder} help={T.presetFolderHelp}>
     <input class="in" placeholder={T.optional} bind:value={draft.subfolder} />
   </Field>
+  <label class="chk"><input type="checkbox" bind:checked={draft.quick} />{T.quickPreset}</label>
   {#if app.isAdmin && !app.single}
     <label class="chk">
       <input type="checkbox" bind:checked={draft.shared} />{T.shareWithAll}

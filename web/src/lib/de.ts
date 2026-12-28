@@ -224,6 +224,8 @@ export const de: Messages = {
   fixedBitrate: (value) => `${value} kbit/s, fest`,
   bitrateHelp:
     'Manche Autoradios zeigen bei variabler Bitrate falsche Laufzeiten. Eine feste hilft, klingt aber nie besser als die Quelle.',
+  quickPreset: 'Bei neuen Links als eigenen Knopf anzeigen',
+  ownButton: 'eigener Knopf',
   presetFolder: 'Unterordner',
   presetFolderHelp:
     'Wird an den Zielordner angehängt, zum Beispiel music/Auto. Ein Ordner, den Du beim Download einträgst, ersetzt ihn.',
