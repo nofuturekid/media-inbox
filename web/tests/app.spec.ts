@@ -679,6 +679,15 @@ test('what is remembered for a site can be undone in the presets', async ({ page
 
 test('sign-in, a phone connected by code, and turning it off again', async ({ page, browser }) => {
   await turnOnSignIn(page);
+  // Another page of the settings is open, and the own name changes to the profile.
+  const own = page.locator('nav.main').getByRole('link').last();
+  if (page.viewportSize()!.width < 700) await expect(own).toBeHidden();
+  else {
+    await own.click();
+    await expect(page).toHaveURL('/settings/profile');
+    await expect(page.getByRole('heading', { name: say(page, 'Profile', 'Profil') })).toBeVisible();
+    await page.goto('/settings/sign-in');
+  }
   const dialog = page.getByRole('dialog');
   await page.goto('/settings/profile');
 

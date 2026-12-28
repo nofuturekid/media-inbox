@@ -9,7 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- "Media Inbox" at the top of the sidebar leads to the inbox.
+- "Media Inbox" at the top of the sidebar leads to the inbox, and your name at its bottom
+  to your profile.
 
 ## [2.2.0] - 2026-12-28
 

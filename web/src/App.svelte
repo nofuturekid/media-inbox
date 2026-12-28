@@ -34,11 +34,11 @@
   /** A playlist counts as one. */
   const active = $derived(new Set(app.jobs.map((job) => job.group_id ?? `j${job.id}`)).size);
 
-  function goHome(event: MouseEvent) {
+  function follow(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
     // Leave opening a new tab or window to the browser.
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
-    app.go('/');
+    app.go(event.currentTarget.pathname);
   }
 </script>
 
@@ -62,7 +62,7 @@
 {:else}
   <div class="app shell">
     <nav class="main" aria-label={T.mainNavigation}>
-      <a class="home" href="/" onclick={goHome}><Icon name="inbox" />Media Inbox</a>
+      <a class="home" href="/" onclick={follow}><Icon name="inbox" />Media Inbox</a>
       {@render link(
         '/',
         T.inbox,
@@ -73,7 +73,9 @@
       {@render link('/downloads', T.downloads, 'down', isDownloads, active)}
       {@render link('/settings', T.settings, 'settings', section === 'settings')}
       {#if !app.single}
-        <div class="who"><Avatar id={app.me.user.id} />{app.me.user.name}</div>
+        <a class="who" href="/settings/profile" onclick={follow}>
+          <Avatar id={app.me.user.id} />{app.me.user.name}
+        </a>
       {/if}
       <p class="version">{app.me.version}</p>
     </nav>
