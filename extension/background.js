@@ -1,13 +1,13 @@
 // The entries of the context menu. Everything else happens in the popup.
 
-import { describe } from "./page.js";
+import { describe } from './page.js';
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
-    id: "send",
-    title: chrome.i18n.getMessage("send"),
-    contexts: ["page", "link"],
-    documentUrlPatterns: ["http://*/*", "https://*/*"],
+    id: 'send',
+    title: chrome.i18n.getMessage('send'),
+    contexts: ['page', 'link'],
+    documentUrlPatterns: ['http://*/*', 'https://*/*'],
   });
 });
 
@@ -19,8 +19,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   } catch {
     // Not possible in some windows, for example those without a toolbar.
     await chrome.windows.create({
-      url: "popup.html",
-      type: "popup",
+      url: 'popup.html',
+      type: 'popup',
       width: 400,
       height: 600,
     });

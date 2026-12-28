@@ -137,6 +137,23 @@ test('it connects by a click on the server and then sends pages', async () => {
   expect(job).toMatchObject({ kind: 'audio' });
 });
 
+test('a server that is too old is recognized and named as the reason', async () => {
+  const old = 'https://old.example';
+  await context.route(`${old}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/me') return route.fulfill({ json: { login: 'password' } });
+    if (pathname === '/api/pairings') return route.fulfill({ json: { code: 'x' } });
+    // It knows nothing about extensions, so the browser refuses the answer.
+    if (pathname.startsWith('/api/')) return route.fulfill({ status: 403, json: {} });
+    const body = '<title>Media Inbox</title><link rel="manifest" href="/manifest.webmanifest">';
+    return route.fulfill({ contentType: 'text/html', body });
+  });
+  const popup = await click(old);
+  await popup.see('This is your server');
+  await popup.press('Connect');
+  await popup.see('needs version 2.2 or newer');
+});
+
 test('nothing is kept when the popup is closed without a choice', async () => {
   const popup = await click('https://clips.example/fast-closed');
   await popup.see('Fast closed');
