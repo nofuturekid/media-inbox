@@ -59,7 +59,8 @@ rely on these points. Do not change them without changing the template:
 
 ## Builds and releases
 
-The app has one workflow, `build.yml`.
+The app has one workflow, `build.yml`. `main` accepts only signed commits with a green `required` check, its first
+job; the rules shared by all repositories are in [repo-standards](https://github.com/nofuturekid/repo-standards).
 
 - **Every push** to `main` is tested and published as image tag `next`.
 - **Documentation and extension changes** do not start it.
