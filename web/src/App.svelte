@@ -33,6 +33,13 @@
   const isDownloads = $derived(['downloads', 'history', 'statistics'].includes(section ?? ''));
   /** A playlist counts as one. */
   const active = $derived(new Set(app.jobs.map((job) => job.group_id ?? `j${job.id}`)).size);
+
+  function goHome(event: MouseEvent) {
+    // Leave opening a new tab or window to the browser.
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    app.go('/');
+  }
 </script>
 
 <svelte:window onpopstate={() => (app.path = location.pathname)} />
@@ -55,7 +62,7 @@
 {:else}
   <div class="app shell">
     <nav class="main" aria-label={T.mainNavigation}>
-      <b><Icon name="inbox" />Media Inbox</b>
+      <a class="home" href="/" onclick={goHome}><Icon name="inbox" />Media Inbox</a>
       {@render link(
         '/',
         T.inbox,

@@ -926,3 +926,13 @@ test('every select shows what is stored', async ({ page }) => {
   await page.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
   expect(await emptySelects(page), 'share').toEqual([]);
 });
+
+test('the name in the sidebar leads to the inbox', async ({ page }) => {
+  await page.goto('/settings/sites');
+  const home = page.getByRole('link', { name: 'Media Inbox' });
+  // Phones have no room for it beside the three entries.
+  if (page.viewportSize()!.width < 700) return expect(home).toBeHidden();
+  await home.click();
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
+});

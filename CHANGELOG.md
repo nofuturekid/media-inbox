@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- "Media Inbox" at the top of the sidebar leads to the inbox.
+
 ## [2.2.0] - 2026-12-28
 
 ### Added
