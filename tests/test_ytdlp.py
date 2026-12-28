@@ -108,3 +108,16 @@ def test_newer_image_replaces_older_update(db: Database, config: Config) -> None
 def test_error_message(tmp_path: Path) -> None:
     output = "WARNING: x\nERROR: [a] Gone; please report this issue on ...\nmore"
     assert error_message(output) == "[a] Gone"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[generic] Got HTTP Error 403 caused by Cloudflare anti-bot challenge; "
+        'try again with  --extractor-args "generic:impersonate"',
+        "[youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser",
+    ],
+)
+def test_blocked_as_a_bot(line: str) -> None:
+    message = error_message(f"ERROR: {line}\n")
+    assert message.startswith("The site blocks automatic access.") and "--" not in message

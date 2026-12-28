@@ -447,6 +447,8 @@ export const serverMessages: Record<string, string> = {
   'Please enter a username.': 'Bitte gib einen Benutzernamen ein.',
   'A username cannot contain spaces.': 'Ein Benutzername darf keine Leerzeichen enthalten.',
   'The display name is too long.': 'Der Anzeigename ist zu lang.',
+  'The site blocks automatic access. It may work later.':
+    'Die Seite sperrt automatische Zugriffe. Vielleicht klappt es später.',
   'The yt-dlp version cannot be checked right now.':
     'Die yt-dlp-Version kann gerade nicht geprüft werden.',
   'The password is wrong.': 'Das Passwort ist falsch.',

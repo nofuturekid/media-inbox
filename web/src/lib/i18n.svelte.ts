@@ -27,5 +27,7 @@ export const T = new Proxy({} as Messages, {
 export const fromServer = (message: string) =>
   active().server[message] ??
   message.replace(/^The link cannot be read: (.*)$/s, (_, rest: string) =>
-    active().texts.locale === 'de' ? `Der Link kann nicht gelesen werden: ${rest}` : message,
+    active().texts.locale === 'de'
+      ? `Der Link kann nicht gelesen werden: ${active().server[rest] ?? rest}`
+      : message,
   );

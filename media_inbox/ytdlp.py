@@ -319,4 +319,7 @@ def error_message(output: str) -> str:
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     errors = [line for line in lines if line.startswith("ERROR:")]
     message = (errors or lines or ["Unknown error"])[-1].removeprefix("ERROR:").strip()
+    if re.search("anti-bot challenge|not a bot", message):
+        # The hints that follow are about options for the command line.
+        return "The site blocks automatic access. It may work later."
     return re.sub(r"; please report this issue.*", "", message)[:500]

@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- If a site blocks the server as a bot, the message says so instead of naming options of yt-dlp.
 - Deleting many entries shows how far it is. "Cancel" stops it; before, it went on unnoticed.
 - Dialogs fill the whole width on phones, and their radio buttons all have the same size.
 
