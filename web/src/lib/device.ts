@@ -1,5 +1,17 @@
-/** A name for this device that its owner recognizes in the list. */
-export function deviceName(): string {
+/** Not part of the published types, and only in some browsers and with https. */
+interface UserAgentData {
+  getHighEntropyValues(hints: string[]): Promise<{ model?: string }>;
+}
+
+/** A name for this device that its owner recognizes in the list, for example "Pixel 8 Pro". */
+export async function deviceName(): Promise<string> {
+  const { userAgentData } = navigator as { userAgentData?: UserAgentData };
+  const values = await userAgentData?.getHighEntropyValues(['model']).catch(() => undefined);
+  return values?.model || browserName();
+}
+
+/** Browser and system, for example "Chrome (Linux)". */
+export function browserName(): string {
   const agent = navigator.userAgent;
   const browser =
     [

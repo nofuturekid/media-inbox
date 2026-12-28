@@ -56,6 +56,7 @@ class Device:
     fresh_until: float
     created_at: float
     last_used_at: float | None
+    phone: bool
 
     @property
     def fresh(self) -> bool:
@@ -103,7 +104,7 @@ def _user(row: sqlite3.Row) -> User:
 def _device(row: sqlite3.Row) -> Device:
     return Device(
         row["id"], row["user_id"], row["name"], row["kind"], row["scope"], bool(row["locked"]),
-        row["fresh_until"], row["created_at"], row["last_used_at"],
+        row["fresh_until"], row["created_at"], row["last_used_at"], bool(row["phone"]),
     )  # fmt: skip
 
 
@@ -295,7 +296,7 @@ class Users:
 
     def update_device(self, device_id: int, **changes: object) -> Device:
         """Rename, lock or limit a device."""
-        assert set(changes) <= {"name", "locked", "scope", "fresh_until"}
+        assert set(changes) <= {"name", "locked", "scope", "fresh_until", "phone"}
         for key, value in changes.items():
             self.db.run(f"UPDATE devices SET {key} = ? WHERE id = ?", value, device_id)
         return self.device(device_id)

@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Dialogs put the cursor into their text field, so you can type at once.
+- Phones have their own symbol under "My devices", and new devices suggest their model as the name.
 - The choices for deleting say more clearly what happens to the file and the link.
 
 ### Fixed

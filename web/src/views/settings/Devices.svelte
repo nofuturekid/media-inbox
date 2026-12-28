@@ -87,7 +87,9 @@
   {#snippet main(row)}
     <Item
       title={row.name}
-      icon={{ browser: 'globe', key: 'link', token: 'key' }[row.kind] as 'globe'}
+      icon={row.phone
+        ? 'phone'
+        : ({ browser: 'globe', key: 'link', token: 'key' }[row.kind] as 'globe')}
       note={row.last_used_at ? T.lastUsed(ago(row.last_used_at)) : T.neverUsed}
     />
   {/snippet}

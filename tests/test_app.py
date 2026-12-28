@@ -156,6 +156,10 @@ def test_pairing(signed_in: TestClient) -> None:
     assert phone.get("/api/jobs").status_code == 200
     assert signed_in.get(f"/api/pairings/{pairing['id']}").json()["device"]["name"] == "Phone"
     device = answer.json()["device"]["id"]
+    # The kind of device is recognized when the app starts on it.
+    agent = "Mozilla/5.0 (Linux; Android 10; K) Chrome/150.0.0.0 Mobile Safari/537.36"
+    phone.get("/api/me", headers={"User-Agent": agent})
+    assert [d["phone"] for d in signed_in.get("/api/devices").json()] == [False, True]
     signed_in.patch(f"/api/devices/{device}", json={"locked": True})
     assert phone.get("/api/jobs").status_code == 401
 

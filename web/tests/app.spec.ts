@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { devices, expect, test, type Locator, type Page } from '@playwright/test';
 
 /** Every test runs on a wide screen in English and on a phone in German. */
 const say = (page: Page, english: string, german: string) =>
@@ -730,16 +730,25 @@ test('sign-in, a phone connected by code, and turning it off again', async ({ pa
   await expect(dialog.getByRole('img', { name: 'QR' })).toBeVisible();
 
   let device = unique('Phone');
-  const context = await browser.newContext({ locale: 'en-US' });
+  const { userAgent } = devices['Pixel 7'];
+  const context = await browser.newContext({ locale: 'en-US', userAgent });
+  // Only sites with https learn the model.
+  await context.addInitScript(() => {
+    const data = { getHighEntropyValues: async () => ({ model: 'Pixel 8 Pro' }) };
+    Object.defineProperty(navigator, 'userAgentData', { value: data });
+  });
   const phone = await context.newPage();
   await phone.goto('/');
   await expect(phone.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await phone.goto(url);
+  await expect(phone.getByLabel('Device name')).toHaveValue('Pixel 8 Pro');
   await phone.getByLabel('Device name').fill(device);
   await phone.getByRole('button', { name: 'Connect' }).click();
   await expect(phone.getByRole('heading', { name: 'Inbox' })).toBeVisible();
 
   await dialog.getByRole('button', { name: say(page, 'Done', 'Fertig') }).click();
+  const known = await api(page, 'GET', '/devices');
+  expect(known.find(({ name }: { name: string }) => name === device).phone).toBe(true);
   // The old name is selected, so typing replaces it without a click.
   await choose(page, device, 'Rename', 'Umbenennen');
   const nameField = dialog.getByRole('textbox');
@@ -816,6 +825,9 @@ test('signing in with an external provider', async ({ page, browser }) => {
   // Now the phone gets in, and what was shared is still there.
   await phone.getByRole('link', { name: 'Sign in with Authentik' }).click();
   await expect(phone.getByText('Holiday')).toBeVisible();
+  await expect
+    .poll(async () => (await api(phone, 'GET', '/me')).device.name)
+    .toMatch(/^Chrome \(\w+\)$/);
   expect(new URL(phone.url()).pathname + new URL(phone.url()).search).toBe(shared);
   await context.close();
 

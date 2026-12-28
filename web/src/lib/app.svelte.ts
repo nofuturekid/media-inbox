@@ -14,6 +14,7 @@ import {
   type Site,
   type User,
 } from './api';
+import { deviceName } from './device';
 import { fromServer, setLanguage, T } from './i18n.svelte';
 
 export interface Toast {
@@ -155,6 +156,15 @@ class App {
       await Promise.all([this.loadLibrary(), this.loadInbox(), this.loadQueue()]);
     });
     this.listen();
+    void this.nameDevice();
+  }
+
+  /** Some ways to sign in leave a device without a name of its own. */
+  private async nameDevice(): Promise<void> {
+    const device = this.me?.device;
+    if (device?.name !== 'Browser') return;
+    const name = await deviceName();
+    await api('PATCH', `/devices/${device.id}`, { name }).catch(() => {});
   }
 
   setMe(me: Me): void {

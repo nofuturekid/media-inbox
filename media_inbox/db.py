@@ -233,6 +233,10 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     -- The preset has a button of its own when a link is asked about.
     ALTER TABLE presets ADD COLUMN quick INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- Whether the device is a phone or tablet; it is recognized whenever the app starts on it.
+    ALTER TABLE devices ADD COLUMN phone INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {

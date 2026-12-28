@@ -2,6 +2,7 @@
 
 import asyncio
 import ipaddress
+import re
 import shutil
 import threading
 import time
@@ -666,6 +667,9 @@ def add_account_routes(app: FastAPI) -> None:
     def me(request: Request, response: Response, app: App, current: Adding) -> dict[str, Any]:
         if current.device is not None and (key := request.cookies.get(COOKIE)):
             set_cookie(app, request, response, key)
+            phone = bool(re.search("Mobi|Android|iPad", request.headers.get("user-agent", "")))
+            if phone != current.device.phone:
+                app.users.update_device(current.device.id, phone=phone)
         return profile(app, current)
 
     @app.patch("/api/me")

@@ -3,11 +3,15 @@
   import Field from '../components/Field.svelte';
   import { api } from '../lib/api';
   import { app } from '../lib/app.svelte';
-  import { deviceName } from '../lib/device';
+  import { browserName, deviceName } from '../lib/device';
   import { fromServer, T } from '../lib/i18n.svelte';
 
   const code = location.hash.slice(1);
-  let name = $state(deviceName());
+  let name = $state(browserName());
+  void deviceName().then((better) => {
+    // Unless something was typed already.
+    if (name === browserName()) name = better;
+  });
   let error = $state('');
 
   async function pair(event: SubmitEvent) {

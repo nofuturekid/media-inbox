@@ -27,6 +27,7 @@ export interface Device {
   kind: 'browser' | 'key' | 'token';
   scope: 'full' | 'add';
   locked: boolean;
+  phone: boolean;
   last_used_at: number | null;
   current?: boolean;
 }

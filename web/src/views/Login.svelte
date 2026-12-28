@@ -22,7 +22,7 @@
   async function signIn(event: SubmitEvent) {
     event.preventDefault();
     try {
-      await api<Me>('POST', '/login', { username, password, device: deviceName() });
+      await api<Me>('POST', '/login', { username, password, device: await deviceName() });
       await app.start();
     } catch (problem) {
       error = fromServer((problem as Error).message);
