@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The choices for deleting say more clearly what happens to the file and the link.
+
+### Fixed
+
+- Deleting many entries shows how far it is. "Cancel" stops it; before, it went on unnoticed.
+- Dialogs fill the whole width on phones.
+
 ## [2.1.2] - 2026-12-28
 
 ### Changed

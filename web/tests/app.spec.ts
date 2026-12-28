@@ -785,6 +785,34 @@ test('no page is wider than the screen', async ({ page }) => {
   }
 });
 
+test('deleting many entries shows how far it is and can be stopped', async ({ page }) => {
+  const name = unique('many');
+  await addList(page, name, 6, 'fast');
+  await page.goto('/history');
+  await expect(page.locator('tr', { hasText: title(name) })).toContainText(/6 (of|von) 6/);
+  const left = async () =>
+    (await api(page, 'GET', '/jobs?view=history')).filter((job: { url: string }) =>
+      job.url.includes(name),
+    ).length;
+  await page.route('**/api/jobs/*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
+  await choose(page, title(name), 'Delete …', 'Löschen …');
+  const dialog = page.getByRole('dialog');
+  // On a phone, the sheet fills the whole width.
+  if (page.viewportSize()!.width < 700) {
+    expect((await dialog.boundingBox())!.width).toBe(page.viewportSize()!.width);
+  }
+  await dialog.getByRole('button', { name: say(page, 'Delete', 'Löschen'), exact: true }).click();
+  await expect(dialog.getByRole('button', { name: /\d (of|von) 6/ })).toBeDisabled();
+  await dialog.getByRole('button', { name: say(page, 'Cancel', 'Abbrechen') }).click();
+  await page.waitForTimeout(1200);
+  const rest = await left();
+  expect(rest).toBeGreaterThan(1);
+  expect(rest).toBeLessThan(6);
+});
+
 /** The labels of all selects that show nothing, although one of their options is stored. */
 const emptySelects = (page: Page) =>
   page
