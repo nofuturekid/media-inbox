@@ -653,6 +653,11 @@ test('administrators and other users see different settings', async ({ page, bro
   const user = (await api(page, 'GET', '/users')).find(
     (user: { username: string }) => user.username === username,
   );
+  // That includes changes while the page is still connecting to the live updates.
+  await kim.route('**/api/events', async (route) => {
+    await new Promise((done) => setTimeout(done, 600));
+    await route.continue();
+  });
   await kim.goto('/settings/profile');
   await expect(kim.locator('.pane h1')).toBeVisible();
   const users = kim.locator('.sub button', { hasText: administration[3] });

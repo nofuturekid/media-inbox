@@ -152,10 +152,11 @@ class App {
     this.signedOut = false;
     if (this.signInResult) this.say(T.signInResult[this.signInResult] ?? '');
     this.signInResult = '';
+    // Connect first, so that no change falls between loading and listening.
+    await this.listen();
     await this.try(async () => {
-      await Promise.all([this.loadLibrary(), this.loadInbox(), this.loadQueue()]);
+      await Promise.all([this.reloadAccount(), this.loadInbox(), this.loadQueue()]);
     });
-    this.listen();
     void this.nameDevice();
   }
 
@@ -220,18 +221,30 @@ class App {
 
   // Live updates
 
-  private listen(): void {
+  /** Resolves when changes are reported, or after a second, so that the lists show anyway. */
+  private listen(): Promise<void> {
     this.events?.close();
     const events = new EventSource('/api/events');
     this.events = events;
-    let connected = false;
+    let waiting = true;
+    let done = () => {};
+    const ready = new Promise<void>((resolve) => {
+      done = () => {
+        waiting = false;
+        resolve();
+      };
+    });
+    window.setTimeout(done, 1000);
     events.onmessage = (message) => {
       const event = JSON.parse(message.data);
       if (event.type === 'ready') {
         this.online = true;
-        // After an interruption, something may have been missed.
-        if (connected) void this.reload(['queue', 'inbox']);
-        connected = true;
+        if (waiting) done();
+        else {
+          // After an interruption, something may have been missed.
+          void this.reload(['queue', 'inbox']);
+          void this.try(() => this.reloadAccount());
+        }
       } else if (event.type === 'job') this.updateJob(event.job);
       else if (event.type === 'account') void this.try(() => this.reloadAccount());
       else if (event.type === 'inbox') void this.reload(['inbox']);
@@ -243,6 +256,7 @@ class App {
       // The browser gave up, for example because this device was signed out.
       window.setTimeout(() => this.events === events && void this.start(), 3000);
     };
+    return ready;
   }
 
   stop(): void {

@@ -7,11 +7,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-
-- "Media Inbox" at the top of the sidebar leads to the inbox, and your name at its bottom
-  to your profile.
-
 ## [2.2.0] - 2026-12-28
 
 ### Added
@@ -22,12 +17,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- "Media Inbox" at the top of the sidebar leads to the inbox, and your name at its bottom
+  to your profile.
 - Dialogs put the cursor into their text field, so you can type at once.
 - Phones have their own symbol under "My devices", and new devices suggest their model as the name.
 - The choices for deleting say more clearly what happens to the file and the link.
 
 ### Fixed
 
+- Changes right after opening the app are no longer missed.
 - "Add links only" is no longer offered for phones and browsers, where it broke the app.
 - If a site blocks the server as a bot, the message says so instead of naming options of yt-dlp.
 - Deleting many entries shows how far it is. "Cancel" stops it; before, it went on unnoticed.
