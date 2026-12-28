@@ -10,7 +10,15 @@
   // Many apps put the link into the text, often together with a title.
   const shared = ['url', 'text', 'title'].map((name) => query.get(name) ?? '');
   const url = shared.map((text) => text.match(/https?:\/\/\S+/)?.[0]).find(Boolean) ?? '';
-  const title = query.get('title')?.match(/^https?:/) ? '' : (query.get('title') ?? '');
+  /** What is left of a text without its link, for example "Title" of "Title: https://…". */
+  const words = (text: string) =>
+    text
+      .replace(/https?:\/\/\S+/g, '')
+      .trim()
+      .split('\n')[0]!
+      .replace(/[\s:|–-]+$/, '')
+      .slice(0, 300);
+  const title = words(query.get('title') ?? '') || words(query.get('text') ?? '');
 
   /** The extension says which version it is, because it cannot ask the server for its own. */
   const extension = query.get('extension')?.match(/^[\d.]{1,20}$/)?.[0];

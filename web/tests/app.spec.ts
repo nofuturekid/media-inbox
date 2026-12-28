@@ -187,6 +187,13 @@ test('a shared title is shown while the site is read', async ({ page }) => {
   const reading = page.getByRole('status');
   await expect(reading.getByText('My shared title')).toBeVisible({ timeout: 1000 });
   await expect(page.getByRole('button', { name: /^Video/ })).toBeVisible();
+
+  // Some apps have no field for the title and write it into the text.
+  const text = `Title in the text: https://clips.example/${unique('slow-page')}`;
+  await page.goto(`/share?${new URLSearchParams({ text })}`);
+  await expect(reading.getByText('Title in the text', { exact: true })).toBeVisible({
+    timeout: 1000,
+  });
 });
 
 test('a quick preview brings the title before the site is read', async ({ page }) => {

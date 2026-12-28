@@ -7,11 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-28
+
 ### Changed
 
 - Single tracks on SoundCloud and shows on Mixcloud start at once, because there is nothing to ask.
 - Title and picture of links to Dailymotion appear almost at once.
-- A title that a phone or the browser extension sends along is shown at once for every site.
+- A title that a phone or the browser extension sends along is shown at once for every site,
+  also if it is part of the shared text.
 
 ## [2.1.1] - 2026-12-28
 
@@ -105,7 +108,8 @@ empty config folder. Files that were downloaded already are not touched.
 - Settings, history, presets and API tokens of version 1 are not read.
 - Bookmarklets; the share menu and the browser extension replace them.
 
-[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.1.2...HEAD
+[2.1.2]: https://github.com/nofuturekid/media-inbox/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/nofuturekid/media-inbox/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/nofuturekid/media-inbox/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/nofuturekid/media-inbox/compare/v2.0.1...v2.0.2
