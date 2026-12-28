@@ -14,6 +14,7 @@ on:
         type: choice
         options:
           - package only
+          - show the status
           - submit for review, publish by hand later
           - submit for review and publish
         default: package only
@@ -31,7 +32,26 @@ permissions:
   contents: read
 
 jobs:
+  status:
+    if: inputs.store == 'show the status'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the Chrome Web Store
+        env:
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: |
+          item="publishers/24aa8fbc-e62b-457a-ad7d-84759f4201a6/items/obieaaagnpapccafhnjbifdlenpgcdpk"
+          token="$(curl -sS --fail-with-body https://oauth2.googleapis.com/token \
+            -d "client_id=$CLIENT_ID" -d "client_secret=$CLIENT_SECRET" \
+            -d "refresh_token=$REFRESH_TOKEN" -d grant_type=refresh_token | jq -r .access_token)"
+          echo "::add-mask::$token"
+          curl -sS --fail-with-body -H "Authorization: Bearer $token" \
+            "https://chromewebstore.googleapis.com/v2/$item:fetchStatus"
+
   extension:
+    if: inputs.store != 'show the status'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
