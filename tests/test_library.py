@@ -243,6 +243,8 @@ def test_share_with_one_kind_list_and_disabled_site(client: TestClient) -> None:
         return client.post("/api/share", json={"url": f"https://photos.example/{path}"}).json()
 
     assert share("1")["action"] == "started"
+    link = {"url": "https://photos.example/7", "thumbnail": "https://a.example/t"}
+    assert client.post("/api/share", json=link).json()["job"]["thumbnail"] == link["thumbnail"]
     assert share("list")["action"] == "choose"
     assert (
         client.post("/api/share", json={"url": "https://photos.example/broken"}).status_code == 502
@@ -387,6 +389,9 @@ def test_preset_with_a_button_of_its_own(client: TestClient) -> None:
     body = {"name": "Car", "kind": "audio", "options": {}, "quick": True}
     car = client.post("/api/presets", json=body).json()["id"]
     assert quick() == ["Car"]
+    # The browser extension may not read all presets, but it needs these.
+    asked = client.post("/api/share", json={"url": "https://clips.example/1"}).json()
+    assert asked["quick_presets"] == [{"id": car, "name": "Car", "kind": "audio"}]
     client.put(f"/api/presets/{car}", json={**body, "quick": False})
     assert quick() == []
 

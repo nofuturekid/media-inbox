@@ -1,63 +1,230 @@
-import { chromium, expect, test, type BrowserContext, type Worker } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test,
+  type BrowserContext,
+  type CDPSession,
+  type Page,
+  type Worker,
+} from '@playwright/test';
 import path from 'node:path';
+// @ts-expect-error The extension is plain JavaScript.
+import { readLink, readPage } from '../../extension/page.js';
 
 /** Loads the browser extension from the repository and uses it against the real server. */
 const server = 'http://127.0.0.1:8797';
 const folder = path.resolve(import.meta.dirname, '../../extension');
+const picture = 'http://127.0.0.1:8796/picture/f0a03c.svg';
 
 let context: BrowserContext;
 let worker: Worker;
+let browser: CDPSession;
+let page: Page;
 
+test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   context = await chromium.launchPersistentContext('', {
     channel: process.env.CHROMIUM_PATH ? undefined : 'chromium',
     executablePath: process.env.CHROMIUM_PATH,
-    args: [`--disable-extensions-except=${folder}`, `--load-extension=${folder}`],
+    locale: 'en-US',
+    args: [
+      `--disable-extensions-except=${folder}`,
+      `--load-extension=${folder}`,
+      '--enable-unsafe-extension-debugging',
+    ],
   });
   worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  browser = await context.browser()!.newBrowserCDPSession();
+  page = context.pages()[0]!;
+  await context.route('https://clips.example/**', (route) => {
+    const name = new URL(route.request().url()).pathname.slice(1);
+    const body = `<title>${name} - Clips</title><meta property="og:title" content="Page ${name}">
+      <meta property="og:image" content="${picture}">`;
+    return route.fulfill({ contentType: 'text/html', body });
+  });
 });
 test.afterAll(() => context.close());
 
-/** Click the button of the extension while a page is open. */
-const click = (url: string, title: string) =>
-  worker.evaluate(
-    (tab) => {
-      // Exists in every extension, but is not part of the published types.
-      const event = chrome.action.onClicked as unknown as { dispatch(tab: unknown): void };
-      event.dispatch(tab);
-    },
-    { url, title },
-  );
+const api = (method: string, path: string, data?: unknown) =>
+  page.request.fetch(`${server}/api${path}`, { method, data });
 
-test('the extension connects by a click on the server and then sends pages', async () => {
-  let opened = context.waitForEvent('page');
-  await click(`${server}/downloads`, 'Media Inbox');
-  const setup = await opened;
-  await expect(setup.locator('input')).toHaveValue(server);
-  await expect(setup.locator('footer')).toHaveText(/^Extension \d+\.\d+/);
-  await setup.locator('button').click();
-  await expect(setup.locator('output')).toContainText('Connected');
+/** The popup is no page for Playwright, so this talks to it directly. */
+class Popup {
+  private constructor(
+    private session: string,
+    readonly target: string,
+  ) {}
 
-  opened = context.waitForEvent('page');
-  await click('https://clips.example/from-the-extension?a=1&b=2', 'Some page');
-  const share = await opened;
-  await expect(share.getByText('From the extension')).toBeVisible();
-  await expect(share.getByText(/Extension \d+\.\d+.* · Media Inbox \d+\.\d+/)).toBeVisible();
-  await share.getByRole('button', { name: /^Video/ }).click();
-  await expect(share.getByRole('heading', { level: 1 })).toContainText('Downloading');
-  // The window closes by itself.
-  await share.waitForEvent('close', { timeout: 6000 });
+  static async find(): Promise<Popup> {
+    let target = '';
+    await expect
+      .poll(async () => {
+        const { targetInfos } = await browser.send('Target.getTargets');
+        target = targetInfos.find(({ url }) => url.endsWith('/popup.html'))?.targetId ?? '';
+        return target;
+      })
+      .not.toBe('');
+    const options = { targetId: target, flatten: false };
+    return new Popup((await browser.send('Target.attachToTarget', options)).sessionId, target);
+  }
+
+  async run<T>(expression: string): Promise<T> {
+    const message = JSON.stringify({
+      id: 1,
+      method: 'Runtime.evaluate',
+      params: { expression, returnByValue: true },
+    });
+    const answer = new Promise<string>((resolve) =>
+      browser.once('Target.receivedMessageFromTarget', (event) => resolve(event.message)),
+    );
+    await browser.send('Target.sendMessageToTarget', { sessionId: this.session, message });
+    return JSON.parse(await answer).result?.result?.value as T;
+  }
+
+  text = () => this.run<string>('document.body.innerText');
+  see = (text: string | RegExp) => expect.poll(this.text).toMatch(text);
+  press = (label: string) =>
+    this.run(`[...document.querySelectorAll('button')]
+      .find((button) => button.innerText.trim() === ${JSON.stringify(label)}).click()`);
+}
+
+/** A real click on the button of the extension, with the rights that come with it. */
+async function click(url: string): Promise<Popup> {
+  await closePopup();
+  await page.goto(url);
+  const filter = [{ type: 'tab' }];
+  const { targetInfos } = await browser.send('Target.getTargets', { filter });
+  const tab = targetInfos.find((target) => target.url === page.url())!;
+  // Newer than the published types.
+  const send = browser.send as (method: string, params: object) => Promise<unknown>;
+  const id = new URL(worker.url()).host;
+  await send.call(browser, 'Extensions.triggerAction', { id, targetId: tab.targetId });
+  return Popup.find();
+}
+
+async function closePopup() {
+  const { targetInfos } = await browser.send('Target.getTargets');
+  for (const { url, targetId } of targetInfos) {
+    if (url.endsWith('/popup.html')) await browser.send('Target.closeTarget', { targetId });
+  }
+}
+
+const jobsFor = async (name: string) => {
+  const jobs = [
+    ...(await (await api('GET', '/jobs')).json()),
+    ...(await (await api('GET', '/jobs?view=history')).json()),
+  ];
+  return jobs.filter((job: { url: string }) => job.url.includes(name));
+};
+
+test('it connects by a click on the server and then sends pages', async () => {
+  let popup = await click('https://clips.example/too-early');
+  await popup.see('Open your Media Inbox server');
+
+  popup = await click(`${server}/downloads`);
+  await popup.see('This is your server');
+  await popup.press('Connect');
+  await popup.see('Connected');
+
+  popup = await click('https://clips.example/slow-page-from-chrome');
+  // Before the server has read anything, the page itself tells its title and picture.
+  await popup.see(/Page slow-page-from-chrome\s+Reading the page/);
+  await expect.poll(() => popup.run('document.querySelector("img")?.src')).toBe(picture);
+  await popup.see(/Slow page from chrome[^]*Video[^]*Audio/);
+  await popup.press('Audio');
+  await popup.see('Downloading');
+  const [job] = await jobsFor('slow-page-from-chrome');
+  expect(job).toMatchObject({ kind: 'audio' });
 });
 
-test('wrong addresses and pages of the browser are refused', async () => {
-  const setup = await context.newPage();
-  await setup.goto(worker.url().replace('background.js', 'setup.html'));
-  await expect(setup.locator('input')).toHaveValue(server);
-  await setup.locator('input').fill('not an address');
-  await setup.locator('button').click();
-  await expect(setup.locator('output')).toContainText('Please enter an address');
-  const pages = context.pages().length;
-  await click('chrome://settings', 'Settings');
-  await setup.waitForTimeout(300);
-  expect(context.pages().length).toBe(pages);
+test('nothing is kept when the popup is closed without a choice', async () => {
+  const popup = await click('https://clips.example/fast-closed');
+  await popup.see('Fast closed');
+  await closePopup();
+  expect(await jobsFor('fast-closed')).toEqual([]);
+  const inbox = JSON.stringify(await (await api('GET', '/inbox')).json());
+  expect(inbox).not.toContain('fast-closed');
+});
+
+test('lists are chosen from on the server, and broken pages can be kept', async () => {
+  let popup = await click('https://clips.example/a-list');
+  await popup.see(/10\+ items/);
+  const opened = context.waitForEvent('page');
+  await popup.press('Choose items …');
+  const share = await opened;
+  await expect(share.getByRole('checkbox').first()).toBeVisible();
+  await share.close();
+
+  popup = await click('https://clips.example/broken-page');
+  await popup.see('This page does not exist');
+  await popup.press('Decide later');
+  await popup.see('In the inbox');
+  const inbox = await (await api('GET', '/inbox')).json();
+  const entry = inbox.find(({ url }: { url: string }) => url.includes('broken-page'));
+  expect(entry.title).toBe('Page broken-page');
+  await api('DELETE', `/inbox/${entry.id}`);
+});
+
+test('a link of the context menu is sent instead of the page', async () => {
+  await closePopup();
+  await page.goto('https://clips.example/around-it');
+  await worker.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true });
+    // Exists in every extension, but is not part of the published types.
+    const event = chrome.contextMenus.onClicked as unknown as {
+      dispatch(info: object, tab: unknown): void;
+    };
+    event.dispatch({ menuItemId: 'send', linkUrl: 'https://clips.example/fast-link' }, tab);
+  });
+  const popup = await Popup.find();
+  await popup.see('Fast link');
+  expect(await popup.text()).not.toContain('around-it');
+});
+
+test('with sign-in, it has its own key that can be removed', async () => {
+  const password = 'correct horse';
+  await api('PUT', '/login', { mode: 'password', password });
+  try {
+    // The connection from before has no key.
+    let popup = await click('https://clips.example/fast-no-key');
+    await popup.see('no longer connected');
+    popup = await click(server);
+    await popup.press('Connect');
+    await popup.see('Connected');
+    const devices = await (await api('GET', '/devices')).json();
+    const device = devices.find(({ name }: { name: string }) => name.startsWith('Chrome'));
+    expect(device.scope).toBe('add');
+
+    popup = await click('https://clips.example/fast-with-key');
+    await popup.see(/Fast with key[^]*Video/);
+    await popup.press('Video');
+    await popup.see('Downloading');
+    expect(await jobsFor('fast-with-key')).toHaveLength(1);
+
+    await api('DELETE', `/devices/${device.id}`);
+    popup = await click('https://clips.example/fast-removed');
+    await popup.see('no longer connected');
+  } finally {
+    await api('POST', '/confirm', { password });
+    await api('PUT', '/login', { mode: 'off' });
+  }
+});
+
+test('pages and links tell their title and picture', async () => {
+  await page.goto('https://clips.example/one');
+  await page.setContent(`
+    <link rel="canonical" href="https://clips.example/one?v=1">
+    <meta property="og:title" content="One"><meta property="og:image" content="/one.jpg">
+    <a href="/two"><img src="${picture}" alt="">12:03</a><a href="/two">The second video</a>`);
+  // The texts belong to another page of the site, which was opened first.
+  expect(await page.evaluate(readPage)).toMatchObject({ title: '', thumbnail: '' });
+  await page.evaluate(() => history.pushState(null, '', '/one?v=1&t=5'));
+  expect(await page.evaluate(readPage)).toMatchObject({
+    title: 'One',
+    thumbnail: 'https://clips.example/one.jpg',
+  });
+  expect(await page.evaluate(readLink, 'https://clips.example/two')).toEqual({
+    title: 'The second video',
+    thumbnail: picture,
+  });
 });

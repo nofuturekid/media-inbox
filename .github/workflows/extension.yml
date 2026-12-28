@@ -70,8 +70,8 @@ jobs:
 
       - name: Pack
         run: |
-          version="2.0.$GITHUB_RUN_NUMBER"
           cd extension
+          version="$(jq -r '.version | split(".")[:2] | join(".")' manifest.json).$GITHUB_RUN_NUMBER"
           jq --arg version "$version" '.version = $version' manifest.json > new.json
           mv new.json manifest.json
           zip -qr "$RUNNER_TEMP/media-inbox-extension.zip" . -x "store/*"

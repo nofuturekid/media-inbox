@@ -316,7 +316,9 @@ class Users:
         )  # fmt: skip
         return pairing_id, code, expires
 
-    def redeem_pairing(self, code: str, name: str, kind: str) -> tuple[Device, str]:
+    def redeem_pairing(
+        self, code: str, name: str, kind: str, scope: str = "full"
+    ) -> tuple[Device, str]:
         """Exchange a code for a device key."""
         with self.db.transaction():
             row = self.db.one(
@@ -325,7 +327,7 @@ class Users:
             )  # fmt: skip
             if row is None or self.get(row["user_id"]).disabled:
                 raise ValueError("This code is no longer valid.")
-            device, key = self.add_device(row["user_id"], name, kind)
+            device, key = self.add_device(row["user_id"], name, kind, scope)
             self.db.run(
                 "UPDATE pairings SET used = 1, device_id = ? WHERE id = ?", device.id, row["id"]
             )

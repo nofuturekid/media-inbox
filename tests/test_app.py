@@ -63,6 +63,41 @@ def test_other_websites_cannot_change_anything(client: TestClient) -> None:
     assert own.status_code == 200
 
 
+EXTENSION = {"Origin": "chrome-extension://" + "a" * 32}
+
+
+def test_browser_extension_only_adds_links(client: TestClient) -> None:
+    asked = client.options("/api/share", headers=EXTENSION)
+    assert asked.headers["access-control-allow-origin"] == EXTENSION["Origin"]
+    assert "authorization" in asked.headers["access-control-allow-headers"]
+    assert "access-control-allow-credentials" not in asked.headers
+    link = {"url": "https://example.com/x"}
+    answer = client.post("/api/match", json=link, headers=EXTENSION)
+    assert answer.status_code == 200 and "access-control-allow-origin" in answer.headers
+    # Everything else stays closed, although this server has no sign-in.
+    assert client.get("/api/jobs", headers=EXTENSION).status_code == 403
+    assert client.patch("/api/settings", json={}, headers=EXTENSION).status_code == 403
+    # Websites get no such answer.
+    other_site = client.options("/api/share", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in other_site.headers
+
+
+def test_browser_extension_needs_its_own_key(signed_in: TestClient) -> None:
+    link = {"url": "https://example.com/x"}
+    assert signed_in.post("/api/match", json=link).status_code == 200
+    # The cookie of the browser does not count for an extension.
+    assert signed_in.post("/api/match", json=link, headers=EXTENSION).status_code == 401
+    code = signed_in.post("/api/pairings").json()["code"]
+    body = {"code": code, "name": "Chrome", "kind": "key", "scope": "add"}
+    answer = other(signed_in).post("/api/pair", json=body, headers=EXTENSION).json()
+    assert answer["device"]["scope"] == "add"
+    headers = {**EXTENSION, **bearer(answer["key"])}
+    assert signed_in.post("/api/match", json=link, headers=headers).status_code == 200
+    assert signed_in.get("/api/jobs", headers=headers).status_code == 403
+    signed_in.delete(f"/api/devices/{answer['device']['id']}")
+    assert signed_in.post("/api/match", json=link, headers=headers).status_code == 401
+
+
 def test_sensitive_changes_need_sign_in(client: TestClient) -> None:
     source = {"url": "https://git.example/x"}
     assert client.post("/api/packages", json=source).status_code == 403

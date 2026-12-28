@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - A preset can have a button of its own beside "Video" and "Audio".
+- The new browser extension opens at its icon. It connects with one click on your server and gets a
+  key of its own that can only add links.
 
 ### Changed
 

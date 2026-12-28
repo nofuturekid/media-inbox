@@ -1,13 +1,107 @@
 {
-  "description": { "message": "Send the page you are looking at to your own Media Inbox server." },
-  "send": { "message": "Send to Media Inbox" },
-  "setupTitle": { "message": "Connect to Media Inbox" },
-  "setupText": {
-    "message": "Which address does your Media Inbox server have? If it is open in a tab, click the extension there and the address is filled in."
+  "description": {
+    "message": "Send the page you are looking at to your own Media Inbox server."
   },
-  "address": { "message": "Address" },
-  "connect": { "message": "Connect" },
-  "connected": { "message": "Connected. Click the extension on any page to send it." },
-  "invalid": { "message": "Please enter an address such as http://server:8787." },
-  "version": { "message": "Extension $1" }
+  "send": {
+    "message": "Send to Media Inbox"
+  },
+  "connectTitle": {
+    "message": "Connect to Media Inbox"
+  },
+  "connectHere": {
+    "message": "This is your server. The extension gets a key that can only add links."
+  },
+  "connect": {
+    "message": "Connect"
+  },
+  "connectText": {
+    "message": "Open your Media Inbox server and click the extension there."
+  },
+  "address": {
+    "message": "Address of your server"
+  },
+  "open": {
+    "message": "Open"
+  },
+  "invalid": {
+    "message": "Please enter an address such as http://server:8787."
+  },
+  "signIn": {
+    "message": "Please sign in to the server in this tab first."
+  },
+  "unreachable": {
+    "message": "The server does not answer. It has to be running and needs version 2.2 or newer."
+  },
+  "removed": {
+    "message": "This browser is no longer connected."
+  },
+  "connected": {
+    "message": "Connected. Open a page and click the extension to send it."
+  },
+  "disconnect": {
+    "message": "Disconnect"
+  },
+  "noPage": {
+    "message": "This page cannot be sent."
+  },
+  "reading": {
+    "message": "Reading the page …"
+  },
+  "video": {
+    "message": "Video"
+  },
+  "audio": {
+    "message": "Audio"
+  },
+  "images": {
+    "message": "Images"
+  },
+  "category": {
+    "message": "Category"
+  },
+  "noCategory": {
+    "message": "None"
+  },
+  "known": {
+    "message": "Already downloaded: $1"
+  },
+  "always": {
+    "message": "Always do this for $1"
+  },
+  "later": {
+    "message": "Decide later"
+  },
+  "more": {
+    "message": "More …"
+  },
+  "retry": {
+    "message": "Try again"
+  },
+  "entries": {
+    "message": "$1 items"
+  },
+  "choose": {
+    "message": "Choose items …"
+  },
+  "started": {
+    "message": "Downloading"
+  },
+  "kept": {
+    "message": "In the inbox"
+  },
+  "siteOff": {
+    "message": "$1 is turned off. The link is in the inbox."
+  },
+  "downloads": {
+    "message": "Show downloads"
+  },
+  "version": {
+    "message": "Extension $1"
+  },
+  "unreadable": {
+    "message": "The link cannot be read: $1"
+  },
+  "blocked": {
+    "message": "The site blocks automatic access. It may work later."
+  }
 }

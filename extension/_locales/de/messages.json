@@ -1,15 +1,107 @@
 {
-  "description": { "message": "Schickt die geöffnete Seite an Deinen eigenen Media-Inbox-Server." },
-  "send": { "message": "An Media Inbox senden" },
-  "setupTitle": { "message": "Mit Media Inbox verbinden" },
-  "setupText": {
-    "message": "Welche Adresse hat Dein Media-Inbox-Server? Ist er in einem Tab geöffnet, klicke dort auf die Erweiterung, dann ist die Adresse schon eingetragen."
+  "description": {
+    "message": "Schickt die geöffnete Seite an Deinen eigenen Media-Inbox-Server."
   },
-  "address": { "message": "Adresse" },
-  "connect": { "message": "Verbinden" },
+  "send": {
+    "message": "An Media Inbox senden"
+  },
+  "connectTitle": {
+    "message": "Mit Media Inbox verbinden"
+  },
+  "connectHere": {
+    "message": "Das ist Dein Server. Die Erweiterung bekommt einen Schlüssel, der nur Links hinzufügen darf."
+  },
+  "connect": {
+    "message": "Verbinden"
+  },
+  "connectText": {
+    "message": "Öffne Deinen Media-Inbox-Server und klicke dort auf die Erweiterung."
+  },
+  "address": {
+    "message": "Adresse Deines Servers"
+  },
+  "open": {
+    "message": "Öffnen"
+  },
+  "invalid": {
+    "message": "Bitte gib eine Adresse wie http://server:8787 ein."
+  },
+  "signIn": {
+    "message": "Bitte melde Dich in diesem Tab zuerst am Server an."
+  },
+  "unreachable": {
+    "message": "Der Server antwortet nicht. Er muss laufen und braucht Version 2.2 oder neuer."
+  },
+  "removed": {
+    "message": "Dieser Browser ist nicht mehr verbunden."
+  },
   "connected": {
-    "message": "Verbunden. Klicke auf einer beliebigen Seite auf die Erweiterung, um sie zu senden."
+    "message": "Verbunden. Öffne eine Seite und klicke auf die Erweiterung, um sie zu senden."
   },
-  "invalid": { "message": "Bitte gib eine Adresse wie http://server:8787 ein." },
-  "version": { "message": "Erweiterung $1" }
+  "disconnect": {
+    "message": "Trennen"
+  },
+  "noPage": {
+    "message": "Diese Seite kann nicht gesendet werden."
+  },
+  "reading": {
+    "message": "Seite wird gelesen …"
+  },
+  "video": {
+    "message": "Video"
+  },
+  "audio": {
+    "message": "Audio"
+  },
+  "images": {
+    "message": "Bilder"
+  },
+  "category": {
+    "message": "Kategorie"
+  },
+  "noCategory": {
+    "message": "Ohne"
+  },
+  "known": {
+    "message": "Schon geladen: $1"
+  },
+  "always": {
+    "message": "Bei $1 immer so"
+  },
+  "later": {
+    "message": "Später"
+  },
+  "more": {
+    "message": "Mehr …"
+  },
+  "retry": {
+    "message": "Erneut versuchen"
+  },
+  "entries": {
+    "message": "$1 Einträge"
+  },
+  "choose": {
+    "message": "Einträge auswählen …"
+  },
+  "started": {
+    "message": "Wird geladen"
+  },
+  "kept": {
+    "message": "Liegt in der Inbox"
+  },
+  "siteOff": {
+    "message": "$1 ist ausgeschaltet. Der Link liegt in der Inbox."
+  },
+  "downloads": {
+    "message": "Downloads zeigen"
+  },
+  "version": {
+    "message": "Erweiterung $1"
+  },
+  "unreadable": {
+    "message": "Der Link kann nicht gelesen werden: $1"
+  },
+  "blocked": {
+    "message": "Die Seite sperrt automatische Zugriffe. Vielleicht klappt es später."
+  }
 }

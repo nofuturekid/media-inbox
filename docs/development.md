@@ -70,11 +70,17 @@ The app has one workflow, `build.yml`.
 
 ## Browser extension
 
-The folder `extension` contains the extension for Chrome. It only opens the share page of the
-server in a small window, so changes to the app need no new version of it.
+The folder `extension` contains the extension for Chrome. It has no build step.
+
+- `popup.js` asks what to download, below the icon. It uses the API of the server with a key of its
+  own that may only add links. Lists, presets and folders are left to the share page of the server.
+- `page.js` reads title and picture from the open page, only after a click.
+- `background.js` adds the entry to the context menu.
+- The server accepts requests from extensions, but never with the cookie of the browser, and only
+  for adding links (`from_extension` in `app.py`).
 
 - To try it: open `chrome://extensions`, turn on developer mode, *Load unpacked*, choose the folder.
-- The workflow `extension.yml` tests and packs it when it changes. Versions are assigned
-  automatically. The store is only touched by the button *Actions → Extension → Run workflow*, with
+- The workflow `extension.yml` tests and packs it when it changes. The first two
+  parts of the version are in `manifest.json`, the last one is the number of the run. The store is only touched by the button *Actions → Extension → Run workflow*, with
   a choice other than *package only*.
 - Texts and pictures of the store entry are in `extension/store`.

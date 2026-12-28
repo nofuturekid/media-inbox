@@ -233,6 +233,7 @@ class PairBody(BaseModel):
     code: str
     name: str = "Device"
     kind: Literal["browser", "key"] = "browser"
+    scope: Literal["full", "add"] = "full"
 
 
 Kind = Literal["video", "audio", "images"]
@@ -275,6 +276,8 @@ class ShareBody(LinkBody):
     """A shared link."""
 
     title: str = ""
+    # What the page itself says; only used if the site has no faster way to tell.
+    thumbnail: str = Field("", max_length=4000)
 
 
 class PresetBody(BaseModel):
@@ -397,10 +400,15 @@ def host_allowed(config: Config, header: str) -> bool:
     )
 
 
+def from_extension(request: Request) -> bool:
+    """Whether a browser extension asks. No website can claim this origin."""
+    return request.headers.get("origin", "").startswith("chrome-extension://")
+
+
 def origin_allowed(config: Config, request: Request) -> bool:
     """Refuse changes that another website triggers in the browser."""
     origin = request.headers.get("origin")
-    if request.method in ("GET", "HEAD", "OPTIONS") or origin is None:
+    if request.method in ("GET", "HEAD", "OPTIONS") or origin is None or from_extension(request):
         return True
     return origin == config.public_url or urlsplit(origin).netloc == request.headers.get("host")
 
@@ -420,7 +428,8 @@ def session(request: Request, app: App) -> Session:
     if scheme.lower() != "bearer":
         if app.db.setting("login") == "off":
             return Session(app.users.main(), None)
-        key = request.cookies.get(COOKIE, "")
+        # Other extensions must not borrow the sign-in of the browser.
+        key = "" if from_extension(request) else request.cookies.get(COOKIE, "")
     found = app.users.authenticate(key.strip()) if key else None
     if found is None:
         raise HTTPException(401, "Please sign in.")
@@ -430,9 +439,10 @@ def session(request: Request, app: App) -> Session:
 Adding = Annotated[Session, Depends(session)]
 
 
-def full_session(current: Adding) -> Session:
-    """Refuse devices that may only add links."""
-    if current.device is not None and current.device.scope != "full":
+def full_session(request: Request, current: Adding) -> Session:
+    """Refuse devices that may only add links, and browser extensions."""
+    limited = current.device is not None and current.device.scope != "full"
+    if limited or from_extension(request):
         raise HTTPException(403, "This device may only add links.")
     return current
 
@@ -531,7 +541,16 @@ def create_app(config: Config) -> FastAPI:
             )
         if not origin_allowed(config, request):
             return JSONResponse({"detail": "Requests from other websites are refused."}, 403)
-        response = await call_next(request)
+        extension = from_extension(request) and request.url.path.startswith("/api/")
+        if extension and request.method == "OPTIONS":
+            response = Response(status_code=204)
+            response.headers["Access-Control-Allow-Headers"] = "authorization, content-type"
+        else:
+            response = await call_next(request)
+        if extension:
+            # Without "Allow-Credentials", the browser leaves out cookies.
+            response.headers["Access-Control-Allow-Origin"] = request.headers["origin"]
+            response.headers["Vary"] = "Origin"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -715,7 +734,7 @@ def add_account_routes(app: FastAPI) -> None:
 
     @app.post("/api/pair")
     def pair(body: PairBody, request: Request, response: Response, app: App) -> dict[str, Any]:
-        device, key = app.users.redeem_pairing(body.code, body.name, body.kind)
+        device, key = app.users.redeem_pairing(body.code, body.name, body.kind, body.scope)
         if body.kind == "browser":
             set_cookie(app, request, response, key)
             return {"device": device_data(device)}
@@ -973,6 +992,12 @@ def describe(app: Services, current: Session, url: str, site: Site, item: Item) 
         "reading": False,
         "categories": app.library.categories(current.user, site.id),
         "suggested_category": app.library.suggest_category(current.user, site, url, item.tags),
+        # Devices that may only add links cannot ask for all presets.
+        "quick_presets": [
+            {"id": preset["id"], "name": preset["name"], "kind": preset["kind"]}
+            for preset in app.library.presets(current.user)
+            if preset["quick"] and not preset["default"] and preset["kind"] in item.kinds
+        ],
     }  # fmt: skip
 
 
@@ -1039,6 +1064,8 @@ def add_link_routes(app: FastAPI) -> None:
             # The download finds the title by itself, but the queue looks better with it.
             title, details["thumbnail"] = site.preview(app.context, url)
             details["title"] = title or details["title"]
+        if sure and body.thumbnail.startswith(("http://", "https://")):
+            details["thumbnail"] = details["thumbnail"] or body.thumbnail
         kind = details["suggested_kind"]
         if not sure or kind in details["known"]:
             return {"action": "ask", **details}
