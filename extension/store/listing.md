@@ -48,8 +48,9 @@ sends the package; texts and pictures are changed there by hand.
   the user's server in its own tab. It runs only after a click, in the current tab.
 - **storage:** remember the address of the user's server and the key for it.
 - **Remote code:** no. **Host permissions:** none.
-- **Data usage:** web history (the address the user sends) and authentication information (the key for
-  the user's server). Both go to the user's own server only.
+- **Data usage:** web history (the address and title the user sends), website content (the address of
+  the preview picture) and authentication information (the key for the user's server). All of it goes
+  to the user's own server only.
 
 ## Test instructions
 
