@@ -47,7 +47,7 @@ def picture(text):
 def inspect(context, url):
     name = url.rstrip("/").rsplit("/", 1)[-1]
     title = name.replace("-", " ").capitalize()
-    if name.startswith("single"):
+    if name.startswith(("single", "slow-page")):
         time.sleep(1.5)
     if "broken" in name:
         raise ValueError("This page does not exist.")

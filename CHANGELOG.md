@@ -11,6 +11,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Single tracks on SoundCloud and shows on Mixcloud start at once, because there is nothing to ask.
 - Title and picture of links to Dailymotion appear almost at once.
+- A title that a phone or the browser extension sends along is shown at once for every site.
 
 ## [2.1.1] - 2026-12-28
 

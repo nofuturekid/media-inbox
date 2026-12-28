@@ -178,6 +178,17 @@ test('the choice does not wait for a slow site', async ({ page }) => {
   await expect(page.locator('tr', { hasText: title(hasty) })).toBeVisible();
 });
 
+test('a shared title is shown while the site is read', async ({ page }) => {
+  const query = new URLSearchParams({
+    url: `https://clips.example/${unique('slow-page')}`,
+    title: 'My shared title',
+  });
+  await page.goto(`/share?${query}`);
+  const reading = page.getByRole('status');
+  await expect(reading.getByText('My shared title')).toBeVisible({ timeout: 1000 });
+  await expect(page.getByRole('button', { name: /^Video/ })).toBeVisible();
+});
+
 test('a quick preview brings the title before the site is read', async ({ page }) => {
   const name = unique('single-fast-preview');
   await paste(page, `https://clips.example/${name}`);

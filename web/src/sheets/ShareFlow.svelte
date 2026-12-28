@@ -216,8 +216,9 @@
     <div class="pv" role="status" aria-label={T.reading}>
       <span class="th sk" style="height:80px;margin:0"></span>
       <div style="flex:1">
-        <p class="mut">{T.reading}</p>
-        <div class="sk" style="width:60%"></div>
+        <!-- Phones and the extension send the title along. -->
+        {#if title}<b>{title}</b>{:else}<div class="sk" style="width:60%"></div>{/if}
+        <span class="mut sm">{T.reading}</span>
       </div>
     </div>
   {/if}
