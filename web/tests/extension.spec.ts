@@ -72,7 +72,7 @@ class Popup {
     const message = JSON.stringify({
       id: 1,
       method: 'Runtime.evaluate',
-      params: { expression, returnByValue: true },
+      params: { expression, returnByValue: true, userGesture: true },
     });
     const answer = new Promise<string>((resolve) =>
       browser.once('Target.receivedMessageFromTarget', (event) => resolve(event.message)),
@@ -83,9 +83,10 @@ class Popup {
 
   text = () => this.run<string>('document.body.innerText');
   see = (text: string | RegExp) => expect.poll(this.text).toMatch(text);
+  /** Clicks a moment later, because a popup that closes at once would never answer. */
   press = (label: string) =>
-    this.run(`[...document.querySelectorAll('button')]
-      .find((button) => button.innerText.trim() === ${JSON.stringify(label)}).click()`);
+    this.run(`void setTimeout(() => [...document.querySelectorAll('button')]
+      .find((button) => button.innerText.trim() === ${JSON.stringify(label)}).click())`);
 }
 
 /** A real click on the button of the extension, with the rights that come with it. */
@@ -180,6 +181,47 @@ test('lists are chosen from on the server, and broken pages can be kept', async 
   const entry = inbox.find(({ url }: { url: string }) => url.includes('broken-page'));
   expect(entry.title).toBe('Page broken-page');
   await api('DELETE', `/inbox/${entry.id}`);
+});
+
+test('the tab for more options closes itself and leads back to the page', async () => {
+  // Without a way back, the browser would show this one, because it is the last.
+  const other = await context.newPage();
+  const more = async (name: string) => {
+    await page.bringToFront();
+    const popup = await click(`https://clips.example/${name}`);
+    await popup.see('More …');
+    const opened = context.waitForEvent('page');
+    await popup.press('More …');
+    return opened;
+  };
+  const inFront = () =>
+    worker.evaluate(async () => (await chrome.tabs.query({ active: true }))[0]!.index);
+
+  let share = await more('fast-more');
+  // A sign-in on the way leaves more than one page in the history of the tab.
+  await share.goto(`${share.url()}&again`);
+  let closed = share.waitForEvent('close');
+  await share.getByRole('button', { name: 'Video' }).click();
+  await closed;
+  expect(await inFront()).toBe(0);
+  expect(await jobsFor('fast-more')).toHaveLength(1);
+
+  share = await more('fast-cancelled');
+  closed = share.waitForEvent('close');
+  await share.getByRole('button', { name: 'Cancel' }).click();
+  await closed;
+  expect(await inFront()).toBe(0);
+
+  // Whoever goes on in the tab keeps it.
+  share = await more('fast-queue');
+  await share.getByRole('button', { name: 'Video' }).click();
+  await share.getByRole('button', { name: 'Go to downloads' }).click();
+  const changed = await more('fast-changed');
+  await changed.getByRole('button', { name: 'Video' }).click();
+  await changed.getByRole('button', { name: 'Change' }).click();
+  await changed.waitForTimeout(3000);
+  expect([share.isClosed(), changed.isClosed()]).toEqual([false, false]);
+  await Promise.all([share, changed, other].map((tab) => tab.close()));
 });
 
 test('a link of the context menu is sent instead of the page', async () => {

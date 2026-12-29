@@ -26,21 +26,29 @@
   let message = $state('');
   let job = $state<Job>();
   let ask = $state(false);
+  let closing = 0;
 
   function done(text: string, started?: Job) {
     message = text;
     job = started;
     // Works only in windows that were opened by a program, such as the extension.
-    setTimeout(() => window.close(), 2500);
+    closing = window.setTimeout(() => window.close(), 2500);
   }
 
   async function change() {
+    clearTimeout(closing);
     await app.try(async () => {
       await api('POST', `/jobs/${job!.id}/cancel`);
       await api('DELETE', `/jobs/${job!.id}`).catch(() => {});
     });
     ask = true;
     message = '';
+  }
+
+  function showQueue() {
+    // Whoever wants to look at it needs the window.
+    clearTimeout(closing);
+    app.go('/downloads');
   }
 
   function cancel() {
@@ -62,7 +70,7 @@
     <p class="mut" style="margin-bottom:20px">{T.shareDone}</p>
     <div class="flex">
       {#if job}<button class="b" onclick={change}>{T.change}</button>{/if}
-      <button class="b p" onclick={() => app.go('/downloads')}>{T.toQueue}</button>
+      <button class="b p" onclick={showQueue}>{T.toQueue}</button>
     </div>
   {:else if url}
     <h1>{T.shareTitle}</h1>

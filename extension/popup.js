@@ -217,7 +217,11 @@ async function send(tab, link) {
   /** The page of the server offers everything: entries of lists, presets and folders. */
   const elsewhere = () => {
     const { url, title } = link;
-    return openTab(`/share?${new URLSearchParams({ url, title, extension: version })}`);
+    const query = new URLSearchParams({ url, title, extension: version });
+    // Unlike a tab made by `chrome.tabs`, this one may always close itself, even after a
+    // sign-in, and then the page it was opened from is in front again.
+    window.open(`${server}/share?${query}`);
+    window.close();
   };
   const failed = async (error) => {
     if (error instanceof Unauthorized) {

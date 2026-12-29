@@ -25,6 +25,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   endless mix. Playlists still offer their entries.
 - "Download" for several selected links in the inbox no longer silently skips those that offer more
   than one type.
+- The tab that "More …" and "Choose items …" of the browser extension open always closes itself
+  after the choice, and the page you came from is in front again.
+- "Change" and the way to the downloads after sharing a link no longer end with a closed window.
 
 ## [2.2.0] - 2026-12-28
 
