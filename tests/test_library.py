@@ -405,8 +405,11 @@ def test_preset_with_a_button_of_its_own(client: TestClient) -> None:
     body = {"name": "Car", "kind": "audio", "options": {}, "quick": True}
     car = client.post("/api/presets", json=body).json()["id"]
     assert quick() == ["Car"]
-    # The browser extension may not read all presets, but it needs these.
+    # The browser extension may not ask for the presets, so the answer to a link has them.
     asked = client.post("/api/share", json={"url": "https://clips.example/1"}).json()
+    assert {"id": car, "name": "Car", "kind": "audio", "default": False, "quick": True,
+            "subfolder": ""} in asked["presets"]  # fmt: skip
+    assert {preset["kind"] for preset in asked["presets"]} == set(asked["kinds"])
     assert asked["quick_presets"] == [{"id": car, "name": "Car", "kind": "audio"}]
     client.put(f"/api/presets/{car}", json={**body, "quick": False})
     assert quick() == []

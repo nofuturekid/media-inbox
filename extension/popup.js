@@ -214,7 +214,7 @@ function done(message) {
 }
 
 async function send(tab, link) {
-  /** The page of the server offers everything: entries of lists, presets and folders. */
+  /** The page of the server offers everything, also entries of lists and new categories. */
   const elsewhere = () => {
     const { url, title } = link;
     const query = new URLSearchParams({ url, title, extension: version });
@@ -239,7 +239,7 @@ async function send(tab, link) {
     );
   };
   const run = async (work) => {
-    for (const element of main.querySelectorAll('button, input')) element.disabled = true;
+    for (const element of main.querySelectorAll('button, input, select')) element.disabled = true;
     try {
       await work();
     } catch (error) {
@@ -265,6 +265,10 @@ async function send(tab, link) {
   let category;
   let always = false;
   let note = null;
+  /** Preset and subfolder are only shown when somebody asks for them. */
+  let more = false;
+  let chosen = null;
+  let subfolder = '';
 
   const load = (kind, preset = null) =>
     run(async () => {
@@ -278,6 +282,8 @@ async function send(tab, link) {
         kind,
         preset,
         category,
+        // An empty field leaves the folder to the preset.
+        subfolder: subfolder.trim() || null,
         always,
         again,
       });
@@ -291,10 +297,54 @@ async function send(tab, link) {
   });
 
   function draw() {
-    const controls = () => [...main.querySelectorAll('button, input')];
-    const focused = controls().indexOf(document.activeElement);
+    const controls = () => [...main.querySelectorAll('button, input, select')];
+    const before = document.activeElement;
+    const focused = controls().indexOf(before);
     render();
-    controls()[focused]?.focus();
+    const after = controls()[focused];
+    after?.focus();
+    // Whoever is typing goes on at the same place.
+    if (after?.type === 'text' && before.type === 'text')
+      after.setSelectionRange(before.selectionStart, before.selectionEnd);
+  }
+
+  function options() {
+    const { kinds, presets } = details;
+    const preset = presets.find(({ id }) => id === chosen);
+    const standard = kinds.length === 1 && presets.find((entry) => entry.default);
+    const label = ({ name, kind }) => (kinds.length > 1 ? `${name} (${T(kind)})` : name);
+    const select = h(
+      'select',
+      {
+        onchange: () => {
+          chosen = Number(select.value) || null;
+          draw();
+        },
+      },
+      h('option', { value: '' }, T('myDefault')),
+      ...presets.map((entry) => h('option', { value: entry.id }, label(entry))),
+    );
+    select.value = chosen ?? '';
+    const folder = h('input', {
+      type: 'text',
+      value: subfolder,
+      placeholder: (preset || standard)?.subfolder || T('optional'),
+      oninput: () => (subfolder = folder.value),
+    });
+    return h(
+      'div',
+      { className: 'more' },
+      h('label', {}, T('preset'), select),
+      h('label', {}, T('subfolder'), folder),
+    );
+  }
+
+  function showMore() {
+    // Servers before version 2.3 do not tell their presets, but their page offers them.
+    if (!details.presets) return elsewhere();
+    more = true;
+    draw();
+    main.querySelector('select').focus();
   }
 
   function render() {
@@ -319,29 +369,36 @@ async function send(tab, link) {
         },
         { ariaPressed: String(category === id) },
       );
-    const { categories, kinds, quick_presets: presets } = details;
+    const { categories, kinds, quick_presets: quick } = details;
+    // The full reading may offer other kinds than expected.
+    const preset = details.presets?.find(({ id }) => id === chosen);
+    if (!preset) chosen = null;
     show(
       item(title, details.reading ? `${site} · ${T('reading')}` : site, thumbnail, kinds[0]),
       known && h('p', { className: 'warn' }, T('known', known)),
       note && h('p', { className: 'bad' }, note),
-      categories.length > 0 && h('b', {}, T('category')),
-      categories.length > 0 &&
+      (more || categories.length > 0) && h('b', {}, T('category')),
+      (more || categories.length > 0) &&
         h(
           'div',
           { className: 'chips' },
           ...categories.map(({ id, name }) => chip(id, name)),
           chip(null, T('noCategory')),
+          // The key of the extension may not create one, but the page of the server can.
+          more && button(T('newCategory'), elsewhere),
         ),
+      more && options(),
       h(
         'div',
         { className: 'kinds' },
         ...kinds.map((kind) => {
-          const className = kind === details.suggested_kind ? 'main' : '';
-          return button(T(kind), () => load(kind), { className }, kind);
+          const className = kind === (preset?.kind ?? details.suggested_kind) ? 'main' : '';
+          const own = preset?.kind === kind ? preset.id : null;
+          return button(T(kind), () => load(kind, own), { className }, kind);
         }),
       ),
       // A site only remembers the kind, so "always" would lose the preset.
-      ...presets.map(({ id, name, kind }) =>
+      ...quick.map(({ id, name, kind }) =>
         button(name, () => load(kind, id), { disabled: always }, kind),
       ),
       kinds.length > 1 &&
@@ -358,7 +415,7 @@ async function send(tab, link) {
           }),
           T('always', site),
         ),
-      h('div', { className: 'row' }, later(), button(T('more'), elsewhere)),
+      h('div', { className: 'row' }, later(), !more && button(T('more'), showMore)),
     );
   }
 

@@ -74,6 +74,21 @@
   "more": {
     "message": "More …"
   },
+  "preset": {
+    "message": "Preset"
+  },
+  "myDefault": {
+    "message": "My default"
+  },
+  "subfolder": {
+    "message": "Additional subfolder"
+  },
+  "optional": {
+    "message": "optional"
+  },
+  "newCategory": {
+    "message": "New …"
+  },
   "retry": {
     "message": "Try again"
   },

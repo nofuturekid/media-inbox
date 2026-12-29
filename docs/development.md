@@ -74,7 +74,7 @@ job; the rules shared by all repositories are in [repo-standards](https://github
 The folder `extension` contains the extension for Chrome. It has no build step.
 
 - `popup.js` asks what to download, below the icon. It uses the API of the server with a key of its
-  own that may only add links. Lists, presets and folders are left to the share page of the server.
+  own that may only add links. Lists and new categories are left to the share page of the server.
 - `page.js` reads title and picture from the open page, only after a click.
 - `background.js` adds the entry to the context menu.
 - The server accepts requests from extensions, but never with the cookie of the browser, and only

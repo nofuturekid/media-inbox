@@ -183,6 +183,42 @@ test('lists are chosen from on the server, and broken pages can be kept', async 
   await api('DELETE', `/inbox/${entry.id}`);
 });
 
+test('preset and subfolder are chosen without leaving the page', async () => {
+  const body = { name: 'Car', kind: 'audio', options: {}, subfolder: 'Car' };
+  const { id } = await (await api('POST', '/presets', body)).json();
+  try {
+    const tabs = context.pages().length;
+    const popup = await click('https://clips.example/slow-page-with-options');
+    await popup.see('More …');
+    await popup.press('More …');
+    await popup.see(/Preset[^]*Additional subfolder/);
+    // The site is still being read; its answer must not take away what is entered meanwhile.
+    await popup.run(`{
+      const select = document.querySelector('select');
+      select.value = [...select.options].find((option) => option.text === 'Car (Audio)').value;
+      select.dispatchEvent(new Event('change'));
+      const field = document.querySelector('input[type=text]');
+      window.hint = field.placeholder;
+      field.focus();
+      field.value = 'Trip';
+      field.dispatchEvent(new Event('input'));
+      field.setSelectionRange(2, 2);
+    }`);
+    expect(await popup.run('hint')).toBe('Car');
+    await popup.see(/Slow page with options\s+Clips(?! ·)/i);
+    const typed = '[document.activeElement.value, document.activeElement.selectionStart]';
+    expect(await popup.run(typed)).toEqual(['Trip', 2]);
+    expect(await popup.run('document.querySelector(".kinds .main").innerText')).toBe('Audio');
+    await popup.press('Audio');
+    await popup.see('Downloading');
+    const [job] = await jobsFor('slow-page-with-options');
+    expect(job).toMatchObject({ kind: 'audio', folder: expect.stringMatching(/\/Trip$/) });
+    expect(context.pages()).toHaveLength(tabs);
+  } finally {
+    await api('DELETE', `/presets/${id}`);
+  }
+});
+
 test('the tab for more options closes itself and leads back to the page', async () => {
   // Without a way back, the browser would show this one, because it is the last.
   const other = await context.newPage();
@@ -192,6 +228,8 @@ test('the tab for more options closes itself and leads back to the page', async 
     await popup.see('More …');
     const opened = context.waitForEvent('page');
     await popup.press('More …');
+    await popup.see('New …');
+    await popup.press('New …');
     return opened;
   };
   const inFront = () =>

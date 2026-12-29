@@ -985,6 +985,7 @@ def describe(app: Services, current: Session, url: str, site: Site, item: Item) 
         for address, media_id in zip(addresses, ids, strict=True)
     ]
     choice = app.library.choice(current.user, site, url)
+    presets = [entry for entry in app.library.presets(current.user) if entry["kind"] in item.kinds]
     result = item.to_dict()
     del result["headers"]
     for entry, kinds in zip(result["entries"], known[1:], strict=True):
@@ -996,11 +997,16 @@ def describe(app: Services, current: Session, url: str, site: Site, item: Item) 
         "reading": False,
         "categories": app.library.categories(current.user, site.id),
         "suggested_category": app.library.suggest_category(current.user, site, url, item.tags),
-        # Devices that may only add links cannot ask for all presets.
+        # Devices that may only add links cannot ask for the presets themselves.
+        "presets": [
+            {key: preset[key] for key in ("id", "name", "kind", "default", "quick", "subfolder")}
+            for preset in presets
+        ],
+        # The browser extension before version 2.2 knows only these.
         "quick_presets": [
             {"id": preset["id"], "name": preset["name"], "kind": preset["kind"]}
-            for preset in app.library.presets(current.user)
-            if preset["quick"] and not preset["default"] and preset["kind"] in item.kinds
+            for preset in presets
+            if preset["quick"] and not preset["default"]
         ],
     }  # fmt: skip
 
