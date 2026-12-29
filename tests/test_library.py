@@ -195,6 +195,14 @@ def test_addresses_of_single_items() -> None:
         "https://vimeo.com/12345": True,
         "https://soundcloud.com/forss/flickermood?si=x": True,
         "https://www.mixcloud.com/spartacus/party-time/": True,
+        # A mix has no end, so only its video counts.
+        "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1": True,
+        "https://www.youtube.com/watch?list=RDMM&v=abcdefghijk": True,
+        "https://youtu.be/abcdefghijk?list=RDabcdefghijk": True,
+        "https://music.youtube.com/watch?v=abcdefghijk&list=RDAMVMabcdefghijk": True,
+        "https://www.youtube.com/watch?list=RDabcdefghijk": False,
+        "https://www.youtube.com/playlist?list=RDabcdefghijk": False,
+        "https://music.youtube.com/watch?v=abcdefghijk&list=RDCLAK5uy_x": False,
         # Lists have to be read, because their entries are chosen.
         "https://www.youtube.com/watch?v=abcdefghijk&list=PL1": False,
         "https://youtu.be/abcdefghijk?list=PL1": False,
@@ -217,9 +225,17 @@ def test_addresses_of_single_items() -> None:
 def test_youtube_is_read_and_previewed_quickly(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     url = f"https://{name}/watch?v=abcdefghijk&t=5"
     site, asked = SiteRegistry().find(url), []
-    context = Context(False, lambda _, *extra: asked.append(extra) or {"title": "Song"})
+
+    def ytdlp(_: str, *extra: str, single: bool) -> dict[str, Any]:
+        asked.append((extra, single))
+        return {"title": "Song"}
+
+    context = Context(False, ytdlp)
+    faster = ("--extractor-args", "youtube:player_skip=js")
     assert site.inspect(context, url).title == "Song"
-    assert asked == [("--extractor-args", "youtube:player_skip=js")]
+    site.inspect(context, f"{url}&list=RDabcdefghijk&start_radio=1")
+    site.inspect(context, f"{url}&list=PL1")
+    assert asked == [(faster, True), (faster, True), (faster, False)]
 
     answer = '{"title": "Song", "thumbnail_url": "https://i.example/1.jpg"}'
 

@@ -164,7 +164,7 @@ class Site:
             if not isinstance(item, Item):
                 raise TypeError(f"The module of {self.name} did not return an Item.")
         else:
-            item = read_with_ytdlp(context, url, self.read_args)
+            item = read_with_ytdlp(context, url, self.read_args, self.is_single(url))
         item.title = self.clean_title(item.title)
         for entry in item.entries:
             entry.title = self.clean_title(entry.title)
@@ -191,9 +191,11 @@ def item_from_ytdlp(data: dict[str, Any]) -> Item:
     )
 
 
-def read_with_ytdlp(context: Context, url: str, read_args: tuple[str, ...] = ()) -> Item:
-    """Turn yt-dlp metadata into an Item."""
-    data = context.ytdlp(url, *read_args)
+def read_with_ytdlp(
+    context: Context, url: str, read_args: tuple[str, ...] = (), single: bool = False
+) -> Item:
+    """Turn yt-dlp metadata into an Item. With single, a list in the address is ignored."""
+    data = context.ytdlp(url, *read_args, single=single)
     item = item_from_ytdlp(data)
     if data.get("_type") in ("playlist", "multi_video"):
         item.entries = [

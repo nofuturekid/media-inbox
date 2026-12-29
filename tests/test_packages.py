@@ -47,7 +47,7 @@ def packages(db: Database, config: Config, registry: SiteRegistry) -> PackageMan
 
 def title(registry: SiteRegistry) -> str:
     url = "https://photos.example/a"
-    return registry.find(url).inspect(Context(False, lambda _: {}), url).title
+    return registry.find(url).inspect(Context(False, lambda _, **__: {}), url).title
 
 
 def test_builtin_sites(registry: SiteRegistry) -> None:
@@ -116,10 +116,12 @@ def test_source_addresses() -> None:
 
 
 def test_ytdlp_metadata() -> None:
-    audio = Context(False, lambda _: {"title": "T", "id": "1", "formats": [{"vcodec": "none"}]})
+    audio = Context(
+        False, lambda _, **__: {"title": "T", "id": "1", "formats": [{"vcodec": "none"}]}
+    )
     assert read_with_ytdlp(audio, "x").kinds == ["audio"]
     entries = [{"url": "https://a.example/1", "title": "A"}, None]
-    playlist = Context(False, lambda _: {"_type": "playlist", "entries": entries})
+    playlist = Context(False, lambda _, **__: {"_type": "playlist", "entries": entries})
     assert [entry.title for entry in read_with_ytdlp(playlist, "x").entries] == ["A"]
 
 
@@ -127,7 +129,7 @@ def test_settings_reach_the_module(packages: PackageManager, registry: SiteRegis
     write_package(packages.local / "demo")
     packages.reload()
     url = "https://photos.example/a"
-    item = registry.find(url).inspect(Context(False, lambda _: {}), url)
+    item = registry.find(url).inspect(Context(False, lambda _, **__: {}), url)
     assert item.images == ["https://photos.example/a/1.jpg"]
 
 

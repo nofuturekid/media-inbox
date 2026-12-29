@@ -63,7 +63,7 @@ def test_faster_reading_falls_back_to_the_complete_one(
 
     def read(url: str, *extra: str) -> dict[str, Any]:
         asked.append((url, extra))
-        if extra and url == "slow":
+        if "--fast" in extra and url == "slow":
             raise ValueError("No formats")
         return {}
 
@@ -72,6 +72,11 @@ def test_faster_reading_falls_back_to_the_complete_one(
     ytdlp.read("slow", "--fast")
     ytdlp.read("other")
     assert asked == [("quick", ("--fast",)), ("slow", ("--fast",)), ("slow", ()), ("other", ())]
+
+    # The complete reading must not turn to the list either.
+    asked.clear()
+    ytdlp.read("slow", "--fast", single=True)
+    assert asked == [("slow", ("--no-playlist", "--fast")), ("slow", ("--no-playlist",))]
 
 
 def test_failed_update_keeps_the_old_version(ytdlp: YtDlp, monkeypatch: pytest.MonkeyPatch) -> None:

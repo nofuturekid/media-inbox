@@ -1,7 +1,8 @@
 name = "YouTube Music"
 urls = ["music.youtube.com"]
 kinds = ["audio", "video"]
-single = ['^music\.youtube\.com/watch\?(?!.*\blist=)']
+# See the site YouTube for the lists that are left out.
+single = ['^music\.youtube\.com/watch\?(?=(.*&)?v=)(?!.*\blist=(?!RD(?!CLAK|TMAK)))']
 oembed = "https://www.youtube.com/oembed"
 # Solving the scripts of the player takes seconds and only matters for the download.
 read_args = ["--extractor-args", "youtube:player_skip=js"]

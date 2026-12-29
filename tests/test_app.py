@@ -210,7 +210,7 @@ def test_inspect_reads_the_requested_page(client: TestClient, config: Config) ->
 def test_inspect_reports_readable_errors(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(_: Any) -> Any:
+    def fail(_: Any, **__: Any) -> Any:
         raise ValueError("Unsupported URL")
 
     context = client.app.state.services.context  # type: ignore[attr-defined]

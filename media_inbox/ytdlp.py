@@ -122,17 +122,19 @@ class YtDlp:
         with self._usage_lock:
             self._used[name] -= 1
 
-    def read(self, url: str, *faster: str) -> dict[str, Any]:
+    def read(self, url: str, *faster: str, single: bool = False) -> dict[str, Any]:
         """Return the metadata of a link.
 
+        With ``single``, only the item is read if the link also names a list.
         ``faster`` are arguments that save time but may fail; then it is read without them.
         """
+        always = ["--no-playlist"] if single else []
         if faster:
             try:
-                return self._read(url, *faster)
+                return self._read(url, *always, *faster)
             except ValueError:
                 pass
-        return self._read(url)
+        return self._read(url, *always)
 
     def _read(self, url: str, *extra: str) -> dict[str, Any]:
         name = self.acquire()
