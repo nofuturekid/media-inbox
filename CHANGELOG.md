@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - The menu of an item in the inbox opens its link in a new tab.
+- Several links in the inbox can be decided on together: select them and press "Download" to choose
+  type, category, preset and subfolder once for all of them.
 
 ### Changed
 
@@ -21,6 +23,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - YouTube links with a mix (`&list=RD…&start_radio=1`) load their video instead of trying to read the
   endless mix. Playlists still offer their entries.
+- "Download" for several selected links in the inbox no longer silently skips those that offer more
+  than one type.
 
 ## [2.2.0] - 2026-12-28
 

@@ -95,6 +95,8 @@ export const en = {
   onlyLoaded: (page: number, pages: number) =>
     `Searches the loaded pages only (${page} of ${pages}).`,
   chooseSomething: 'Choose at least one item.',
+  leftInInbox: (n: number) =>
+    `${plural(n, 'item stays', 'items stay')} in the inbox: collections, links that cannot be read, and links that are still being read.`,
   toInbox: 'Decide later',
   discarded: 'The link was discarded.',
   shareDone: 'You can close this window.',

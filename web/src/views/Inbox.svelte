@@ -9,8 +9,10 @@
   import { ago, host } from '../lib/format';
   import { T } from '../lib/i18n.svelte';
   import { overlay } from '../lib/overlay.svelte';
+  import ChooseManyDialog from '../sheets/ChooseManyDialog.svelte';
 
   let link = $state('');
+  let choosing = $state<InboxEntry[] | null>(null);
 
   const rows = $derived(app.inbox.map((entry) => ({ ...entry, id: `i${entry.id}`, entry })));
   type Row = (typeof rows)[number];
@@ -27,16 +29,17 @@
     !entry.overview && entry.kinds.length === 1 && !entry.error;
 
   /** Load without questions, if there is only one way to do it. */
-  async function load(rows: Row[]) {
-    const direct = rows.filter((row) => isDirect(row.entry));
-    if (rows.length === 1 && !direct.length) return choose(rows[0]!);
-    await app.try(async () => {
-      for (const { entry } of direct) {
-        const { url, title, thumbnail, kinds, id } = entry;
-        const body = { url, title, thumbnail, kind: kinds[0], inbox: id };
-        await api('POST', '/jobs', { ...body, again: true });
-      }
-    }, T.startedMany(direct.length));
+  async function load(row: Row) {
+    if (!isDirect(row.entry)) return choose(row);
+    const { url, title, thumbnail, kinds, id } = row.entry;
+    const body = { url, title, thumbnail, kind: kinds[0], inbox: id, again: true };
+    await app.try(() => api('POST', '/jobs', body), T.startedMany(1));
+  }
+
+  /** Several links are decided on together. */
+  function loadAll(rows: Row[]) {
+    if (rows.length === 1) return load(rows[0]!);
+    choosing = rows.map((row) => row.entry);
   }
 
   const choose = (row: Row) => (overlay.share = { url: row.url, inbox: row.entry.id });
@@ -71,7 +74,7 @@
   name={(row) => row.title || row.url}
   columns={[{ key: 'kinds', label: T.offers }]}
   bulk={[
-    { label: T.download, icon: 'down', run: load },
+    { label: T.download, icon: 'down', run: loadAll },
     { label: T.remove, icon: 'trash', run: remove },
   ]}
   menu={(row) => [
@@ -99,7 +102,7 @@
   {#snippet primary(row)}
     {#if isDirect(row.entry)}
       {const kind = $derived(row.kinds[0]!)}
-      <button class="b p" onclick={() => load([row])}>
+      <button class="b p" onclick={() => load(row)}>
         <Icon name={kind} />{T.kindLoad[kind]}
       </button>
     {:else}
@@ -110,3 +113,5 @@
     <Empty icon="inbox" title={T.inboxEmpty} text={T.inboxEmptyText} />
   {/snippet}
 </DataList>
+
+{#if choosing}<ChooseManyDialog entries={choosing} onclose={() => (choosing = null)} />{/if}

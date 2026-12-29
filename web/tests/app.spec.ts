@@ -172,6 +172,63 @@ test('a link can wait in the inbox', async ({ page }) => {
   await expect(row).toBeHidden();
 });
 
+test('several links in the inbox are decided on together', async ({ page }) => {
+  const [first, second] = [unique('fast'), unique('fast')];
+  const tune = unique('fast');
+  const list = unique('list');
+  const name = unique('Car');
+  const category = unique('Techno');
+  const preset = { name, kind: 'audio', options: { format: 'mp3' }, subfolder: 'Car' };
+  const { id } = await api(page, 'POST', '/presets', preset);
+  for (const url of [
+    `https://clips.example/${first}`,
+    `https://clips.example/${second}`,
+    `https://tunes.example/${tune}`,
+    `https://clips.example/${list}`,
+  ]) {
+    await api(page, 'POST', '/inbox', { url });
+  }
+  await page.goto('/');
+  for (const link of [first, second, tune, list]) {
+    const label = say(page, `Select ${title(link)}`, `${title(link)} markieren`);
+    await page.getByRole('checkbox', { name: label, exact: true }).check();
+  }
+  await page
+    .locator('.selbar')
+    .getByRole('button', { name: say(page, 'Download', 'Laden') })
+    .click();
+
+  const dialog = page.getByRole('dialog');
+  // The list has a choice of its own, and not every link has a video.
+  await expect(dialog).toContainText(say(page, '1 item stays', '1 Eintrag bleibt'));
+  await expect(dialog.getByRole('button', { name: /^Video/ })).toContainText('2');
+  await expect(dialog.getByRole('button', { name: /^Audio/ })).toContainText('3');
+
+  await dialog.getByRole('button', { name: say(page, 'New', 'Neu'), exact: true }).click();
+  await dialog.getByLabel(say(page, 'Category name', 'Name der Kategorie')).fill(category);
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('button', { name: category })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await dialog.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
+  await dialog.getByLabel(say(page, 'Preset', 'Vorgabe')).selectOption(name);
+  await dialog.getByRole('button', { name: /^Audio/ }).click();
+  await expect(dialog).toBeHidden();
+
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody tr')).toContainText(title(list));
+  const jobs = async () =>
+    (await api(page, 'GET', '/jobs?view=history')).filter((job: { url: string }) =>
+      [first, second, tune].some((link) => job.url.endsWith(link)),
+    );
+  await expect.poll(async () => (await jobs()).length, { timeout: 20_000 }).toBe(3);
+  for (const job of await jobs()) {
+    expect(job).toMatchObject({ kind: 'audio', folder: `music/${category}/Car` });
+  }
+  await page.request.delete(`/api/presets/${id}`);
+});
+
 test('a broken link explains itself', async ({ page }) => {
   await paste(page, 'https://clips.example/broken');
   await expect(page.getByRole('alert')).toContainText('This page does not exist.');

@@ -96,6 +96,8 @@ export const de: Messages = {
   selectShown: (n) => `Angezeigte markieren (${n})`,
   onlyLoaded: (page, pages) => `Durchsucht nur die geladenen Seiten (${page} von ${pages}).`,
   chooseSomething: 'Wähle mindestens einen Eintrag.',
+  leftInInbox: (n) =>
+    `${plural(n, 'Eintrag bleibt', 'Einträge bleiben')} in der Inbox: Übersichten, nicht lesbare Links und solche, die noch gelesen werden.`,
   toInbox: 'Später entscheiden',
   discarded: 'Der Link wurde verworfen.',
   shareDone: 'Du kannst dieses Fenster schließen.',
