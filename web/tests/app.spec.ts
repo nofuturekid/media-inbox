@@ -227,6 +227,10 @@ test('several links in the inbox are decided on together', async ({ page }) => {
     expect(job).toMatchObject({ kind: 'audio', folder: `music/${category}/Car` });
   }
   await page.request.delete(`/api/presets/${id}`);
+  // Every category that stays takes up space in the dialogs of the other tests.
+  for (const known of await api(page, 'GET', '/categories')) {
+    if (known.name === category) await page.request.delete(`/api/categories/${known.id}`);
+  }
 });
 
 test('a broken link explains itself', async ({ page }) => {
