@@ -19,6 +19,7 @@ export const icons = {
   retry: 'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
   folder: 'M3 6h6l2 2h10v11H3z',
   link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+  open: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   up: 'M12 19V5m-6 6 6-6 6 6',
   grip: 'M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',

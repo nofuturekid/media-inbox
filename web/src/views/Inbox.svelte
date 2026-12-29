@@ -76,6 +76,7 @@
   ]}
   menu={(row) => [
     { label: T.chooseOptions, icon: 'settings', run: () => choose(row) },
+    { label: T.openLink, icon: 'open', run: () => window.open(row.url, '_blank', 'noopener') },
     { label: T.copyLink, icon: 'link', run: () => app.copy(row.url) },
     { label: T.remove, icon: 'trash', run: () => remove([row]) },
   ]}

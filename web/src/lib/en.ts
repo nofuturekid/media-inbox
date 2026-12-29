@@ -57,6 +57,7 @@ export const en = {
   overview: 'Collection',
   choose: 'Choose',
   chooseOptions: 'Choose options',
+  openLink: 'Open link',
   copyLink: 'Copy link',
   inboxEmpty: 'All decided',
   inboxEmptyText:

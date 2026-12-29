@@ -84,6 +84,18 @@ test('a link is asked about once, then loaded and moved to the history', async (
   await expect(page.locator('tr', { hasText: title(second) })).toContainText('Video');
 });
 
+test('the menu of an inbox item opens its link', async ({ page, context }) => {
+  const name = unique('open');
+  const url = `https://clips.example/${name}`;
+  await context.route(url, (route) => route.fulfill({ body: 'The page' }));
+  await api(page, 'POST', '/inbox', { url, title: title(name) });
+  await page.goto('/');
+  const opened = context.waitForEvent('page');
+  await choose(page, title(name), 'Open link', 'Link öffnen');
+  await expect(await opened).toHaveURL(url);
+  await expect(page).toHaveURL('/');
+});
+
 test('closing the question discards the link', async ({ page }) => {
   const inbox = async () => (await api(page, 'GET', '/inbox')).length;
   await paste(page, `https://clips.example/${unique('no')}`);

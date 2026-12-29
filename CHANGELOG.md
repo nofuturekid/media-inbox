@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The menu of an item in the inbox opens its link in a new tab.
+
 ### Fixed
 
 - YouTube links with a mix (`&list=RD…&start_radio=1`) load their video instead of trying to read the

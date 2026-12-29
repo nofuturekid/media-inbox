@@ -59,6 +59,7 @@ export const de: Messages = {
   overview: 'Übersicht',
   choose: 'Auswählen',
   chooseOptions: 'Optionen wählen',
+  openLink: 'Link öffnen',
   copyLink: 'Link kopieren',
   inboxEmpty: 'Alles entschieden',
   inboxEmptyText:
