@@ -90,28 +90,56 @@ _PLAIN = str.maketrans({char: "-" for char in "\u2010\u2011\u2012\u2013\u2014\u2
 _APOSTROPHES = re.compile("['`\u00b4\u2018\u2019\u201b]")
 
 
-def _is_latin(char: str) -> bool:
-    """Tell whether this is a letter from A to Z, also with an accent, or one such as ß."""
-    return char.isalpha() and unicodedata.name(char, "").startswith("LATIN ")
+# Letters that are not simply a letter from A to Z with an accent.
+_LETTERS = str.maketrans({
+    "ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th", "ð": "d",
+    "ı": "i", "ŋ": "n", "ə": "e",
+    "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ẞ": "Ss", "Æ": "Ae", "Œ": "Oe", "Þ": "Th", "Ð": "D",
+    "Ŋ": "N", "Ə": "E",
+})  # fmt: skip
+
+
+def _spell_out(match: re.Match[str]) -> str:
+    """Write a word without umlauts; one in capitals stays in capitals."""
+    word = match[0]
+    plain = word.translate(_LETTERS)
+    # ß often stands for its own capital.
+    return plain.upper() if len(word) > 1 and word.replace("ß", "").isupper() else plain
+
+
+def _plain_char(char: str) -> str:
+    """Return a character without its accent, or a space if names cannot contain it."""
+    if char.isascii():
+        return char if char.isalnum() or char in " -_." else " "
+    match = re.match(r"LATIN (SMALL|CAPITAL) LETTER ([A-Z]) WITH ", unicodedata.name(char, ""))
+    if match is None:
+        return " "
+    return match[2] if match[1] == "CAPITAL" else match[2].lower()
 
 
 def clean_name(name: str) -> str:
-    """Reduce a title to Latin letters, digits, spaces, dots, hyphens and underscores.
+    """Reduce a title to the letters A to Z, digits, spaces, dots, hyphens and underscores.
 
     Such names work everywhere: on Windows, SMB shares, car radios and in scripts.
     """
     name = _APOSTROPHES.sub("", name.translate(_PLAIN))
     name = "".join(
-        char if char in " -_.0123456789" or _is_latin(char) else " "
+        char
         for char in unicodedata.normalize("NFKC", name)
         # Marks that are not part of a letter by now belong to emoji or other scripts.
         if unicodedata.category(char)[0] != "M"
     )
+    name = "".join(map(_plain_char, re.sub(r"\w+", _spell_out, name)))
     name = re.sub(r"\.{2,}", ".", re.sub(r"\s+", " ", name))
     # What stood between two hyphens may be gone.
     name = re.sub(r" -(?: -)+(?= |$)", " -", name)
     # A removed character may leave a lonely space in front of a dot.
     return re.sub(r" +\.(?= |$)", "", name).strip(" .-_")
+
+
+def underscored(name: str) -> str:
+    """Join the words of a file name with underscores."""
+    return re.sub(r"[ _]+", "_", name)
 
 
 def avoid_reserved(name: str) -> str:
@@ -124,7 +152,7 @@ def avoid_reserved(name: str) -> str:
 def safe_name(name: str, fallback: str = "download") -> str:
     """Make a readable file name of limited length."""
     name = clean_name(name).encode()[:180].decode("utf-8", "ignore").strip(" .")
-    return avoid_reserved(name) or fallback
+    return avoid_reserved(underscored(name)) or fallback
 
 
 def folder_name(name: str) -> str:

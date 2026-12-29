@@ -109,7 +109,7 @@ def test_changing_the_category_moves_files(client: TestClient, config: Config) -
     body = {"jobs": [video["id"], album["id"]], "category": second}
     assert client.patch("/api/jobs/category", json=body).status_code == 200
     files = {j["id"]: j["files"] for j in client.get("/api/jobs?view=history").json()}
-    assert files[video["id"]] == ["videos/Second/Title (2).mp4"]
+    assert files[video["id"]] == ["videos/Second/Title_(2).mp4"]
     assert files[album["id"]] == ["special/Second/Title/001.jpg", "special/Second/Title/002.jpg"]
     assert all((root / name).is_file() for names in files.values() for name in names)
     assert (root / "videos/Second/Title.mp4").read_text() == "mine"
@@ -337,7 +337,7 @@ def test_nfo_files_only_where_wanted(client: TestClient, config: Config) -> None
     client.patch("/api/sites/demo/clips", json={"nfo": True})
     client.patch("/api/sites/demo/photos", json={"nfo": True})
     job = load(client)
-    assert job["files"] == ["videos/Title (2).mp4", "videos/Title (2).nfo"]
+    assert job["files"] == ["videos/Title_(2).mp4", "videos/Title_(2).nfo"]
     movie = ET.parse(root / job["files"][1]).getroot()
     assert movie.tag == "movie" and movie.findtext("title") == "Title"
     assert movie.findtext("tag") == "Nature"
@@ -348,7 +348,7 @@ def test_nfo_files_only_where_wanted(client: TestClient, config: Config) -> None
     best = category(client, "Best")
     client.patch("/api/jobs/category", json={"jobs": [job["id"]], "category": best})
     files = client.get("/api/jobs?view=history").json()[0]["files"]
-    assert files == ["videos/Best/Title (2).mp4", "videos/Best/Title (2).nfo"]
+    assert files == ["videos/Best/Title_(2).mp4", "videos/Best/Title_(2).nfo"]
     assert (root / "videos/Best/Title.nfo").read_text() == "mine"
     album = load(client, url="https://photos.example/1", kind="images")
     assert album["files"][-1] == "special/Title/gallery.nfo"

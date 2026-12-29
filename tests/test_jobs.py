@@ -93,15 +93,15 @@ def test_download(make: Any, config: Config, db: Database) -> None:
     job = add(queue, folder="Films")
     wait_for(status(queue, job, "done"))
     done = queue.get(job["id"])
-    assert done["files"] == ["Films/A title.mp4"]
-    assert (config.download_dir / "Films/A title.mp4").read_bytes() == b"x"
+    assert done["files"] == ["Films/A_title.mp4"]
+    assert (config.download_dir / "Films/A_title.mp4").read_bytes() == b"x"
     assert list(config.work_dir.iterdir()) == []
     assert tuple(db.one("SELECT downloads, failed, bytes FROM stats")) == (1, 0, 1)
     with pytest.raises(AlreadyLoaded):
         add(queue)
     second = add(queue, folder="Films", again=True)
     wait_for(status(queue, second, "done"))
-    assert queue.get(second["id"])["files"] == ["Films/A title (2).mp4"]
+    assert queue.get(second["id"])["files"] == ["Films/A_title_(2).mp4"]
 
 
 def test_restart_continues_running_and_keeps_paused(
@@ -163,7 +163,7 @@ def test_existing_files_are_never_overwritten(make: Any, config: Config, db: Dat
     (config.download_dir / "T.mp4").write_bytes(b"old")
     add_finishing(db)
     queue = make()
-    assert queue.get(1)["files"] == ["T (2).mp4"]
+    assert queue.get(1)["files"] == ["T_(2).mp4"]
     assert (config.download_dir / "T.mp4").read_bytes() == b"old"
 
 
@@ -350,7 +350,7 @@ def test_work_folder_on_another_file_system(
         wait_for(status(queue, job, "done"))
         queue.close()
     # Nothing but the finished file ever appears in the download folder.
-    assert [path.name for path in config.download_dir.iterdir()] == ["A title.mp4"]
+    assert [path.name for path in config.download_dir.iterdir()] == ["A_title.mp4"]
 
 
 def test_same_link_twice_in_a_row(make: Any, loader: FakeLoader) -> None:

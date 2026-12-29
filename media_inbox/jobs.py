@@ -835,8 +835,10 @@ class JobQueue:
         if video:
             endings = list({*endings, ".mp4", ".mkv", ".webm", ".nfo"})
         candidate, number = stem, 2
+        # Older files may have spaces in their names.
+        space = " " if " " in stem.name else "_"
         while any(taken(Path(f"{candidate}{ending}")) for ending in endings):
-            candidate = stem.with_name(f"{stem.name} ({number})")
+            candidate = stem.with_name(f"{stem.name}{space}({number})")
             number += 1
         return candidate
 

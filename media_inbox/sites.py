@@ -101,7 +101,7 @@ class Site:
     folder: str = ""
     # Write an .nfo file next to each download.
     nfo: bool = False
-    # Name videos "Performer - Title [1080p]" instead of "Title".
+    # Name videos "Performer_-_Title_[1080p]" instead of "Title".
     detailed_names: bool = False
     # Patterns whose matches are removed from titles, such as the name of the site.
     title_remove: tuple[re.Pattern[str], ...] = ()

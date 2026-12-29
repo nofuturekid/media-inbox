@@ -310,7 +310,7 @@ class SiteBody(BaseModel):
     enabled: bool | None = None
     # Write an .nfo file next to each download.
     nfo: bool | None = None
-    # Name videos "Performer - Title [1080p]" instead of "Title".
+    # Name videos "Performer_-_Title_[1080p]" instead of "Title".
     detailed_names: bool | None = None
 
 

@@ -22,17 +22,19 @@ def test_accepted_links() -> None:
 
 
 def test_file_names() -> None:
-    assert net.safe_name('a/b: "c"?') == "a b c"
-    assert net.safe_name("Live \U0001f525 in \uff34okyo \u200b1\ufe0f\u20e3") == "Live in Tokyo 1"
+    assert net.safe_name('a/b: "c"?') == "a_b_c"
+    assert net.safe_name("Live \U0001f525 in \uff34okyo \u200b1\ufe0f\u20e3") == "Live_in_Tokyo_1"
     assert (
         net.safe_name("Rock\u2019n\u2019Roll, Vol. 1 \u2013 (Live) & more\u2026")
-        == "RocknRoll Vol. 1 - Live more"
+        == "RocknRoll_Vol._1_-_Live_more"
     )
-    assert net.safe_name("#One, Two!") == "One Two"
+    assert net.safe_name("#One, Two!") == "One_Two"
     # Players such as car radios show other scripts as boxes.
-    assert net.safe_name("Größe 1.5 हिन्दी 東京 Москва ٣") == "Größe 1.5"
-    assert net.safe_name("Âme \u2013 Déjà vu, e\u0301te\u0301") == "Âme - Déjà vu été"
-    assert net.safe_name("OUT 组合 - 阿衣莫 - 鼓版 - FULL") == "OUT - FULL"
+    assert net.safe_name("Größe 1.5 हिन्दी 東京 Москва ٣") == "Groesse_1.5"
+    assert net.safe_name("Âme \u2013 Déjà vu, e\u0301te\u0301") == "Ame_-_Deja_vu_ete"
+    assert net.safe_name("Niccolò Łódź Ærø Þór Việt") == "Niccolo_Lodz_Aero_Thor_Viet"
+    assert net.safe_name("Ärzte ÄRZTE GROẞ GROßE a\u0308 Ö") == "Aerzte_AERZTE_GROSS_GROSSE_ae_Oe"
+    assert net.safe_name("OUT 组合 - 阿衣莫 - 鼓版 - FULL") == "OUT_-_FULL"
     assert net.safe_name("東京 - 夜") == "download"
     assert net.safe_name("..") == "download"
     assert net.safe_name("CON") == "_CON"

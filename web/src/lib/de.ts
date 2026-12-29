@@ -264,7 +264,7 @@ export const de: Messages = {
   siteNfo: '.nfo-Dateien schreiben',
   siteNfoHelp: 'Titel, Datum, Tags und mehr für Medienprogramme',
   siteNames: 'Darsteller und Auflösung im Dateinamen',
-  siteNamesHelp: 'Nur bei Videos, zum Beispiel „Name - Titel [1080p]“',
+  siteNamesHelp: 'Nur bei Videos, zum Beispiel „Name_-_Titel_[1080p]“',
   updateNow: 'Aktualisieren',
   rollBack: 'Vorherige Version',
   versionCurrent: (v) => `Version ${v}, aktuell`,

@@ -261,7 +261,7 @@ export const en = {
   siteNfo: 'Write .nfo files',
   siteNfoHelp: 'Title, date, tags and more for media managers',
   siteNames: 'Performers and resolution in file names',
-  siteNamesHelp: 'Only for videos, for example “Name - Title [1080p]”',
+  siteNamesHelp: 'Only for videos, for example “Name_-_Title_[1080p]”',
   updateNow: 'Update',
   rollBack: 'Previous version',
   versionCurrent: (v: string) => `Version ${v}, up to date`,

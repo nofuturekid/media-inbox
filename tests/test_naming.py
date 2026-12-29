@@ -37,28 +37,28 @@ def name(title: str, performers: list[str], height: int | None = 1080) -> str:
 @pytest.mark.parametrize(
     ("title", "performers", "expected"),
     [
-        ("A Day Out", [ANN, BOB], "Ann Example and Bob Sample - A Day Out [1080p]"),
-        ("A Day Out", [], "A Day Out [1080p]"),
-        ("A Day Out", [ANN, "ann example", " "], "Ann Example - A Day Out [1080p]"),
+        ("A Day Out", [ANN, BOB], "Ann_Example_and_Bob_Sample_-_A_Day_Out_[1080p]"),
+        ("A Day Out", [], "A_Day_Out_[1080p]"),
+        ("A Day Out", [ANN, "ann example", " "], "Ann_Example_-_A_Day_Out_[1080p]"),
         # The title already begins with the performer.
-        ("Ann Example - A Day Out", [ANN], "Ann Example - A Day Out [1080p]"),
-        ("ann example: A Day Out", [ANN], "Ann Example - A Day Out [1080p]"),
-        ("Ann Example goes out", [ANN], "Ann Example goes out [1080p]"),
-        ("Ann Example", [ANN], "Ann Example [1080p]"),
-        ("Ann Example - A Day Out", [ANN, BOB], "Ann Example and Bob Sample - A Day Out [1080p]"),
-        ("Bob Sample & Ann Example - Out", [ANN, BOB], "Ann Example and Bob Sample - Out [1080p]"),
-        ("Ann Example and Bob Sample eat", [ANN, BOB], "Ann Example and Bob Sample eat [1080p]"),
-        ("Ann Example goes out", [ANN, BOB], "Bob Sample - Ann Example goes out [1080p]"),
+        ("Ann Example - A Day Out", [ANN], "Ann_Example_-_A_Day_Out_[1080p]"),
+        ("ann example: A Day Out", [ANN], "Ann_Example_-_A_Day_Out_[1080p]"),
+        ("Ann Example goes out", [ANN], "Ann_Example_goes_out_[1080p]"),
+        ("Ann Example", [ANN], "Ann_Example_[1080p]"),
+        ("Ann Example - A Day Out", [ANN, BOB], "Ann_Example_and_Bob_Sample_-_A_Day_Out_[1080p]"),
+        ("Bob Sample & Ann Example - Out", [ANN, BOB], "Ann_Example_and_Bob_Sample_-_Out_[1080p]"),
+        ("Ann Example and Bob Sample eat", [ANN, BOB], "Ann_Example_and_Bob_Sample_eat_[1080p]"),
+        ("Ann Example goes out", [ANN, BOB], "Bob_Sample_-_Ann_Example_goes_out_[1080p]"),
         # Only whole names count.
-        ("Annabel sings", ["Ann"], "Ann - Annabel sings [1080p]"),
-        ("Out with Ann Example", [ANN], "Ann Example - Out with Ann Example [1080p]"),
+        ("Annabel sings", ["Ann"], "Ann_-_Annabel_sings_[1080p]"),
+        ("Out with Ann Example", [ANN], "Ann_Example_-_Out_with_Ann_Example_[1080p]"),
         # A resolution in the title is not repeated, and the file decides.
-        ("A Day Out [720p]", [], "A Day Out [1080p]"),
-        ("What? A: Day/Out \U0001f525", ["Ann/Example"], "Ann Example - What A Day Out [1080p]"),
-        ("Ann Example, Bob Sample - Out", [ANN, BOB], "Ann Example and Bob Sample - Out [1080p]"),
-        ("Don't stop, (part 2) & more!", [], "Dont stop part 2 more [1080p]"),
-        ("", [ANN], "Ann Example [1080p]"),
-        ("", [], "download [1080p]"),
+        ("A Day Out [720p]", [], "A_Day_Out_[1080p]"),
+        ("What? A: Day/Out \U0001f525", ["Ann/Example"], "Ann_Example_-_What_A_Day_Out_[1080p]"),
+        ("Ann Example, Bob Sample - Out", [ANN, BOB], "Ann_Example_and_Bob_Sample_-_Out_[1080p]"),
+        ("Don't stop, (part 2) & more!", [], "Dont_stop_part_2_more_[1080p]"),
+        ("", [ANN], "Ann_Example_[1080p]"),
+        ("", [], "download_[1080p]"),
     ],
 )  # fmt: skip
 def test_video_names(title: str, performers: list[str], expected: str) -> None:
@@ -66,16 +66,16 @@ def test_video_names(title: str, performers: list[str], expected: str) -> None:
 
 
 def test_unknown_height_has_no_brackets() -> None:
-    assert name("A Day Out", [ANN], None) == "Ann Example - A Day Out"
+    assert name("A Day Out", [ANN], None) == "Ann_Example_-_A_Day_Out"
 
 
 def test_long_titles_end_with_a_whole_word() -> None:
-    words = [f"wörd{number}" for number in range(100)]
-    result = name(" ".join(words), [ANN, BOB])
-    assert result.startswith("Ann Example and Bob Sample - wörd0 ")
-    assert result.endswith(" [1080p]")
-    title = result.removeprefix("Ann Example and Bob Sample - ").removesuffix(" [1080p]")
-    assert title.split() == words[: len(title.split())]
+    words = [f"woerd{number}" for number in range(100)]
+    result = name(" ".join(words).replace("oe", "ö"), [ANN, BOB])
+    assert result.startswith("Ann_Example_and_Bob_Sample_-_woerd0_")
+    assert result.endswith("_[1080p]")
+    title = result.removeprefix("Ann_Example_and_Bob_Sample_-_").removesuffix("_[1080p]")
+    assert title.split("_") == words[: len(title.split("_"))]
     assert 150 < len(title.encode()) <= 180
     assert len(result.encode()) <= MAX_BYTES
 
@@ -84,10 +84,13 @@ def test_many_performers_are_only_shortened_by_whole_names() -> None:
     people = [f"Performer Number {number}" for number in range(40)]
     result = name("A title that has to stay readable in any case, always", people)
     assert len(result.encode()) <= MAX_BYTES
-    prefix, title = result.split(" - ")
-    assert prefix.split(" and ") == people[: len(prefix.split(" and "))]
-    assert title == "A title that has to stay readable in any [1080p]" or title.startswith(
-        "A title"
+    prefix, title = result.split("_-_")
+    assert (
+        prefix.split("_and_")
+        == [person.replace(" ", "_") for person in people][: len(prefix.split("_and_"))]
+    )
+    assert title == "A_title_that_has_to_stay_readable_in_any_[1080p]" or title.startswith(
+        "A_title"
     )
     # Text without spaces can only be cut between two characters.
     assert 170 < len(name("ü" * 200, []).encode()) <= MAX_BYTES
@@ -180,7 +183,7 @@ def add(queue: JobQueue, site: str = "clips", kind: str = "video") -> dict[str, 
     )
 
 
-GOOD = "Ann Example and Bob Sample - A Day Out [720p]"
+GOOD = "Ann_Example_and_Bob_Sample_-_A_Day_Out_[720p]"
 
 
 def test_name_and_nfo(setup: Any, config: Config) -> None:
@@ -201,26 +204,26 @@ def test_name_and_nfo(setup: Any, config: Config) -> None:
 
 def test_other_sites_and_kinds_do_not_change(setup: Any) -> None:
     queue, _, library = setup
-    title = "Ann Example - A Day Out"
+    title = "Ann_Example_-_A_Day_Out"
     assert finish(queue, add(queue, "plain"))[0] == [f"{title}.mp4"]
     assert finish(queue, add(queue, "plain", "audio"))[0] == [f"{title}.mp3"]
-    assert finish(queue, add(queue, kind="audio"))[0][0] == f"{title} (2).mp3"
+    assert finish(queue, add(queue, kind="audio"))[0][0] == f"{title}_(2).mp3"
     assert finish(queue, add(queue, "plain", "images"))[0] == [f"{title}/001.jpg"]
     # The setting can be switched for a site.
     library.change_site(queue.registry.get("demo/clips"), detailed_names=False)
     # Number 2 is not free: its .nfo belongs to the audio file above.
-    assert finish(queue, add(queue))[0][0] == f"{title} (3).mp4"
+    assert finish(queue, add(queue))[0][0] == f"{title}_(3).mp4"
 
 
 def test_taken_names_get_a_number(setup: Any, config: Config) -> None:
     queue, _, _ = setup
     root = config.download_dir
     (root / f"{GOOD}.mp4").write_text("mine")
-    (root / f"{GOOD} (2).nfo").write_text("mine")
-    (root / f"{GOOD} (3).mkv").write_text("mine")
+    (root / f"{GOOD}_(2).nfo").write_text("mine")
+    (root / f"{GOOD}_(3).mkv").write_text("mine")
     files = finish(queue, add(queue))[0]
-    assert files == [f"{GOOD} (4).mp4", f"{GOOD} (4).nfo"]
-    assert [p.read_text() for p in root.glob("*") if p.is_file() and " (4)" not in p.name] == [
+    assert files == [f"{GOOD}_(4).mp4", f"{GOOD}_(4).nfo"]
+    assert [p.read_text() for p in root.glob("*") if p.is_file() and "_(4)" not in p.name] == [
         "mine"
     ] * 3
 
@@ -247,7 +250,7 @@ def test_name_taken_while_finishing(
         (root / f"{GOOD}.nfo").write_text("")
 
     monkeypatch.setattr(queue, "_plan_moves", planned)
-    assert finish(queue, add(queue))[0] == [f"{GOOD} (2).mp4", f"{GOOD} (2).nfo"]
+    assert finish(queue, add(queue))[0] == [f"{GOOD}_(2).mp4", f"{GOOD}_(2).nfo"]
     assert not (root / f"{GOOD}.mp4").exists()
     assert (root / f"{GOOD}.nfo").read_text() == ""
 
@@ -265,7 +268,7 @@ def test_crash_between_video_and_nfo(setup: Any, config: Config, db: Database, t
         (root / f"{GOOD}.nfo").write_text("mine")
     db.run("UPDATE jobs SET status = 'finishing'")
     queue._guard_finish(job["id"], 0)
-    stem = f"{GOOD} (2)" if taken else GOOD
+    stem = f"{GOOD}_(2)" if taken else GOOD
     assert finish(queue, job)[0] == [f"{stem}.mp4", f"{stem}.nfo"]
     assert (root / f"{stem}.mp4").read_text() == "https://clips.example/1"
     assert "<movie>" in (root / f"{stem}.nfo").read_text()
@@ -282,8 +285,8 @@ def test_moving_keeps_both_names_together(setup: Any, config: Config) -> None:
     (root / "new" / f"{GOOD}.nfo").write_text("mine")
     queue.change_folder(second["id"], "new", None, "")
     queue.change_folder(first["id"], "new", None, "")
-    assert queue.get(second["id"])["files"] == [f"new/{GOOD} (2).mp4", f"new/{GOOD} (2).nfo"]
-    assert queue.get(first["id"])["files"] == [f"new/{GOOD} (3).mp4", f"new/{GOOD} (3).nfo"]
+    assert queue.get(second["id"])["files"] == [f"new/{GOOD}_(2).mp4", f"new/{GOOD}_(2).nfo"]
+    assert queue.get(first["id"])["files"] == [f"new/{GOOD}_(3).mp4", f"new/{GOOD}_(3).nfo"]
     assert (root / "new" / f"{GOOD}.nfo").read_text() == "mine"
 
 

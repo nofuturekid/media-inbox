@@ -11,6 +11,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The menu of an item in the inbox opens its link in a new tab.
 
+### Changed
+
+- File names contain the letters A to Z only: `ò` becomes `o`, `ä` becomes `ae` and `ß` becomes `ss`.
+  Underscores replace spaces, as in `Ann_Example_-_A_Day_Out.mp3`.
+  Titles in the app, tags inside the files and existing files stay as they are.
+
 ### Fixed
 
 - YouTube links with a mix (`&list=RD…&start_radio=1`) load their video instead of trying to read the

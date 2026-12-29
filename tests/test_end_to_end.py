@@ -254,6 +254,18 @@ def test_fixed_bitrate_is_really_constant(
         assert b"Ann Example" in data[:2000] or "Ann Example".encode("utf-16-le") in data[:2000]
 
 
+def test_tags_keep_the_letters_that_file_names_lose(app: App, media: Media) -> None:
+    url = f"http://127.0.0.1:{media.server_port}/Niccol%C3%B2.mp4"
+    options = {"format": "mp3", "bitrate": "192"}
+    app.call("POST", "/api/jobs", {"url": url, "kind": "audio", "options": options})
+    job = wait_for(lambda: app.job("history"), 40)
+    assert job["files"] == ["music/Niccolo.mp3"], job
+    path = app.root / "downloads" / job["files"][0]
+    command = ["ffprobe", "-v", "error", "-show_entries", "format_tags=title", "-of", "json"]
+    done = subprocess.run([*command, str(path)], capture_output=True, check=True)
+    assert json.loads(done.stdout)["format"]["tags"]["title"] == "Niccolò"
+
+
 @pytest.mark.parametrize("audio_format", ["m4a", "opus"])
 def test_fixed_bitrate_of_other_formats(app: App, media: Media, audio_format: str) -> None:
     url = f"http://127.0.0.1:{media.server_port}/clip.mp4"
@@ -339,7 +351,7 @@ def test_direct_media_address(app: App, media: Media) -> None:
     app.call("POST", "/api/jobs", {"url": f"{base}/watch/7", "kind": "video"})
     job = wait_for(lambda: app.job("history"), 20)
     # The file is 360 lines high, although the preset allows 1080.
-    name = "videos/Ann Example - Real title [360p]"
+    name = "videos/Ann_Example_-_Real_title_[360p]"
     assert job["files"] == [f"{name}.mp4", f"{name}.nfo"], job
     folder = app.root / "downloads/videos"
     assert sorted(f"videos/{path.name}" for path in folder.iterdir()) == job["files"]
