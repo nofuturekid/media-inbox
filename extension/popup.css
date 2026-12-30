@@ -180,6 +180,9 @@ label.check {
   margin-top: 12px;
   font-weight: 400;
 }
+label.check:has(:disabled) {
+  opacity: 0.5;
+}
 label.check input {
   flex: none;
   width: 18px;
@@ -189,8 +192,7 @@ label.check input {
 }
 footer {
   display: flex;
-  gap: 10px;
-  justify-content: space-between;
+  gap: 14px;
   margin-top: 14px;
   color: var(--muted);
   font-size: 13px;
@@ -203,4 +205,8 @@ footer button {
   color: inherit;
   font-weight: 400;
   text-decoration: underline;
+}
+/* The address of the server is always at the same place. */
+footer button[title] {
+  margin-left: auto;
 }

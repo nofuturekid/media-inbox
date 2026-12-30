@@ -138,6 +138,27 @@ test('it connects by a click on the server and then sends pages', async () => {
   expect(job).toMatchObject({ kind: 'audio' });
 });
 
+test('without a page to send, it leads to the server', async () => {
+  const popup = await click('about:blank');
+  await popup.see('This page cannot be sent');
+  const inMain = '[...document.querySelectorAll("main button")].map((b) => b.innerText)';
+  expect(await popup.run(inMain)).toEqual(['Open Media Inbox']);
+  await popup.see('Disconnect');
+  const opened = context.waitForEvent('page');
+  await popup.press('Open Media Inbox');
+  const home = await opened;
+  await expect(home).toHaveURL(`${server}/`);
+  await home.close();
+
+  // On the server itself, its tab is used instead of a second one.
+  const tabs = context.pages().length;
+  const there = await click(`${server}/downloads`);
+  await there.see('Connected');
+  await there.press('Open Media Inbox');
+  await expect(page).toHaveURL(`${server}/`);
+  expect(context.pages()).toHaveLength(tabs);
+});
+
 test('a server that is too old is recognized and named as the reason', async () => {
   const old = 'https://old.example';
   await context.route(`${old}/**`, (route) => {
@@ -208,8 +229,11 @@ test('preset and subfolder are chosen without leaving the page', async () => {
     await popup.see(/Slow page with options\s+Clips(?! ·)/i);
     const typed = '[document.activeElement.value, document.activeElement.selectionStart]';
     expect(await popup.run(typed)).toEqual(['Trip', 2]);
-    expect(await popup.run('document.querySelector(".kinds .main").innerText')).toBe('Audio');
-    await popup.press('Audio');
+    // The preset decides on the type, so there is only one way left to start.
+    const start = '[...document.querySelectorAll(".kinds button")].map((b) => b.innerText)';
+    expect(await popup.run(start)).toEqual(['Download audio']);
+    expect(await popup.run('document.querySelector("input[type=checkbox]").disabled')).toBe(true);
+    await popup.press('Download audio');
     await popup.see('Downloading');
     const [job] = await jobsFor('slow-page-with-options');
     expect(job).toMatchObject({ kind: 'audio', folder: expect.stringMatching(/\/Trip$/) });

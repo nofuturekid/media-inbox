@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Once a preset is chosen, a single button such as "Download audio" replaces "Video", "Audio" and the
+  buttons of other presets, in the app and in the browser extension. Preset and subfolder are now
+  above the buttons in the app, too.
+- When the browser extension is connected and has no page to send, it offers a large button that
+  opens Media Inbox. "Disconnect" is a small link at the bottom.
+
 ## [2.3.0] - 2026-12-30
 
 ### Added

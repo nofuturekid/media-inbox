@@ -949,6 +949,9 @@ dialog.at::backdrop {
   gap: 10px;
   min-height: 44px;
 }
+.chk:has(:disabled) {
+  opacity: 0.5;
+}
 .chk input {
   width: 22px;
   height: 22px;

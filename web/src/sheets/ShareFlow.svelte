@@ -162,7 +162,7 @@
     busy = false;
   }
 
-  async function load(kind: Kind, presetId = preset) {
+  async function load(kind: Kind, presetId: number | null = null) {
     if (!details) return;
     busy = true;
     error = '';
@@ -172,7 +172,14 @@
       if (!entries.length) {
         const again = details.known.length > 0;
         const { url: address, title, thumbnail } = details;
-        const body = { ...common, url: address, title, thumbnail, always, again };
+        const body = {
+          ...common,
+          url: address,
+          title,
+          thumbnail,
+          always: always && !picked,
+          again,
+        };
         const job = await api<Job>('POST', '/jobs', body);
         await app.loadLibrary();
         ondone(T.started(details.title || host(url)), job);
@@ -196,15 +203,12 @@
   const presets = $derived(app.presets.filter((preset) => details?.kinds.includes(preset.kind)));
   /** The default presets already are behind the large buttons. */
   const quick = $derived(presets.filter((entry) => entry.quick && !entry.default));
-  const presetFor = (kind: Kind) =>
-    presets.find((entry) => entry.id === preset && entry.kind === kind) ??
-    presets.find((entry) => entry.kind === kind && entry.default);
+  /** It already says what to download, so only one way to start is left. */
+  const picked = $derived(presets.find((entry) => entry.id === preset));
+  const presetFor = (kind: Kind) => presets.find((entry) => entry.kind === kind && entry.default);
   /** What happens if the field for the folder stays empty. */
   const presetFolder = $derived(
-    (
-      presets.find((entry) => entry.id === preset) ??
-      (details?.kinds.length === 1 ? presetFor(details.kinds[0]!) : undefined)
-    )?.subfolder,
+    (picked ?? (details?.kinds.length === 1 ? presetFor(details.kinds[0]!) : undefined))?.subfolder,
   );
 </script>
 
@@ -304,8 +308,29 @@
 
   <CategoryPicker categories={details.categories} site={details.site} bind:value={category} />
 
+  {#if more}
+    <div style="margin-top:18px">
+      <Field label={T.preset}>
+        <select class="in" bind:value={preset} {@attach (select) => select.focus()}>
+          <option value={null}>{T.myDefault}</option>
+          {#each presets as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
+        </select>
+      </Field>
+      <Field label={T.extraFolder}>
+        <input class="in" placeholder={presetFolder || T.optional} bind:value={subfolder} />
+      </Field>
+    </div>
+  {/if}
+
   {#if entries.length && !selected.length}
     <p class="mut" style="margin-top:14px">{T.chooseSomething}</p>
+  {:else if picked}
+    <div class="kinds">
+      <button class="last" disabled={busy} onclick={() => load(picked.kind, picked.id)}>
+        <Icon name={picked.kind} />{T.kindLoad[picked.kind]}
+        <small>{entries.length ? T.itemCount(selected.length) : picked.name}</small>
+      </button>
+    </div>
   {:else}
     <div class="kinds">
       {#each details.kinds as kind (kind)}
@@ -332,21 +357,16 @@
   {/if}
 
   {#if !entries.length && details.kinds.length > 1}
-    <label class="chk"><input type="checkbox" bind:checked={always} />{T.alwaysFor(site)}</label>
+    <!-- Only the kind is remembered for a site, not a preset. -->
+    <label class="chk">
+      <input
+        type="checkbox"
+        disabled={!!picked}
+        bind:checked={() => always && !picked, (on) => (always = on)}
+      />{T.alwaysFor(site)}
+    </label>
   {/if}
-  {#if more}
-    <div style="margin-top:10px">
-      <Field label={T.preset} help={T.presetHelp}>
-        <select class="in" bind:value={preset}>
-          <option value={null}>{T.myDefault}</option>
-          {#each presets as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
-        </select>
-      </Field>
-      <Field label={T.extraFolder}>
-        <input class="in" placeholder={presetFolder || T.optional} bind:value={subfolder} />
-      </Field>
-    </div>
-  {:else}
+  {#if !more}
     <button class="b w" onclick={() => (more = true)}>{T.more}</button>
   {/if}
 {/if}

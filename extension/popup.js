@@ -66,9 +66,10 @@ async function openTab(path) {
   window.close();
 }
 
-function showFooter() {
+function showFooter(...extra) {
   footer.replaceChildren(
     h('span', {}, T('version', version)),
+    ...extra,
     server ? button(host(server), () => openTab('/'), { title: server }) : '',
   );
 }
@@ -134,7 +135,7 @@ async function connect(tab) {
     } else await post('/match', { url: 'https://example.com/' }, address);
     server = address;
     await chrome.storage.local.set({ server, key, connected: true });
-    showConnected();
+    showConnected(T('connected'), tab);
   } catch (error) {
     showConnect(tab, true, error.message);
   }
@@ -198,9 +199,19 @@ async function disconnect() {
   void start();
 }
 
-function showConnected(message = T('connected')) {
-  showFooter();
-  show(h('p', {}, message), button(T('disconnect'), disconnect));
+/** Leads to the start page: in the tab of the server if that is open, else in a new one. */
+function showConnected(message, serverTab = null) {
+  const home = async () => {
+    if (!serverTab) return openTab('/');
+    await chrome.tabs.update(serverTab.id, { url: `${server}/` });
+    window.close();
+  };
+  // Rarely needed, so it is small and away from everything that is clicked often.
+  showFooter(button(T('disconnect'), disconnect));
+  show(
+    h('p', {}, message),
+    button(T('openServer'), home, { className: 'main' }, 'inbox'),
+  );
 }
 
 // Sending
@@ -284,7 +295,7 @@ async function send(tab, link) {
         category,
         // An empty field leaves the folder to the preset.
         subfolder: subfolder.trim() || null,
-        always,
+        always: always && !preset,
         again,
       });
       done(T('started'));
@@ -391,14 +402,23 @@ async function send(tab, link) {
       h(
         'div',
         { className: 'kinds' },
-        ...kinds.map((kind) => {
-          const className = kind === (preset?.kind ?? details.suggested_kind) ? 'main' : '';
-          const own = preset?.kind === kind ? preset.id : null;
-          return button(T(kind), () => load(kind, own), { className }, kind);
-        }),
+        // A preset already says what to download, so only one way to start is left.
+        ...(preset
+          ? [
+              button(
+                T(`load_${preset.kind}`),
+                () => load(preset.kind, preset.id),
+                { className: 'main' },
+                preset.kind,
+              ),
+            ]
+          : kinds.map((kind) => {
+              const className = kind === details.suggested_kind ? 'main' : '';
+              return button(T(kind), () => load(kind), { className }, kind);
+            })),
       ),
       // A site only remembers the kind, so "always" would lose the preset.
-      ...quick.map(({ id, name, kind }) =>
+      ...(preset ? [] : quick).map(({ id, name, kind }) =>
         button(name, () => load(kind, id), { disabled: always }, kind),
       ),
       kinds.length > 1 &&
@@ -407,7 +427,8 @@ async function send(tab, link) {
           { className: 'check' },
           h('input', {
             type: 'checkbox',
-            checked: always,
+            checked: always && !preset,
+            disabled: Boolean(preset),
             onchange: (event) => {
               always = event.target.checked;
               draw();
@@ -465,7 +486,7 @@ async function start() {
   const isWeb = /^https?:/.test(link.url);
   if (isWeb && link.isServer) {
     // On the server itself, the click is about the connection.
-    if (new URL(link.url).origin === server) showConnected();
+    if (new URL(link.url).origin === server) showConnected(T('connected'), tab);
     else showConnect(tab, true);
   } else if (!server) showConnect(tab, false);
   else if (isWeb) await send(tab, link);

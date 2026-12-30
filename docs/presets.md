@@ -6,6 +6,9 @@ goes; a preset can add a subfolder.
 A preset can have a button of its own beside *Video* and *Audio* when a link is asked about. Mark it
 in the preset. The default presets need no such button, because the large ones already use them.
 
+Every other preset is behind *More …*. Once one is chosen there, a single button is left that
+downloads with it. *Always do this* is not available then, because a site only remembers the type.
+
 ## Audio: bitrate
 
 - **Best quality** is the default. The bitrate varies, and a source that already has the wanted

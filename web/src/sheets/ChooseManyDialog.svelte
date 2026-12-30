@@ -36,10 +36,10 @@
   const presets = $derived(app.presets.filter((entry) => offered.includes(entry.kind)));
   /** The default presets already are behind the large buttons. */
   const quick = $derived(presets.filter((entry) => entry.quick && !entry.default));
-  const presetFor = (kind: Kind) =>
-    presets.find((entry) => entry.id === preset && entry.kind === kind)?.id ?? null;
+  /** It already says what to download, so only one way to start is left. */
+  const picked = $derived(presets.find((entry) => entry.id === preset));
 
-  async function load(kind: Kind, presetId = presetFor(kind)) {
+  async function load(kind: Kind, presetId: number | null = null) {
     const chosen = offering(kind);
     busy = true;
     error = '';
@@ -76,7 +76,27 @@
     site={sites.size === 1 ? entries[0]?.site : undefined}
     bind:value={category}
   />
-  {#if offered.length}
+  {#if more}
+    <div style="margin-top:18px">
+      <Field label={T.preset}>
+        <select class="in" bind:value={preset} {@attach (select) => select.focus()}>
+          <option value={null}>{T.myDefault}</option>
+          {#each presets as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
+        </select>
+      </Field>
+      <Field label={T.extraFolder}>
+        <input class="in" placeholder={picked?.subfolder || T.optional} bind:value={subfolder} />
+      </Field>
+    </div>
+  {/if}
+  {#if picked}
+    <div class="kinds">
+      <button class="last" disabled={busy} onclick={() => load(picked.kind, picked.id)}>
+        <Icon name={picked.kind} />{T.kindLoad[picked.kind]}
+        <small>{T.itemCount(offering(picked.kind).length)}</small>
+      </button>
+    </div>
+  {:else if offered.length}
     <div class="kinds">
       {#each offered as kind (kind)}
         <button class={{ last: offered.length === 1 }} disabled={busy} onclick={() => load(kind)}>
@@ -86,7 +106,7 @@
       {/each}
     </div>
   {/if}
-  {#if quick.length}
+  {#if !picked && quick.length}
     <div class="quick">
       {#each quick as entry (entry.id)}
         <button class="b" disabled={busy} onclick={() => load(entry.kind, entry.id)}>
@@ -96,19 +116,7 @@
     </div>
   {/if}
   {#if left}<p class="mut sm" style="margin:12px 0">{T.leftInInbox(left)}</p>{/if}
-  {#if more}
-    <div style="margin-top:10px">
-      <Field label={T.preset} help={T.presetHelp}>
-        <select class="in" bind:value={preset}>
-          <option value={null}>{T.myDefault}</option>
-          {#each presets as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
-        </select>
-      </Field>
-      <Field label={T.extraFolder}>
-        <input class="in" placeholder={T.optional} bind:value={subfolder} />
-      </Field>
-    </div>
-  {:else if offered.length}
+  {#if !more && offered.length}
     <button class="b w" onclick={() => (more = true)}>{T.more}</button>
   {/if}
 </Dialog>

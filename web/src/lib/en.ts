@@ -83,7 +83,6 @@ export const en = {
   more: 'More …',
   preset: 'Preset',
   myDefault: 'My default',
-  presetHelp: 'Used for the matching type.',
   extraFolder: 'Additional subfolder',
   optional: 'optional',
   chosen: (n: number, total: number) => `${n} of ${total} selected`,

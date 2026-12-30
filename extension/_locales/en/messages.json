@@ -38,6 +38,9 @@
   "connected": {
     "message": "Connected. Open a page and click the extension to send it."
   },
+  "openServer": {
+    "message": "Open Media Inbox"
+  },
   "disconnect": {
     "message": "Disconnect"
   },
@@ -55,6 +58,15 @@
   },
   "images": {
     "message": "Images"
+  },
+  "load_video": {
+    "message": "Download video"
+  },
+  "load_audio": {
+    "message": "Download audio"
+  },
+  "load_images": {
+    "message": "Download images"
   },
   "category": {
     "message": "Category"

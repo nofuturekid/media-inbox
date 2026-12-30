@@ -85,7 +85,6 @@ export const de: Messages = {
   more: 'Mehr …',
   preset: 'Vorgabe',
   myDefault: 'Mein Standard',
-  presetHelp: 'Gilt für die passende Art.',
   extraFolder: 'Weiterer Unterordner',
   optional: 'optional',
   chosen: (n, total) => `${n} von ${total} ausgewählt`,

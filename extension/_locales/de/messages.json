@@ -38,6 +38,9 @@
   "connected": {
     "message": "Verbunden. Öffne eine Seite und klicke auf die Erweiterung, um sie zu senden."
   },
+  "openServer": {
+    "message": "Media Inbox öffnen"
+  },
   "disconnect": {
     "message": "Trennen"
   },
@@ -55,6 +58,15 @@
   },
   "images": {
     "message": "Bilder"
+  },
+  "load_video": {
+    "message": "Video laden"
+  },
+  "load_audio": {
+    "message": "Audio laden"
+  },
+  "load_images": {
+    "message": "Bilder laden"
   },
   "category": {
     "message": "Kategorie"

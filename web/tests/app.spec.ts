@@ -157,6 +157,43 @@ test('a marked preset has a button of its own', async ({ page }) => {
   await expect(page.locator('tr', { hasText: name })).toBeHidden();
 });
 
+test('a chosen preset leaves one way to start', async ({ page }) => {
+  const name = unique('Car');
+  const preset = { name, kind: 'audio', options: { format: 'mp3' }, subfolder: 'Car', quick: true };
+  const { id } = await api(page, 'POST', '/presets', preset);
+  const link = unique('fast');
+  await paste(page, `clips.example/${link}`);
+  const dialog = page.getByRole('dialog');
+  const always = dialog.getByLabel(say(page, 'Always do this for Clips', 'Bei Clips immer so'));
+  await always.check();
+  await dialog.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
+  const select = dialog.getByLabel(say(page, 'Preset', 'Vorgabe'));
+  await expect(select).toBeFocused();
+  await select.selectOption(name);
+  await expect(dialog.locator('.kinds button')).toHaveCount(1);
+  await expect(dialog.locator('.quick')).toBeHidden();
+  // A site only remembers the kind, so the preset would be lost next time.
+  await expect(always).toBeDisabled();
+  await expect(always).not.toBeChecked();
+
+  // Without a preset, everything is offered again.
+  await select.selectOption({ index: 0 });
+  await expect(dialog.locator('.kinds button')).toHaveCount(2);
+  await expect(always).toBeChecked();
+
+  await select.selectOption(name);
+  await dialog.getByRole('button', { name: say(page, 'Download audio', 'Audio laden') }).click();
+  await expect(dialog).toBeHidden();
+  const jobs = async () =>
+    (await api(page, 'GET', '/jobs?view=history')).filter((job: { url: string }) =>
+      job.url.includes(link),
+    );
+  await expect.poll(async () => (await jobs()).length).toBe(1);
+  expect((await jobs())[0]).toMatchObject({ kind: 'audio', folder: 'music/Car' });
+  expect(JSON.stringify(await api(page, 'GET', '/sites'))).not.toContain('"always":[{');
+  await page.request.delete(`/api/presets/${id}`);
+});
+
 test('a link can wait in the inbox', async ({ page }) => {
   const name = unique('later');
   await paste(page, `https://clips.example/${name}`);
@@ -213,7 +250,8 @@ test('several links in the inbox are decided on together', async ({ page }) => {
   );
   await dialog.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
   await dialog.getByLabel(say(page, 'Preset', 'Vorgabe')).selectOption(name);
-  await dialog.getByRole('button', { name: /^Audio/ }).click();
+  await expect(dialog.locator('.kinds button')).toHaveCount(1);
+  await dialog.getByRole('button', { name: say(page, 'Download audio', 'Audio laden') }).click();
   await expect(dialog).toBeHidden();
 
   await expect(page.locator('tbody tr')).toHaveCount(1);
