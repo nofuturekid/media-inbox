@@ -83,10 +83,14 @@ class Popup {
 
   text = () => this.run<string>('document.body.innerText');
   see = (text: string | RegExp) => expect.poll(this.text).toMatch(text);
-  /** Clicks a moment later, because a popup that closes at once would never answer. */
-  press = (label: string) =>
-    this.run(`void setTimeout(() => [...document.querySelectorAll('button')]
-      .find((button) => button.innerText.trim() === ${JSON.stringify(label)}).click())`);
+  /** Waits for the button, because the popup may still be drawing it. */
+  async press(label: string) {
+    const button = `[...document.querySelectorAll('button')]
+      .find((button) => button.innerText.trim() === ${JSON.stringify(label)})`;
+    await expect.poll(() => this.run(`${button}?.disabled`)).toBe(false);
+    // Clicks a moment later, because a popup that closes at once would never answer.
+    await this.run(`void setTimeout(() => ${button}.click())`);
+  }
 }
 
 /** A real click on the button of the extension, with the rights that come with it. */
