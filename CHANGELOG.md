@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-30
+
 ### Changed
 
 - Once a preset is chosen, a single button such as "Download audio" replaces "Video", "Audio" and the
@@ -165,7 +167,9 @@ empty config folder. Files that were downloaded already are not touched.
 - Settings, history, presets and API tokens of version 1 are not read.
 - Bookmarklets; the share menu and the browser extension replace them.
 
-[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v2.3.1...HEAD
+[2.3.1]: https://github.com/nofuturekid/media-inbox/compare/v2.3.0...v2.3.1
+[2.3.0]: https://github.com/nofuturekid/media-inbox/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/nofuturekid/media-inbox/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/nofuturekid/media-inbox/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/nofuturekid/media-inbox/compare/v2.1.0...v2.1.1
