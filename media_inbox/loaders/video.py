@@ -7,7 +7,7 @@ from pathlib import Path
 from ..sites import item_from_ytdlp
 from ..ytdlp import YtDlp, error_message
 from . import Task
-from .convert import convert, finished_file
+from .convert import convert, finished_file, has_codec
 from .options import check_options
 
 _META = "MI-META "
@@ -73,7 +73,8 @@ class VideoLoader:
         if source is None:
             loaded = self._download(task)[0]
             source = loaded.replace(task.work / f"source{loaded.suffix}")
-        if bitrate == "best" and source.suffix == f".{audio_format}":
+        taken_over = bitrate == "best" and source.suffix == f".{audio_format}"
+        if taken_over and (audio_format != "ogg" or has_codec(source, audio_format)):
             return [source]
         with task.conversion():
             return [convert(task, source, audio_format, bitrate)]

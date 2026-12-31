@@ -11,7 +11,7 @@ OPTIONS: dict[str, dict[str, tuple[str, ...]]] = {
         "container": ("mp4", "mkv"),
     },
     "audio": {
-        "format": ("mp3", "m4a", "opus", "flac", "best"),
+        "format": ("mp3", "m4a", "opus", "ogg", "flac", "best"),
         "bitrate": ("best", "320", "256", "192", "128"),
     },
     "images": {"format": ("original", "jpg", "png")},
@@ -20,7 +20,7 @@ OPTIONS: dict[str, dict[str, tuple[str, ...]]] = {
 
 # Options that only make sense with certain values of another one: kind, option, other, values.
 ONLY_FOR: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
-    "audio": {"bitrate": ("format", ("mp3", "m4a", "opus"))},
+    "audio": {"bitrate": ("format", ("mp3", "m4a", "opus", "ogg"))},
 }
 
 
