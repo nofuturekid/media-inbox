@@ -290,6 +290,35 @@ test('with many folders, target and button of step 2 stay in sight', async ({ pa
   expect(below!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
 });
 
+test('notes about several links leave room for the folders on a low screen', async ({ page }) => {
+  const deep = await addMany(page);
+  const [known, ...rest] = [unique('fast'), unique('fast'), unique('list')];
+  await api(page, 'POST', '/jobs', {
+    url: `https://clips.example/${known}`,
+    kind: 'video',
+    folder: deep.id,
+  });
+  await expect.poll(async () => (await loaded(page, known!)).length).toBe(1);
+  const phone = page.viewportSize()!.width < 700;
+  await page.setViewportSize({ width: phone ? 375 : 1280, height: 667 });
+  await paste(page, [known, ...rest].map((name) => `https://clips.example/${name}`).join('\n'));
+  await pick(page, 'video');
+  const dialog = page.getByRole('dialog');
+  await expect(chosenFolder(page)).toContainText(deep.name);
+  await expect(page.locator('.dirs .tag')).toBeInViewport({ ratio: 1 });
+  await expect(chosenFolder(page)).toBeInViewport({ ratio: 1 });
+  for (const part of [page.locator('.target'), loadButton(page, 'video')]) {
+    await expect(part).toBeInViewport({ ratio: 1 });
+  }
+  // Another folder is visible as well, so it is clear that there is a choice.
+  const room = (await page.locator('.choices').boundingBox())!.height;
+  expect(room).toBeGreaterThan(220);
+  // The notes are above the folders and still work.
+  await dialog.getByLabel(say(page, 'Load them again', 'Nochmal laden')).check();
+  await expect(loadButton(page, 'video')).toContainText(say(page, '2 items', '2 Einträge'));
+  await expect(dialog).toContainText(say(page, '1 item stays', '1 Eintrag bleibt'));
+});
+
 test('a label goes beside a short name, but below it on a phone', async ({ page }) => {
   const { id: folder } = await addFolder(page, 'Short', 'video');
   const url = `https://clips.example/${unique('fast')}`;

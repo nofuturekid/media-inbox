@@ -1,5 +1,6 @@
 <!-- One decision for several links of the inbox. -->
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import Dialog from '../components/Dialog.svelte';
   import TwoSteps from '../components/TwoSteps.svelte';
   import { api, type Kind, type SharedOffer, type Together } from '../lib/api';
@@ -27,9 +28,13 @@
   const wanted = (offer: SharedOffer) =>
     again ? offer.ids : offer.ids.filter((id) => !offer.known.includes(id));
 
+  const offer = $derived(offers.find((one) => one.kind === what?.kind));
+  /** With little height, the notes of step 2 would leave no room for the folders. */
+  const low = new MediaQuery('(max-height: 700px)');
+  const scrolls = $derived(low.current && offer !== undefined);
+
   /** What stays: in the first step what has no choice at all, then all that is not loaded. */
   const left = $derived.by(() => {
-    const offer = offers.find((one) => one.kind === what?.kind);
     if (!offer) return waiting.filter((entry) => together?.left.includes(entry.id)).length;
     const chosen = wanted(offer);
     return waiting.filter((entry) => !chosen.includes(entry.id)).length;
@@ -76,8 +81,27 @@
   }
 </script>
 
+{#snippet known(offer: SharedOffer)}
+  {#if offer.known.length}
+    <p class="sm" style="margin-top:14px;color:var(--warn)">
+      {T.knownMany(offer.known.length)}
+    </p>
+    <label class="chk"><input type="checkbox" bind:checked={again} />{T.againToo}</label>
+  {/if}
+{/snippet}
+
+{#snippet stays()}
+  {#if left}<p class="mut sm" style="margin:12px 0">
+      {(what ? T.leftOfType : T.leftInInbox)(left)}
+    </p>{/if}
+{/snippet}
+
 {#snippet about()}
   <p class="mut" style="margin-bottom:12px">{T.itemCount(waiting.length)}</p>
+  {#if scrolls && offer}
+    {@render known(offer)}
+    {@render stays()}
+  {/if}
 {/snippet}
 
 <Dialog title={question(what, true)} {error} onclose={() => (overlay.many = null)}>
@@ -94,22 +118,12 @@
       {busy}
       bind:what
       bind:always
+      more={scrolls ? undefined : known}
       onload={load}
-    >
-      {#snippet more(offer)}
-        {#if offer.known.length}
-          <p class="sm" style="margin-top:14px;color:var(--warn)">
-            {T.knownMany(offer.known.length)}
-          </p>
-          <label class="chk"><input type="checkbox" bind:checked={again} />{T.againToo}</label>
-        {/if}
-      {/snippet}
-    </TwoSteps>
+    />
   {:else}
     {@render about()}
     <p class="mut" role="status" style="margin-top:14px">{T.loading}</p>
   {/if}
-  {#if left}<p class="mut sm" style="margin:12px 0">
-      {(what ? T.leftOfType : T.leftInInbox)(left)}
-    </p>{/if}
+  {#if !scrolls}{@render stays()}{/if}
 </Dialog>
