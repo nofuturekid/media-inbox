@@ -63,6 +63,8 @@ no longer includes any sites, because it reads every link by the same general me
 
 ### Fixed
 
+- Videos that do not fit into MP4 as they are, such as old Theora or VP8 files, are converted. Before,
+  such a download failed at the very end. Only what does not fit is converted, the rest stays as it is.
 - Audio can be loaded as FLAC. Every such download failed with the message `'bitrate'`.
 - The note on what stays in the inbox when several links are decided on together also counts links
   that do not have the chosen type.

@@ -98,8 +98,13 @@ class VideoLoader:
                 raise
         with task.conversion():
             convert_to_mp4(task, source)
-        # yt-dlp finds the finished file and only adds what it knows about the video.
-        return self._download(task)
+        # yt-dlp finds the finished file and only adds what it knows about the video. It asks the
+        # site again for that, and by now the link may have expired.
+        try:
+            return self._download(task)
+        except ValueError as problem:
+            task.log(f"The title and other details are not written into the file: {problem}")
+            return [source.with_suffix(".mp4")]
 
     def _download(self, task: Task) -> list[Path]:
         process = self.ytdlp.start(build_args(task), task.work)

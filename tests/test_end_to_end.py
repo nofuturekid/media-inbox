@@ -32,6 +32,7 @@ class Media(ThreadingHTTPServer):
     daemon_threads = True
     video = b""
     slow = False
+    gone = False
     ranges: list[int]
     files: dict[str, bytes]
 
@@ -43,6 +44,9 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self) -> None:
+        if self.server.gone:
+            self.send_error(403)
+            return
         image = self.path.endswith(".png")
         body = PNG if image else self.server.files.get(self.path, self.server.video)
         found = re.match(r"bytes=(\d+)-", self.headers.get("Range", ""))
@@ -342,6 +346,23 @@ def test_video_that_does_not_fit_into_mp4(app: App, media: Media, tmp_path: Path
     found, tags = streams(app.root / "downloads" / name)
     assert found == ["h264", "vorbis"]
     assert tags["title"] == "old"
+    assert os.listdir(app.root / "downloads/.media-inbox") == []
+
+
+def test_a_link_that_expires_during_the_conversion(app: App, media: Media, tmp_path: Path) -> None:
+    """The video is complete by then, so only its details may be missing in the file."""
+    original = tmp_path / "old.ogv"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1280x720:d=20", "-c:v", "libtheora", str(original))
+    media.files["/old.ogv"] = original.read_bytes()
+    url = f"http://127.0.0.1:{media.server_port}/old.ogv"
+    app.call("POST", "/api/jobs", {"url": url, "kind": "video", "options": {"container": "mp4"}})
+    wait_for(lambda: (job := app.job()) and job["step_progress"], 40)
+    media.gone = True
+    job = wait_for(lambda: app.job("history"), 60)
+    assert job["status"] == "done", job
+    [name] = job["files"]
+    assert name.endswith(".mp4")
+    assert streams(app.root / "downloads" / name)[0] == ["h264"]
     assert os.listdir(app.root / "downloads/.media-inbox") == []
 
 
