@@ -107,6 +107,8 @@ export const de: Messages = {
   chooseSomething: 'Wähle mindestens einen Eintrag.',
   leftInInbox: (n) =>
     `${plural(n, 'Eintrag bleibt', 'Einträge bleiben')} in der Inbox: Übersichten, nicht lesbare Links und solche, die noch gelesen werden.`,
+  leftOfType: (n) =>
+    `${plural(n, 'Eintrag bleibt', 'Einträge bleiben')} in der Inbox: Links ohne diesen Typ, schon geladene, Übersichten, nicht lesbare Links und solche, die noch gelesen werden.`,
   toInbox: 'Später entscheiden',
   discarded: 'Der Link wurde verworfen.',
   shareDone: 'Du kannst dieses Fenster schließen.',

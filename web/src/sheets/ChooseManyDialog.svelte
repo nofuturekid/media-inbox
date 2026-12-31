@@ -22,11 +22,18 @@
   let error = $state('');
 
   const waiting = $derived(app.inbox.filter((entry) => ids.includes(entry.id)));
-  const left = $derived(waiting.filter((entry) => together?.left.includes(entry.id)).length);
   /** "Always" and "last used" name a site, so they need a single one. */
   const site = $derived(together?.hosts.length === 1 && waiting[0] ? siteName(waiting[0]) : '');
   const wanted = (offer: SharedOffer) =>
     again ? offer.ids : offer.ids.filter((id) => !offer.known.includes(id));
+
+  /** What stays: in the first step what has no choice at all, then all that is not loaded. */
+  const left = $derived.by(() => {
+    const offer = offers.find((one) => one.kind === what?.kind);
+    if (!offer) return waiting.filter((entry) => together?.left.includes(entry.id)).length;
+    const chosen = wanted(offer);
+    return waiting.filter((entry) => !chosen.includes(entry.id)).length;
+  });
 
   let request = 0;
 
@@ -97,5 +104,7 @@
   {:else}
     <p class="mut" role="status" style="margin-top:14px">{T.loading}</p>
   {/if}
-  {#if left}<p class="mut sm" style="margin:12px 0">{T.leftInInbox(left)}</p>{/if}
+  {#if left}<p class="mut sm" style="margin:12px 0">
+      {(what ? T.leftOfType : T.leftInInbox)(left)}
+    </p>{/if}
 </Dialog>

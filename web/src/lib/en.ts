@@ -106,6 +106,8 @@ export const en = {
   chooseSomething: 'Choose at least one item.',
   leftInInbox: (n: number) =>
     `${plural(n, 'item stays', 'items stay')} in the inbox: collections, links that cannot be read, and links that are still being read.`,
+  leftOfType: (n: number) =>
+    `${plural(n, 'item stays', 'items stay')} in the inbox: links without this type, links loaded before, collections, and links that cannot be read or are still being read.`,
   toInbox: 'Decide later',
   discarded: 'The link was discarded.',
   shareDone: 'You can close this window.',

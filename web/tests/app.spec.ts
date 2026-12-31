@@ -320,6 +320,31 @@ test('links are found in whatever is pasted', () => {
   expect(findLinks('http://[').broken).toEqual(['http://[']);
 });
 
+test('nothing that looks like an address is lost without a word', () => {
+  // The field is emptied afterwards, so what is neither taken over nor named would be gone.
+  const mixed =
+    'https://clips.example/a clips.example/b (www.clips.example/c), clips.example:81/d.';
+  expect(findLinks(mixed)).toEqual({
+    links: [
+      'https://clips.example/a',
+      'https://clips.example/b',
+      'https://www.clips.example/c',
+      'https://clips.example:81/d',
+    ],
+    broken: [],
+  });
+  // Another scheme cannot be loaded, and "https://ftp://" even less.
+  const other =
+    'ftp://clips.example/f\nhttps://clips.example/a ftp://clips.example/g\nann@clips.example';
+  expect(findLinks(other)).toEqual({
+    links: ['https://clips.example/a'],
+    broken: ['ftp://clips.example/f', 'ftp://clips.example/g', 'ann@clips.example'],
+  });
+  // Ordinary words stay text, and a server in the own network has no dot in its name.
+  const text = 'Rated 3.5/10, e.g. and/or, by ann@clips.example/x: http://server:8080/a';
+  expect(findLinks(text)).toEqual({ links: ['http://server:8080/a'], broken: [] });
+});
+
 test('several links are pasted at once and decided on together', async ({ page }) => {
   const [first, second, waiting] = [unique('fast'), unique('fast'), unique('fast')];
   const known = unique('fast');
@@ -358,8 +383,10 @@ https://clips.example/${first} https://clips.example/${known}`,
   const again = dialog.getByLabel(say(page, 'Load them again', 'Nochmal laden'));
   await expect(again).not.toBeChecked();
   await expect(loadButton(page, 'video')).toContainText(say(page, '2 items', '2 Einträge'));
+  await expect(dialog).toContainText(say(page, '2 items stay', '2 Einträge bleiben'));
   await again.check();
   await expect(loadButton(page, 'video')).toContainText(say(page, '3 items', '3 Einträge'));
+  await expect(dialog).toContainText(say(page, '1 item stays', '1 Eintrag bleibt'));
   await again.uncheck();
   await loadButton(page, 'video').click();
   await expect(dialog).toBeHidden();
@@ -399,6 +426,11 @@ test('several links in the inbox are decided on together', async ({ page }) => {
   await expect(dialog.getByRole('button', { name: /^Video/ })).toContainText('2');
   await expect(dialog.getByRole('button', { name: /^Audio/ })).toContainText('3');
 
+  // Once a type is chosen, the link without it is one of those that stay.
+  await pick(page, 'video');
+  await expect(dialog).toContainText(say(page, '2 items stay', '2 Einträge bleiben'));
+  await dialog.getByRole('button', { name: say(page, ', change', ', ändern') }).click();
+  await expect(dialog).toContainText(say(page, '1 item stays', '1 Eintrag bleibt'));
   await pick(page, 'audio', 'MP3 (128 kbit)');
   await dialog.getByRole('button', { name: say(page, 'New folder', 'Neuer Ordner') }).click();
   await dialog.getByLabel('Name').fill(folder);
