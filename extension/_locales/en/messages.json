@@ -134,8 +134,14 @@
   "lastUsed": {
     "message": "last used for $1"
   },
-  "notOffered": {
-    "message": "Not available here"
+  "notOffered_video": {
+    "message": "There is no video."
+  },
+  "notOffered_audio": {
+    "message": "There is no audio."
+  },
+  "notOffered_images": {
+    "message": "There are no images."
   },
   "oldServer": {
     "message": "This server is older than version 3.0. Choose on its page."

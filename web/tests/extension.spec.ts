@@ -471,6 +471,14 @@ test.describe('with the two steps of version 3.0', () => {
     expect(await popup.all('.dir')).toEqual(['Music']);
     await popup.press('Audio MP3 (192 kbit), change');
     await popup.big('Video');
+    // A folder chosen for one type must not be sent with the other one.
+    await popup.press('Television');
+    await popup.press('Video 720p, change');
+    await popup.big('Audio');
+    await popup.see(/Goes to\s+music\//);
+    await popup.press('Audio MP3 (192 kbit), change');
+    await popup.big('Video');
+    await popup.see(/Goes to\s+videos\/TV\/Concerts\//);
     await popup.press('Load video\n720p');
     await popup.see('Downloading');
     // `always: null` leaves alone what the server remembers about this site.
@@ -544,7 +552,7 @@ test.describe('with the two steps of version 3.0', () => {
     await popup.see('Where should it go?');
     answer(details({ kinds: ['audio'], offers: [audio] }));
     // Back to the first step, and the other button does not jump under the pointer.
-    await popup.see(/What do you want to load\?[^]*Not available here/);
+    await popup.see(/What do you want to load\?[^]*There is no video/);
     const disabled = `[...document.querySelectorAll('.what section')]
       .map((section) => [section.ariaLabel, section.querySelector('button').disabled])`;
     expect(await popup.run(disabled)).toEqual([

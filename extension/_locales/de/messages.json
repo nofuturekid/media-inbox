@@ -126,7 +126,7 @@
     "message": "Neuer Ordner"
   },
   "goesTo": {
-    "message": "Kommt nach"
+    "message": "Landet in"
   },
   "fits": {
     "message": "passt zu diesem Link"
@@ -134,8 +134,14 @@
   "lastUsed": {
     "message": "zuletzt für $1"
   },
-  "notOffered": {
-    "message": "Gibt es hier nicht"
+  "notOffered_video": {
+    "message": "Es gibt kein Video."
+  },
+  "notOffered_audio": {
+    "message": "Es gibt kein Audio."
+  },
+  "notOffered_images": {
+    "message": "Es gibt keine Bilder."
   },
   "oldServer": {
     "message": "Dieser Server ist älter als Version 3.0. Wähle auf seiner Seite aus."

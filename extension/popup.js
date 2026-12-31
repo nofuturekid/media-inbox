@@ -349,6 +349,9 @@ async function send(tab, link) {
             disabled: gone,
             onclick: () => {
               pick = { kind, preset: id, name };
+              // A folder chosen before for another type cannot be used for this one.
+              if (details.folders.find((entry) => entry.id === folder)?.kind !== kind)
+                folder = null;
               draw();
               const chosen = main.querySelector('[aria-pressed="true"]');
               chosen?.scrollIntoView({ block: 'nearest' });
@@ -363,7 +366,7 @@ async function send(tab, link) {
         { ariaLabel: T(kind) },
         choose(big, { className: 'first' }, icon(kind), T(kind), h('small', {}, big.name)),
         ...presets.filter((entry) => entry !== big).map((entry) => choose(entry, {}, entry.name)),
-        gone && h('small', { className: 'muted' }, T('notOffered')),
+        gone && h('small', { className: 'muted' }, T(`notOffered_${kind}`)),
       );
     };
     return [h('div', { className: 'what' }, ...columns.map(column)), later()];
