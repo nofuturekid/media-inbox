@@ -24,15 +24,6 @@ ONLY_FOR: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
 }
 
 
-def merge_options(kind: str, preset: dict[str, str], chosen: dict[str, str]) -> dict[str, str]:
-    """Combine a preset with single choices. A bitrate belongs to the format it was made for."""
-    result = {**preset, **chosen}
-    for name, (other, _) in ONLY_FOR.get(kind, {}).items():
-        if other in chosen and name not in chosen:
-            result.pop(name, None)
-    return result
-
-
 def check_options(kind: str, options: dict[str, Any]) -> dict[str, str]:
     """Validate options and fill in the defaults, which are the first values."""
     allowed = OPTIONS[kind]

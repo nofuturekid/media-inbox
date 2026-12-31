@@ -437,6 +437,19 @@ def test_single_items_are_not_read_before_asking(client: TestClient) -> None:
     assert finished(client, started["job"]["id"])["title"] == "Title"
 
 
+def test_ytdlp_tells_what_needs_no_reading_without_a_package(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise everybody waits for seconds before every ordinary link."""
+    tool = client.app.state.services.ytdlp  # type: ignore[attr-defined]
+    monkeypatch.setattr(tool, "_ask_judge", lambda url: url.endswith("/video"))
+    # Reading fails, so an answer proves that nobody tried.
+    monkeypatch.setattr(tool, "_read", lambda *_, **__: json.loads(""))
+    answer = share(client, f"{URL}video")
+    assert answer["reading"] and answer["kinds"] == ["video", "audio"]
+    assert client.post("/api/share", json={"url": f"{URL}channel"}).status_code == 502
+
+
 def test_links_without_a_package_go_by_their_host(client: TestClient) -> None:
     load(client, url="https://www.blog.example/1", kind="audio", always=True)
     assert [entry["host"] for entry in client.get("/api/always").json()] == ["blog.example"]

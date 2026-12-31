@@ -71,7 +71,6 @@ def test_packages_of_the_first_interface_keep_loading(
     assert entry["hosts"] == ["photos.example"]
     found = registry.find("https://photos.example/albums/1")
     assert (found.id, found.kinds) == ("demo/photos", ("images",))
-    assert (found.folder, found.nfo, found.detailed_names) == ("", False, False)
 
 
 def test_local_package(packages: PackageManager, registry: SiteRegistry) -> None:

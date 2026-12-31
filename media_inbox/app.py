@@ -58,7 +58,7 @@ class Services:
         self.oidc = Oidc(self.db)
         self.events = EventHub()
         self.ytdlp = YtDlp(self.db, config.config_dir)
-        self.registry = SiteRegistry()
+        self.registry = SiteRegistry(self.ytdlp.is_single)
         self.packages = PackageManager(self.db, self.registry, config.config_dir)
         self.context = Context(config.allow_private_urls, self.ytdlp.read)
         self.library = Library(self.db)
