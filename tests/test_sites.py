@@ -103,6 +103,15 @@ def test_hostile_page_does_not_keep_the_server_busy(part: str, pages: Pages) -> 
     assert time.monotonic() - started < 2
 
 
+@pytest.mark.parametrize("part", ["a" * 4900, "a " * 2450, "a" + " " * 4900, "a=" * 2450])
+def test_long_tags_do_not_keep_the_server_busy(part: str, pages: Pages) -> None:
+    """A search for a pattern stops every other request, so the time limit cannot help."""
+    pages[URL] = f"<meta {part}>" * 500 + '<meta property="og:title" content="End">'
+    started = time.monotonic()
+    sites._read_page(Context(False, lambda _: {}), URL)
+    assert time.monotonic() - started < 2
+
+
 @pytest.mark.parametrize("private", [False, True])
 @pytest.mark.parametrize("way", ["redirect", "oembed"])
 def test_page_cannot_send_the_app_into_the_local_network(

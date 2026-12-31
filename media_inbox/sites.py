@@ -30,7 +30,8 @@ PREVIEW_SECONDS = 5
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,49}")
 _TAG_START = re.compile(r"<(?:meta|link)\s", re.IGNORECASE)
 _TAG = re.compile(r"""<\w+\s(?:[^>"']|"[^"]*"|'[^']*')*+>""")
-_ATTRIBUTE = re.compile(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
+# It starts only where a name does and never goes back, or a long name would take quadratic time.
+_ATTRIBUTE = re.compile(r"""(?<![\w:-])([\w:-]++)\s*+=\s*+(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
 
 
 @dataclass
