@@ -1054,12 +1054,11 @@ def offer_together(app: Services, current: Session, ids: list[int]) -> dict[str,
         )
         same_preset = all(preset.id == presets[0].id for preset in presets)
         same_folder = all(folder.id == folders[0].id for folder in folders)
-        offer = selection.offer(
-            kind,
-            presets[0] if same_preset else selection.big_preset("", kind),
-            folders[0] if same_folder else selection.main_folder(kind),
-            reasons[0] if same_folder and len(set(reasons)) == 1 else "",
-        )
+        folder, reason = selection.usual_folder(kind)
+        if same_folder:
+            folder, reason = folders[0], reasons[0] if len(set(reasons)) == 1 else ""
+        preset = presets[0] if same_preset else selection.big_preset("", kind)
+        offer = selection.offer(kind, preset, folder, reason)
         numbers = [entry["id"] for entry in links]
         known = [entry["id"] for entry in links if kind in entry["known"]]
         offers.append({**offer, "ids": numbers, "known": known})

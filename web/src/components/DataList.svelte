@@ -41,6 +41,8 @@
     menu,
     bulk = [],
     wide = false,
+    slim = false,
+    opened = $bindable({}),
     openAll = false,
     ordering = false,
     fixed = false,
@@ -60,6 +62,9 @@
     bulk?: BulkAction<T>[];
     /** Cards show the primary action over the full width. */
     wide?: boolean;
+    /** One row each on narrow screens too, and groups look like all others. */
+    slim?: boolean;
+    opened?: Record<string, boolean>;
     openAll?: boolean;
     ordering?: boolean;
     /** The rows have an order of their own, so they cannot be sorted. */
@@ -70,11 +75,10 @@
   } = $props();
 
   let sort = $state<{ key: string; down: boolean } | null>(null);
-  let opened = $state<Record<string, boolean>>({});
   let chosen = $state<Record<string, boolean>>({});
 
   const childrenOf = (row: T) => (row.children ?? []) as T[];
-  const isOpen = (row: T) => openAll || opened[row.id];
+  const isOpen = (row: T) => openAll || !!opened[row.id];
 
   const sorted = $derived.by(() => {
     const value = columns.find((column) => column.key === sort?.key)?.value;
@@ -212,7 +216,7 @@
       </button>
     </div>
   {/if}
-  <table>
+  <table class={{ slim, folds: rows.some((row) => row.children) }}>
     <thead>
       <tr>
         {#if ordering}

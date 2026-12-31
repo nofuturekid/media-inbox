@@ -76,6 +76,7 @@ export const de: Messages = {
   inside: 'Liegt in',
   newMainFolder: 'Keinem, ein neuer Hauptordner',
   mainFolder: 'Keinem, ein Hauptordner',
+  searchFolders: 'Ordner suchen',
   goesTo: 'Landet in',
   fitsLink: 'passt zu diesem Link',
   fitsLinks: 'passt zu diesen Links',
@@ -228,6 +229,7 @@ export const de: Messages = {
   nowMine: 'Ist jetzt einer Deiner Ordner.',
   folderCopied: 'In Deine Ordner kopiert.',
   created: 'Angelegt.',
+  foldersInside: (count) => `${count} Ordner darin`,
   deleteFolder: 'Ordner löschen',
   deleteFolderText: (name, inside) =>
     `„${name}“${inside ? ` und ${plural(inside, 'Ordner', 'Ordner')} darin` : ''} aus der App entfernen? Geladene Dateien bleiben auf der Festplatte.`,

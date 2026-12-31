@@ -4,6 +4,7 @@
   import { api, type Job } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { T } from '../lib/i18n.svelte';
+  import type { What } from '../lib/offers';
   import ShareFlow from '../sheets/ShareFlow.svelte';
 
   const query = new URLSearchParams(location.search);
@@ -27,6 +28,7 @@
   let job = $state<Job>();
   let ask = $state(false);
   let heading = $state(T.shareTitle);
+  let what = $state<What | null>(null);
   let closing = 0;
 
   function done(text: string, started?: Job) {
@@ -43,6 +45,7 @@
       await api('DELETE', `/jobs/${job!.id}`).catch(() => {});
     });
     ask = true;
+    what = null;
     message = '';
   }
 
@@ -75,11 +78,15 @@
     </div>
   {:else if url}
     <h1>{heading}</h1>
-    <ShareFlow {url} {title} {ask} bind:heading ondone={done} />
-    <button class="b w" style="margin-top:12px" onclick={keep}>
-      <Icon name="inbox" />{T.toInbox}
-    </button>
-    <button class="b w" style="margin-top:8px" onclick={cancel}><Icon name="x" />{T.cancel}</button>
+    <ShareFlow {url} {title} {ask} bind:heading bind:what ondone={done} />
+    {#if !what}
+      <button class="b w" style="margin-top:12px" onclick={keep}>
+        <Icon name="inbox" />{T.toInbox}
+      </button>
+      <button class="b w" style="margin-top:8px" onclick={cancel}>
+        <Icon name="x" />{T.cancel}
+      </button>
+    {/if}
   {:else}
     <h1>{T.noLink}</h1>
     <button class="b p" onclick={() => app.go('/')}>{T.inbox}</button>

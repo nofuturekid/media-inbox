@@ -1,6 +1,7 @@
 import { devices, expect, test, type Locator, type Page } from '@playwright/test';
 import type { Folder, Job, Preset } from '../src/lib/api';
 import { findLinks } from '../src/lib/links';
+import { createAll } from './many';
 
 /** Every test runs on a wide screen in English and on a phone in German. */
 const say = (page: Page, english: string, german: string) =>
@@ -226,6 +227,174 @@ test('a folder with a matching tag is suggested, but never replaces a choice', a
   await read;
   await expect(page.locator('.dirs .tag')).toBeVisible();
   await expect(chosenFolder(page)).toContainText(other);
+});
+
+test('a new site starts with the folder used last for the type', async ({ page }) => {
+  const sets = await addFolder(page, unique('Sets'), 'audio');
+  const url = `https://clips.example/${unique('fast')}`;
+  await api(page, 'POST', '/jobs', { url, kind: 'audio', folder: sets.id });
+  await paste(page, `https://tunes.example/${unique('fast')}`);
+  await pick(page, 'audio');
+  await expect(chosenFolder(page)).toContainText(sets.name);
+  await expect(chosenFolder(page)).toContainText(say(page, 'last used', 'zuletzt benutzt'));
+});
+
+/** Everything for videos, with the last download in the deepest and longest folder. */
+async function addMany(page: Page): Promise<Folder> {
+  await createAll((folder) => api(page, 'POST', '/folders', folder));
+  const all = await api<Folder[]>(page, 'GET', '/folders');
+  const deep = all.find(({ name }) => name.startsWith('Narrow gauge'))!;
+  const url = `https://clips.example/${unique('fast')}`;
+  await api(page, 'POST', '/jobs', { url, kind: 'video', folder: deep.id });
+  return deep;
+}
+
+test('with many folders, target and button of step 2 stay in sight', async ({ page }) => {
+  const phone = page.viewportSize()!.width < 700;
+  const deep = await addMany(page);
+  // Also on a small phone, and on the page that the share menu opens.
+  await page.setViewportSize(phone ? { width: 375, height: 667 } : { width: 1280, height: 800 });
+  const link = `https://clips.example/${unique('fast')}`;
+  for (const open of [() => paste(page, link), () => page.goto(`/share?url=${link}`)]) {
+    await open();
+    await pick(page, 'video');
+    const parts = [page.locator('.target'), loadButton(page, 'video'), page.locator('.foot .chk')];
+    const choices = page.locator('.choices');
+    for (const end of ['chosen', 'top', 'bottom']) {
+      if (end !== 'chosen') {
+        await choices.evaluate(
+          (element, top) => element.scrollTo(0, top ? 0 : element.scrollHeight),
+          end === 'top',
+        );
+      }
+      for (const part of parts) await expect(part, end).toBeInViewport({ ratio: 1 });
+      if (end === 'chosen') await expect(chosenFolder(page)).toBeInViewport({ ratio: 1 });
+    }
+    // There is one place to scroll, not one inside the other.
+    const scrolling = await page
+      .locator('.choices, .choices *, .db, .page')
+      .evaluateAll(
+        (all) =>
+          all.filter(
+            (one) =>
+              one.scrollHeight > one.clientHeight + 1 &&
+              ['auto', 'scroll'].includes(getComputedStyle(one).overflowY),
+          ).length,
+      );
+    expect(scrolling).toBe(1);
+  }
+  // The label takes nothing from the name.
+  const [name, label] = [chosenFolder(page).locator('span > span'), page.locator('.dirs .tag')];
+  await expect(name).toHaveText(deep.name);
+  const [above, below] = [await name.boundingBox(), await label.boundingBox()];
+  expect(below!.y).toBeGreaterThanOrEqual(above!.y + above!.height);
+});
+
+test('a label goes beside a short name, but below it on a phone', async ({ page }) => {
+  const { id: folder } = await addFolder(page, 'Short', 'video');
+  const url = `https://clips.example/${unique('fast')}`;
+  await api(page, 'POST', '/jobs', { url, kind: 'video', folder });
+  await paste(page, url);
+  await pick(page, 'video');
+  const name = (await chosenFolder(page).locator('span > span').boundingBox())!;
+  const label = (await page.locator('.dirs .tag').boundingBox())!;
+  if (page.viewportSize()!.width < 700) {
+    expect(label.y).toBeGreaterThanOrEqual(name.y + name.height);
+  } else expect(label.x).toBeGreaterThanOrEqual(name.x + name.width);
+  // Few folders need no search.
+  await expect(page.getByRole('searchbox')).toHaveCount(0);
+});
+
+test('folders are searched by name and path', async ({ page }) => {
+  await addMany(page);
+  await paste(page, `https://clips.example/${unique('fast')}`);
+  await pick(page, 'video');
+  const dialog = page.getByRole('dialog');
+  const field = dialog.getByRole('searchbox', { name: say(page, 'Search', 'suchen') });
+  const names = () => page.locator('.dirs button span > span').allTextContents();
+  const height = (await dialog.boundingBox())!.height;
+  await field.fill('BREAD');
+  // What a hit lies in stays, so that it is clear which one it is.
+  await expect.poll(names).toEqual(['Courses and tutorials', 'Cooking', 'Bread']);
+  for (const row of await page.locator('.dirs button').all()) {
+    await expect(row).toBeInViewport({ ratio: 1 });
+  }
+  expect((await dialog.boundingBox())!.height).toBe(height);
+  await field.fill('talks_and design');
+  await expect.poll(names).toEqual(['Talks and conferences', 'Design']);
+  await page.locator('.dirs').getByRole('button', { name: 'Design' }).click();
+  await expect(page.locator('.target')).toContainText('videos/Talks_and_conferences/Design/');
+  await field.fill('nowhere');
+  await expect(page.locator('.dirs')).toContainText(say(page, 'Nothing found', 'Nichts gefunden'));
+  await field.press('Escape');
+  await expect(field).toHaveValue('');
+  await expect(dialog).toBeVisible();
+  await expect.poll(async () => (await names()).length).toBeGreaterThan(40);
+});
+
+test('a dialog opened with the keyboard starts at the first choice', async ({ page }) => {
+  await page.goto('/');
+  // The answer takes a while; until then, Enter must not close anything.
+  let answer!: () => void;
+  const waiting = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/share', async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  const field = page.getByLabel(say(page, 'Paste a link', 'Link einfügen'));
+  await field.fill(`https://clips.example/${unique('fast')}`);
+  await field.press('Enter');
+  await expect(page.getByRole('dialog')).toBeFocused();
+  answer();
+  const video = page.getByRole('region', { name: 'Video', exact: true });
+  await expect(video.getByRole('button').first()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(chosenFolder(page)).toBeFocused();
+  await loadButton(page, 'video').press('Enter');
+  await expect(page.getByRole('dialog')).toBeHidden();
+
+  // The same where the folder of a finished download is changed.
+  const name = unique('fast');
+  await addVideo(page, name);
+  await expect.poll(async () => (await loaded(page, name)).length).toBe(1);
+  await page.goto('/history');
+  await choose(page, title(name), 'Change folder', 'Ordner ändern');
+  await expect(chosenFolder(page)).toBeFocused();
+});
+
+test('many folders are folded in the settings', async ({ page }) => {
+  await page.goto('/settings/folders');
+  await expect(page.locator('tbody tr')).toHaveCount(3);
+  await expect(page.locator('.fold')).toHaveCount(0);
+
+  await addMany(page);
+  await page.reload();
+  // The three that always exist and six more.
+  await expect(page.locator('tbody tr')).toHaveCount(9);
+  const travel = page.locator('.fold', { hasText: 'Travel' });
+  await expect(travel).toContainText(say(page, '5 folders inside', '5 Ordner darin'));
+  await expect(travel).toHaveAttribute('aria-expanded', 'false');
+  await travel.click();
+  await expect(page.locator('tbody tr')).toHaveCount(14);
+  await expect(page.locator('tr', { hasText: 'Night trains' })).toBeVisible();
+  await travel.click();
+  await expect(page.locator('tbody tr')).toHaveCount(9);
+
+  // What was just created is never hidden.
+  const name = unique('Ferries');
+  await choose(page, 'Travel', 'New folder inside', 'Neuer Ordner darin');
+  await page.getByRole('dialog').getByLabel('Name').fill(name);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('tr', { hasText: name })).toBeVisible();
+
+  // On a phone, name and buttons share one row.
+  const row = page.locator('tr', { hasText: name });
+  const edit = say(page, `Edit: ${name}`, `Bearbeiten: ${name}`);
+  const button = (await row.getByRole('button', { name: edit }).boundingBox())!;
+  const text = (await row.locator('.t').boundingBox())!;
+  expect(button.x).toBeGreaterThanOrEqual(text.x + text.width);
+  expect(Math.abs(button.y + button.height / 2 - text.y - text.height / 2)).toBeLessThan(12);
+  expect((await row.boundingBox())!.height).toBeLessThan(80);
 });
 
 test('a type that does not exist goes away without moving anything', async ({ page }) => {

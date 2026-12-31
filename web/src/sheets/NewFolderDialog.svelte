@@ -3,18 +3,20 @@
   import Dialog from '../components/Dialog.svelte';
   import Field from '../components/Field.svelte';
   import InsideSelect from '../components/InsideSelect.svelte';
-  import { api, type Kind, type NewFolder } from '../lib/api';
+  import { api, type Folder, type Kind, type NewFolder } from '../lib/api';
   import { app, kinds } from '../lib/app.svelte';
   import { fromServer, T } from '../lib/i18n.svelte';
 
   let {
     shared,
     inside = 0,
+    oncreated,
     onclose,
   }: {
     shared: boolean;
     /** The folder it shall lie in; 0 for a main folder. */
     inside?: number;
+    oncreated: (folder: Folder) => void;
     onclose: () => void;
   } = $props();
 
@@ -26,8 +28,9 @@
   async function create() {
     try {
       const body: NewFolder = parent ? { name, parent } : { name, parent: null, kind, shared };
-      await api('POST', '/folders', body);
+      const { id } = await api<Folder>('POST', '/folders', body);
       await app.loadFolders();
+      oncreated(app.folders.find((folder) => folder.id === id)!);
       app.say(T.created);
       onclose();
     } catch (problem) {

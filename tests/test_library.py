@@ -348,7 +348,9 @@ def test_folder_that_fits_or_was_used_last(client: TestClient) -> None:
     load(client, folder=trips)
     assert offer(share(client, link), "video") == (P1080, trips, "last")
     assert offer(share(client, link), "audio")[1:] == (MUSIC, "")
-    assert offer(share(client, "https://blog.example.clips.example/1"), "video")[1] == VIDEOS
+    # Another site has no folder of its own yet, so the last one for videos is the best guess.
+    other_site = "https://blog.example.clips.example/1"
+    assert offer(share(client, other_site), "video")[1:] == (trips, "recent")
     # The page has the tag "Nature".
     wild = folder(client, "Wild", parent=VIDEOS, tags=["nature"])
     assert offer(share(client, link), "video")[1:] == (wild, "tag")
@@ -359,6 +361,20 @@ def test_folder_that_fits_or_was_used_last(client: TestClient) -> None:
     client.delete(f"/api/folders/{wild}")
     client.delete(f"/api/folders/{trips}")
     assert offer(share(client, link), "video")[1:] == (VIDEOS, "")
+
+
+def test_folder_used_last_for_the_type(client: TestClient) -> None:
+    trips = folder(client, "Trips", kind="video")
+    load(client, folder=VIDEOS)
+    load(client, url="https://blog.example/1", folder=trips)
+    # What this site used before counts more, and other types are not affected.
+    assert offer(share(client, "https://clips.example/2"), "video")[1:] == (VIDEOS, "last")
+    new = share(client, "https://new.clips.example/1")
+    assert offer(new, "video")[1:] == (trips, "recent") and offer(new, "audio")[1:] == (MUSIC, "")
+    # A download that names no folder goes where it would be suggested.
+    assert load(client, url="https://new.clips.example/1")["folder_id"] == trips
+    client.delete(f"/api/folders/{trips}")
+    assert offer(share(client, "https://new.clips.example/2"), "video")[1:] == (VIDEOS, "")
 
 
 def test_everybody_has_own_choices(client: TestClient) -> None:

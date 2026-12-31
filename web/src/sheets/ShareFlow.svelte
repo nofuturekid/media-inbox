@@ -11,6 +11,7 @@
     type ShareAnswer,
   } from '../lib/api';
   import Icon from '../components/Icon.svelte';
+  import SearchField from '../components/SearchField.svelte';
   import Thumb from '../components/Thumb.svelte';
   import TwoSteps from '../components/TwoSteps.svelte';
   import { app } from '../lib/app.svelte';
@@ -30,6 +31,7 @@
     inbox,
     ask = false,
     heading = $bindable(T.shareTitle),
+    what = $bindable(null),
     ondone,
   }: {
     url: string;
@@ -39,6 +41,8 @@
     ask?: boolean;
     /** The question that is open; the dialog or page around it shows it. */
     heading?: string;
+    /** The answer to step 1. */
+    what?: What | null;
     /** Called when the link is taken care of, with a message and a way to change it. */
     ondone: (text: string, job?: Job) => void;
   } = $props();
@@ -51,7 +55,6 @@
   let offers = $state.raw<Offer[]>([]);
   /** Types that were offered before the link was read, but do not exist. */
   let gone = $state.raw<Kind[]>([]);
-  let what = $state<What | null>(null);
   let always = $state(false);
 
   let chosen = $state<Record<string, boolean>>({});
@@ -211,21 +214,9 @@
     </p>
   {/if}
   {#if entries.length >= SEARCHABLE}
-    <input
-      class="in"
-      style="margin-top:10px"
-      type="search"
-      placeholder={T.filterEntries}
-      aria-label={T.filterEntries}
-      bind:value={search}
-      onkeydown={(event) => {
-        // The first press only clears the field; it must not close the dialog.
-        if (event.key !== 'Escape' || !search) return;
-        event.preventDefault();
-        event.stopPropagation();
-        search = '';
-      }}
-    />
+    <div style="margin-top:10px">
+      <SearchField label={T.filterEntries} bind:value={search} />
+    </div>
     {#if search.trim() && page < details.pages}
       <p class="mut sm">
         {details.open_end ? T.onlyLoadedOpen : T.onlyLoaded(page, details.pages)}
@@ -272,28 +263,12 @@
   {/if}
 {/snippet}
 
-{#if error}
-  <p class="form-error" role="alert">{error}</p>
-{/if}
-{#if !details}
-  {#if error}
-    <button class="b" onclick={() => read(address)}><Icon name="retry" />{T.retry}</button>
-  {:else}
-    <div class="pv" role="status" aria-label={T.reading}>
-      <span class="th sk" style="height:80px;margin:0"></span>
-      <div style="flex:1">
-        <!-- Phones and the extension send the title along. -->
-        {#if title}<b>{title}</b>{:else}<div class="sk" style="width:60%"></div>{/if}
-        <span class="mut sm">{T.reading}</span>
-      </div>
-    </div>
-  {/if}
-{:else}
-  {#if entries.length}
+{#snippet about()}
+  {#if details && entries.length}
     <b>{details.title}</b>
     {#if what}<p class="mut sm" style="margin-bottom:12px">{T.itemCount(selected.length)}</p>
     {:else}{@render list(details)}{/if}
-  {:else}
+  {:else if details}
     <div class="pv">
       <Thumb src={details.thumbnail} icon={what?.kind ?? details.kinds[0] ?? 'video'} />
       <div style="flex:1">
@@ -311,22 +286,38 @@
       </div>
     </div>
   {/if}
+{/snippet}
 
-  {#if entries.length && !selected.length}
-    <p class="mut" style="margin-top:14px">{T.chooseSomething}</p>
+{#if error}
+  <p class="form-error" role="alert">{error}</p>
+{/if}
+{#if !details}
+  {#if error}
+    <button class="b" onclick={() => read(address)}><Icon name="retry" />{T.retry}</button>
   {:else}
-    <TwoSteps
-      {offers}
-      {gone}
-      folders={details.folders}
-      site={details.name}
-      several={selected.length > 1}
-      count={entries.length ? () => selected.length : undefined}
-      canRemember={!entries.length}
-      {busy}
-      bind:what
-      bind:always
-      onload={load}
-    />
+    <div class="pv" role="status" aria-label={T.reading}>
+      <span class="th sk" style="height:80px;margin:0"></span>
+      <div style="flex:1">
+        <!-- Phones and the extension send the title along. -->
+        {#if title}<b>{title}</b>{:else}<div class="sk" style="width:60%"></div>{/if}
+        <span class="mut sm">{T.reading}</span>
+      </div>
+    </div>
   {/if}
+{:else}
+  <TwoSteps
+    {about}
+    nothing={entries.length && !selected.length ? T.chooseSomething : ''}
+    {offers}
+    {gone}
+    folders={details.folders}
+    site={details.name}
+    several={selected.length > 1}
+    count={entries.length ? () => selected.length : undefined}
+    canRemember={!entries.length}
+    {busy}
+    bind:what
+    bind:always
+    onload={load}
+  />
 {/if}

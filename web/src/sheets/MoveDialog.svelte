@@ -1,6 +1,7 @@
 <script lang="ts">
   import Dialog from '../components/Dialog.svelte';
   import FolderPicker from '../components/FolderPicker.svelte';
+  import GoesTo from '../components/GoesTo.svelte';
   import { api, type Job } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { fromServer, T } from '../lib/i18n.svelte';
@@ -16,6 +17,7 @@
     jobs.every((job) => job.folder_id === jobs[0]?.folder_id) ? (jobs[0]?.folder_id ?? null) : null,
   );
   const folder = $derived(chosen ?? current);
+  const target = $derived(app.folders.find((one) => one.id === folder));
   const oneType = $derived(jobs.every((job) => job.kind === jobs[0]?.kind));
 
   async function save() {
@@ -46,6 +48,7 @@
     <p>{T.moveOneType}</p>
   {/if}
   {#snippet footer()}
+    {#if target && !adding && oneType}<GoesTo folder={target} />{/if}
     <button class="b" onclick={onclose}>{T.cancel}</button>
     <button class="b p" disabled={!oneType || folder === null || adding || busy} onclick={save}>
       {T.change}

@@ -144,6 +144,12 @@ class Selection:
         row = self.choices.get((host, kind))
         return self.folder(row["folder_id"]) if row else None
 
+    def usual_folder(self, kind: str) -> tuple[Folder, str]:
+        """Return the folder used last for a type, else the shared main one, and the reason."""
+        if last := self.last_folder("", kind):
+            return last, "recent"
+        return self.main_folder(kind), ""
+
     def suggest(self, host: str, kind: str, tags: Collection[str]) -> tuple[Preset, Folder, str]:
         """Return what is preselected, and why this folder."""
         preset = self.big_preset(host, kind)
@@ -153,7 +159,7 @@ class Selection:
             return preset, fitting[0], "tag"
         if last := self.last_folder(host, kind):
             return preset, last, "last"
-        return preset, self.main_folder(kind), ""
+        return preset, *self.usual_folder(kind)
 
     def offer(self, kind: str, preset: Preset, folder: Folder, reason: str) -> dict[str, Any]:
         """Describe one type with its buttons and what is preselected."""
@@ -458,7 +464,7 @@ class Library:
             preset = chosen
         if folder_id is not None and (folder := selection.folder(folder_id)) is None:
             raise LookupError(NO_FOLDER)
-        folder = folder or selection.main_folder(kind)
+        folder = folder or selection.usual_folder(kind)[0]
         if preset.kind != kind:
             raise ValueError("This preset is made for another type.")
         if folder.kind != kind:
@@ -474,7 +480,7 @@ class Library:
         host, kind = plan.host, plan.preset.kind
         with self.db.transaction():
             current = self.selection(user).always(host)
-            self._store_choice(user, "", kind, plan.preset.id, None, False)
+            self._store_choice(user, "", kind, plan.preset.id, plan.folder.id, False)
             if always is not None:
                 self.db.run(
                     "UPDATE choices SET always = 0 WHERE user_id = ? AND host = ?", user.id, host
@@ -484,7 +490,7 @@ class Library:
             self._store_choice(user, host, kind, plan.preset.id, plan.folder.id, bool(always))
 
     def _store_choice(
-        self, user: User, host: str, kind: str, preset_id: int, folder_id: int | None, always: bool
+        self, user: User, host: str, kind: str, preset_id: int, folder_id: int, always: bool
     ) -> None:
         self.db.run(
             # Preset and folder may have been deleted a moment ago.

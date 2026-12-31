@@ -28,7 +28,11 @@ no longer includes any sites, because it reads every link by the same general me
 - Folders, nested as in a file manager. A main folder decides type, `.nfo` files and detailed file
   names for everything inside. "My folders" are offered only to you, "Shared folders" to all users.
 - Loading asks in two steps: what, then where. Step one shows every preset as a button, step two the
-  folders with a suggestion and its reason, the full path, and a way to create a new folder.
+  folders with a suggestion and its reason, the full path, and a way to create a new folder. The
+  suggestion is a folder with a matching tag, else the one used last for the site, else the one used
+  last for the type. Target and button stay in sight, however many folders there are.
+- With 12 or more folders, they can be searched while loading, and main folders are folded in the
+  settings. On a phone, each folder there is one row.
 - Several links can be pasted at once under "Paste a link" and decided on together. Text around the
   links is ignored. What is named as not being a link is an address of another kind, such as
   `ftp://…`, and a line of a single word that is no link, such as a mail address.

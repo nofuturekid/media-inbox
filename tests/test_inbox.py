@@ -92,10 +92,11 @@ def test_what_several_links_have_in_common(client: TestClient) -> None:
 def test_links_that_do_not_agree_get_the_general_suggestion(client: TestClient) -> None:
     trips = folder(client, "Trips", kind="video")
     load(client, url="https://clips.example/1", preset=P720, folder=trips)
-    load(client, url="https://two.clips.example/1", preset=P1080)
+    load(client, url="https://two.clips.example/1", preset=P1080, folder=VIDEOS)
     ids = paste(client, "https://clips.example/2", "https://two.clips.example/2")["ids"]
     video, audio = together(client, ids)["offers"]
-    assert (video["preset"], video["folder"], video["reason"]) == (P1080, VIDEOS, "")
+    # The sites disagree, so what was used last for videos decides.
+    assert (video["preset"], video["folder"], video["reason"]) == (P1080, VIDEOS, "recent")
     assert (audio["folder"], audio["reason"]) == (MUSIC, "")
     # The tags of a page are kept with its link.
     wild = folder(client, "Wild", kind="video", tags=["nature"])

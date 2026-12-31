@@ -8,7 +8,7 @@
   import PageHead from '../../components/PageHead.svelte';
   import { api, type Folder } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
-  import { DEEPEST, inside } from '../../lib/folders';
+  import { DEEPEST, inside, MANY } from '../../lib/folders';
   import { T } from '../../lib/i18n.svelte';
   import type { MenuItem } from '../../lib/overlay.svelte';
   import FolderDialog from '../../sheets/FolderDialog.svelte';
@@ -21,10 +21,36 @@
   let creating = $state<{ inside?: number; shared: boolean } | null>(null);
   let deleting = $state<Folder | null>(null);
 
-  const rows = $derived(app.folders.map((folder) => ({ id: String(folder.id), folder })));
-  type Row = (typeof rows)[number];
-  const listed = $derived(rows.filter(({ folder }) => app.single || folder.shared === shared));
-  const others = $derived(rows.filter(({ folder }) => folder.shared));
+  /** The main folders that are open. */
+  let opened = $state<Record<string, boolean>>({});
+
+  interface Row {
+    id: string;
+    folder: Folder;
+    children?: Row[];
+  }
+
+  /** Few folders are a plain list; of many, only the main ones are shown at first. */
+  function list(folders: Folder[]): Row[] {
+    const row = (folder: Folder): Row => ({ id: String(folder.id), folder });
+    if (folders.length < MANY) return folders.map(row);
+    return folders
+      .filter((folder) => folder.parent === null)
+      .map((folder) => {
+        const children = inside(folder).map(row);
+        return children.length ? { ...row(folder), children } : row(folder);
+      });
+  }
+  const listed = $derived(
+    list(app.folders.filter((folder) => app.single || folder.shared === shared)),
+  );
+  const others = $derived(list(app.folders.filter((folder) => folder.shared)));
+
+  /** Opens the main folder something new lies in, so that it can be seen. */
+  function show(folder: Folder) {
+    const main = app.folders.find((one) => one.parent === null && inside(one).includes(folder));
+    if (main) opened[main.id] = true;
+  }
 
   const change = (method: string, path: string, success: string, body?: unknown) =>
     app.try(async () => {
@@ -70,9 +96,10 @@
         ]
       : [];
 
-  const note = (folder: Folder) =>
+  const note = ({ folder, children }: Row) =>
     [
       folder.parent === null && T[folder.kind],
+      children && T.foldersInside(children.length),
       folder.tags.length && T.suggestedFor(folder.tags.join(', ')),
       folder.parent === null && folder.nfo && T.nfoFiles,
     ]
@@ -85,19 +112,22 @@
     <Icon name="plus" />{shared ? T.newSharedFolder : T.newFolder}
   </button>
 {/snippet}
-{#snippet main({ folder }: Row)}
+{#snippet main(row: Row)}
+  {const folder = $derived(row.folder)}
   <span class={`in${folder.depth}`}>
     <Item
       title={folder.name}
       icon={folder.parent === null ? folder.kind : 'folder'}
-      note={note(folder)}
+      note={note(row)}
     />
   </span>
 {/snippet}
-{#snippet cell({ folder }: Row)}<span class="sm mut path">{folder.full_path}</span>{/snippet}
+{#snippet cell({ folder }: Row)}<span class={['sm mut path', { deep: folder.parent !== null }]}>
+    {folder.full_path}
+  </span>{/snippet}
 {#snippet edit({ folder }: Row)}
-  <button class="b" aria-label="{T.edit}: {folder.name}" onclick={() => (editing = folder)}>
-    {T.edit}
+  <button class="b cmp" aria-label="{T.edit}: {folder.name}" onclick={() => (editing = folder)}>
+    <span class="sign"><Icon name="edit" /></span><span class="lb">{T.edit}</span>
   </button>
 {/snippet}
 
@@ -111,7 +141,8 @@
 <DataList
   rows={listed}
   fixed
-  wide
+  slim
+  bind:opened
   label={T.folder}
   name={(row) => row.folder.name}
   columns={[{ key: 'path', label: T.onDisk }]}
@@ -134,7 +165,8 @@
     <DataList
       rows={others}
       fixed
-      wide
+      slim
+      bind:opened
       label={T.folder}
       name={(row) => row.folder.name}
       columns={[{ key: 'path', label: T.onDisk }]}
@@ -146,7 +178,11 @@
 {/if}
 
 {#if editing}<FolderDialog folder={editing} onclose={() => (editing = null)} />{/if}
-{#if creating}<NewFolderDialog {...creating} onclose={() => (creating = null)} />{/if}
+{#if creating}<NewFolderDialog
+    {...creating}
+    oncreated={show}
+    onclose={() => (creating = null)}
+  />{/if}
 {#if deleting}
   {const folder = $derived(deleting)}
   <Dialog title={T.deleteFolder} onclose={() => (deleting = null)}>

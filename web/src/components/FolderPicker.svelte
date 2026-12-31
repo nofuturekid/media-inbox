@@ -3,20 +3,22 @@
   import { tick } from 'svelte';
   import { api, type Folder, type Kind, type NewFolder } from '../lib/api';
   import { app } from '../lib/app.svelte';
-  import { DEEPEST, mayChange, sections } from '../lib/folders';
+  import { DEEPEST, MANY, mayChange, search, sections } from '../lib/folders';
   import { fromServer, T } from '../lib/i18n.svelte';
   import Field from './Field.svelte';
   import Icon from './Icon.svelte';
   import InsideSelect from './InsideSelect.svelte';
+  import SearchField from './SearchField.svelte';
 
   let {
-    folders,
+    folders = $bindable(),
     kind,
     value,
     hint,
     adding = $bindable(false),
     onchoose,
   }: {
+    /** After a new folder, all of them are asked for again: it has its place in the order. */
     folders: Folder[];
     kind: Kind;
     value: number | null;
@@ -27,9 +29,9 @@
     onchoose: (folder: number) => void;
   } = $props();
 
-  /** After a new folder, everything is asked for again: it has its place in the order. */
-  let latest = $state<Folder[] | null>(null);
-  const all = $derived((latest ?? folders).filter((folder) => folder.kind === kind));
+  let searched = $state('');
+  const all = $derived(folders.filter((folder) => folder.kind === kind));
+  const shown = $derived(search(all, searched));
   const chosen = $derived(all.find((folder) => folder.id === value));
 
   let name = $state('');
@@ -45,6 +47,11 @@
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: 'nearest' });
   }
+
+  /** Shows what is found from its beginning, wherever the list was scrolled to. */
+  $effect(() => {
+    if (searched) list?.scrollIntoView({ block: 'start' });
+  });
 
   function add() {
     name = error = '';
@@ -80,7 +87,8 @@
         : { name, parent: null, kind, shared: app.single };
       const { id } = await api<Folder>('POST', '/folders', body);
       await app.loadFolders();
-      latest = app.folders;
+      folders = app.folders;
+      searched = '';
       onchoose(id);
       adding = false;
       await tick();
@@ -92,8 +100,11 @@
   }
 </script>
 
+{#if all.length >= MANY}
+  <div class="find"><SearchField label={T.searchFolders} bind:value={searched} /></div>
+{/if}
 <div class="dirs" bind:this={list} {@attach showChosen}>
-  {#each sections(all) as section (section.title)}
+  {#each sections(shown) as section (section.title)}
     {#if section.folders.length}
       <div role="group" aria-label={section.title || T.folders}>
         {#if section.title}<h3>{section.title}</h3>{/if}
@@ -104,15 +115,19 @@
             aria-pressed={folder.id === value}
             onclick={() => onchoose(folder.id)}
           >
-            <Icon name="folder" /><span>{folder.name}</span>
-            {#if hint?.text && hint.folder === folder.id}
-              <small class="tag own">{hint.text}</small>
-            {/if}
+            <Icon name="folder" />
+            <span>
+              <span>{folder.name}</span>
+              {#if hint?.text && hint.folder === folder.id}
+                <small class="tag own">{hint.text}</small>
+              {/if}
+            </span>
           </button>
         {/each}
       </div>
     {/if}
   {/each}
+  {#if !shown.length}<p class="mut" role="status">{T.nothingFound}</p>{/if}
 </div>
 {#if adding}
   <form class="new" aria-label={T.newFolder} onsubmit={create} {@attach opened}>
@@ -137,10 +152,4 @@
   <button class="b w" type="button" bind:this={addButton} onclick={add}>
     <Icon name="plus" />{T.newFolder}
   </button>
-  {#if chosen}
-    <div class="target">
-      <Icon name="folder" />
-      <div><span class="sm mut">{T.goesTo}</span><b>{chosen.full_path}/</b></div>
-    </div>
-  {/if}
 {/if}

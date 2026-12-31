@@ -160,7 +160,7 @@ export interface Offer {
   preset: number;
   folder: number;
   /** Why this folder: its tag fits, it was used last for this site, or no special reason. */
-  reason: 'tag' | 'last' | '';
+  reason: 'tag' | 'last' | 'recent' | '';
 }
 
 /** One type several links offer; the ids belong to the inbox, oldest first. */

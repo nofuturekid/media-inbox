@@ -74,6 +74,7 @@ export const en = {
   inside: 'Inside',
   newMainFolder: 'Nothing, a new main folder',
   mainFolder: 'Nothing, a main folder',
+  searchFolders: 'Search folders',
   goesTo: 'Goes to',
   fitsLink: 'fits this link',
   fitsLinks: 'fits these links',
@@ -224,6 +225,7 @@ export const en = {
   nowMine: 'Now one of your folders.',
   folderCopied: 'Copied to your folders.',
   created: 'Created.',
+  foldersInside: (count: number) => `${plural(count, 'folder', 'folders')} inside`,
   deleteFolder: 'Delete folder',
   deleteFolderText: (name: string, inside: number) =>
     `Remove “${name}”${inside ? ` and ${plural(inside, 'folder', 'folders')} inside` : ''} from the app? Loaded files stay on the disk.`,

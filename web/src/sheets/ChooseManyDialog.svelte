@@ -76,10 +76,14 @@
   }
 </script>
 
-<Dialog title={question(what, true)} {error} onclose={() => (overlay.many = null)}>
+{#snippet about()}
   <p class="mut" style="margin-bottom:12px">{T.itemCount(waiting.length)}</p>
+{/snippet}
+
+<Dialog title={question(what, true)} {error} onclose={() => (overlay.many = null)}>
   {#if together}
     <TwoSteps
+      {about}
       {offers}
       {gone}
       folders={together.folders}
@@ -102,6 +106,7 @@
       {/snippet}
     </TwoSteps>
   {:else}
+    {@render about()}
     <p class="mut" role="status" style="margin-top:14px">{T.loading}</p>
   {/if}
   {#if left}<p class="mut sm" style="margin:12px 0">

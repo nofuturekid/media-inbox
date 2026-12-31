@@ -4,12 +4,14 @@
   import { api, type Job } from '../lib/api';
   import { app } from '../lib/app.svelte';
   import { T } from '../lib/i18n.svelte';
+  import type { What } from '../lib/offers';
   import { overlay } from '../lib/overlay.svelte';
   import ShareFlow from './ShareFlow.svelte';
 
   // Kept here, because the request is gone as soon as the dialog closes.
   const { url, inbox, ask } = overlay.share!;
   let heading = $state(T.shareTitle);
+  let what = $state<What | null>(null);
 
   function done(text: string, job?: Job) {
     overlay.share = null;
@@ -41,8 +43,8 @@
 </script>
 
 <Dialog title={heading} onclose={close}>
-  <ShareFlow {url} {inbox} {ask} bind:heading ondone={done} />
-  {#if inbox === undefined}
+  <ShareFlow {url} {inbox} {ask} bind:heading bind:what ondone={done} />
+  {#if inbox === undefined && !what}
     <button class="b w" style="margin-top:12px" onclick={later}>
       <Icon name="inbox" />{T.toInbox}
     </button>
