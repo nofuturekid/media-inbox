@@ -52,7 +52,7 @@ class PackageManager:
     ) -> None:  # fmt: skip
         entry: dict[str, Any] = {
             "id": row["id"] if row else folder.name, "name": row["id"] if row else folder.name,
-            "version": "", "sites": [], "error": "", "local": row is None,
+            "version": "", "sites": [], "hosts": [], "error": "", "local": row is None,
             "url": row["url"] if row else "", "enabled": bool(row["enabled"]) if row else True,
             "revision": row["active"][:10] if row else "",
             "check_error": row["check_error"] if row else "",
@@ -76,9 +76,11 @@ class PackageManager:
             return
         seen.add(package.id)
         loaded.append(package)
+        hosts = dict.fromkeys(url.partition("/")[0] for site in package.sites for url in site.urls)
         entry.update(
-            name=package.name, version=package.version, sites=[s.name for s in package.sites]
-        )
+            name=package.name, version=package.version, sites=[s.name for s in package.sites],
+            hosts=list(hosts),
+        )  # fmt: skip
 
     def all(self) -> list[dict[str, Any]]:
         """Return the state of all packages, without tokens."""

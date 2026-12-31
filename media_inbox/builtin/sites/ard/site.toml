@@ -1,3 +1,0 @@
-name = "ARD Mediathek"
-urls = ["ardmediathek.de"]
-kinds = ["video"]

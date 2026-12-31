@@ -50,11 +50,28 @@ def title(registry: SiteRegistry) -> str:
     return registry.find(url).inspect(Context(False, lambda _, **__: {}), url).title
 
 
-def test_builtin_sites(registry: SiteRegistry) -> None:
-    assert registry.find("https://soundcloud.com/a").kinds == ("audio",)
-    assert registry.find("https://music.youtube.com/watch?v=1").id == "youtube-music"
-    assert registry.find("https://www.youtube.com/watch?v=1").id == "youtube"
-    assert registry.find("https://notyoutube.com/").id == "generic"
+def test_the_app_knows_no_site_by_itself(registry: SiteRegistry) -> None:
+    assert registry.all() == []
+    # Pictures need a package, everything else works for any link.
+    assert registry.find("https://clips.example/1").kinds == ("video", "audio")
+
+
+def test_packages_of_the_first_interface_keep_loading(
+    packages: PackageManager, registry: SiteRegistry
+) -> None:
+    write_package(packages.local / "demo")
+    site = packages.local / "demo/sites/photos/site.toml"
+    # Folders decide on these now. Not even a wrong value may break a package.
+    old = 'folder = "../up"\nnfo = "maybe"\ndetailed_names = true\n'
+    site.write_text(old + site.read_text().replace("photos.example", "photos.example/albums/"))
+    packages.reload()
+    entry = packages.all()[0]
+    assert entry["error"] == "" and entry["sites"] == ["Photos"]
+    # The settings show what a package can read.
+    assert entry["hosts"] == ["photos.example"]
+    found = registry.find("https://photos.example/albums/1")
+    assert (found.id, found.kinds) == ("demo/photos", ("images",))
+    assert (found.folder, found.nfo, found.detailed_names) == ("", False, False)
 
 
 def test_local_package(packages: PackageManager, registry: SiteRegistry) -> None:

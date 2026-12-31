@@ -1,26 +1,36 @@
 """Sites: which kinds a link offers and how to read it.
 
-Every link works through yt-dlp. A site only describes what differs from that. Sites come
-in packages; docs/site-packages.md describes the format.
+Every link works through yt-dlp, and the app itself knows no single site. A site only describes
+what differs from that. Sites come in packages; docs/site-packages.md describes the format.
 """
 
+import html
 import importlib.util
 import json
 import re
+import threading
 import tomllib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
+from itertools import islice
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 from . import net
 
 # Raise this only when existing packages would break.
 API_VERSION = 1
 KINDS = ("video", "audio", "images")
+# Entries of a list that are read at a time. Some lists have thousands, others never end.
+PAGE_ENTRIES = 100
+# After this time a link is shown without title and picture, until it is read completely.
+PREVIEW_SECONDS = 5
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,49}")
+_TAG_START = re.compile(r"<(?:meta|link)\s", re.IGNORECASE)
+_TAG = re.compile(r"""<\w+\s(?:[^>"']|"[^"]*"|'[^']*')*+>""")
+_ATTRIBUTE = re.compile(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
 
 
 @dataclass
@@ -154,16 +164,25 @@ class Site:
         return cleaned.strip() or title
 
     def preview(self, context: Context, url: str) -> tuple[str, str]:
-        """Return title and picture quickly. Both are empty if the site does not tell them."""
-        if not self.oembed:
-            return "", ""
-        try:
-            query = urlencode({"format": "json", "url": url})
-            data = parse_json(context.fetch(f"{self.oembed}?{query}"))
-        except (OSError, ValueError):
-            return "", ""
-        title = str(data.get("title") or "")
-        return title and self.clean_title(title), str(data.get("thumbnail_url") or "")
+        """Return title and picture quickly. What the site does not tell in time is empty."""
+        found = [("", "")]
+
+        def look() -> None:
+            try:
+                if self.oembed:
+                    query = urlencode({"format": "json", "url": url})
+                    found.append(_ask_oembed(context, f"{self.oembed}?{query}"))
+                else:
+                    found.append(_read_page(context, url))
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass  # Reading the link completely explains what is wrong.
+
+        # A slow site may send a little every few seconds, so only the whole can be limited.
+        worker = threading.Thread(target=look, name="preview", daemon=True)
+        worker.start()
+        worker.join(PREVIEW_SECONDS)
+        title, picture = found[-1]
+        return title and self.clean_title(title), picture
 
     def inspect(self, context: Context, url: str) -> Item:
         """Read a link. Raises an exception with a readable message on failure."""
@@ -184,8 +203,50 @@ class Site:
 GENERIC = Site("generic", "", (), ("video", "audio"))
 
 
+def _ask_oembed(context: Context, address: str) -> tuple[str, str]:
+    """Return title and picture from an oEmbed address (https://oembed.com)."""
+    data = parse_json(context.fetch(address))
+    return str(data.get("title") or ""), _picture(address, str(data.get("thumbnail_url") or ""))
+
+
+def _read_page(context: Context, url: str) -> tuple[str, str]:
+    """Return title and picture a page names for previews, by OpenGraph or oEmbed."""
+    page = context.fetch(url)
+    named: dict[str, str] = {}
+    oembed = ""
+    # Limits for the number and length of tags, so no page can keep the server busy.
+    for start in islice(_TAG_START.finditer(page), 500):
+        tag = _TAG.match(page, start.start(), start.start() + 5000)
+        if tag is None:
+            continue
+        values = {
+            match[1].lower(): html.unescape(match[2] or match[3] or match[4] or "").strip()
+            for match in _ATTRIBUTE.finditer(tag[0])
+        }
+        name = values.get("property") or values.get("name") or ""
+        if values.get("content"):
+            named.setdefault(name.lower(), values["content"])
+        if values.get("type", "").lower() == "application/json+oembed":
+            oembed = oembed or values.get("href", "")
+    title, picture = named.get("og:title", ""), _picture(url, named.get("og:image", ""))
+    if oembed and not (title and picture):
+        try:
+            more = _ask_oembed(context, urljoin(url, oembed))
+        except (OSError, ValueError):
+            more = "", ""
+        title, picture = title or more[0], picture or more[1]
+    return title, picture
+
+
+def _picture(page: str, address: str) -> str:
+    """Complete the address of a picture. Browsers load it, so it must be an ordinary one."""
+    address = urljoin(page, address) if address else ""
+    return address if address.startswith(("http://", "https://")) else ""
+
+
 def item_from_ytdlp(data: dict[str, Any]) -> Item:
     """Take over the general fields of yt-dlp metadata."""
+    address = str(data.get("webpage_url") or "")
     date = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", str(data.get("upload_date") or ""))
     return Item(
         title=str(data.get("title") or ""),
@@ -196,16 +257,23 @@ def item_from_ytdlp(data: dict[str, Any]) -> Item:
         studio=str(data.get("channel") or data.get("uploader") or ""),
         performers=[str(name) for name in data.get("cast") or []],
         thumbnail=str(data.get("thumbnail") or ""),
+        address=address if address.startswith(("http://", "https://")) else "",
     )
 
 
 def read_with_ytdlp(
     context: Context, url: str, read_args: tuple[str, ...] = (), single: bool = False
 ) -> Item:
-    """Turn yt-dlp metadata into an Item. With single, a list in the address is ignored."""
-    data = context.ytdlp(url, *read_args, single=single)
+    """Turn yt-dlp metadata into an Item. With single, a list in the address is ignored.
+
+    Of a list, only the entries of ``context.page`` are read.
+    """
+    first = (context.page - 1) * PAGE_ENTRIES + 1
+    items = f"{first}:{first + PAGE_ENTRIES - 1}"
+    data = context.ytdlp(url, *read_args, single=single, items=items)
     item = item_from_ytdlp(data)
     if data.get("_type") in ("playlist", "multi_video"):
+        read = data.get("entries") or []
         item.entries = [
             Entry(
                 str(entry.get("webpage_url") or entry.get("url")),
@@ -213,14 +281,31 @@ def read_with_ytdlp(
                 str(entry.get("id") or ""),
                 str((entry.get("thumbnails") or [{}])[0].get("url") or ""),
             )
-            for entry in data.get("entries") or []
+            for entry in read
             if entry and (entry.get("webpage_url") or entry.get("url"))
         ]
+        if count := data.get("playlist_count"):
+            item.pages = max(1, -(-int(count) // PAGE_ENTRIES))
+        else:
+            item.open_end = len(read) >= PAGE_ENTRIES
+            item.pages = context.page + item.open_end
+        item.single_url = _named_entry(url, item)
         return item
     formats = data.get("formats") or []
     if formats and all(entry.get("vcodec") == "none" for entry in formats):
         item.kinds = ["audio"]
     return item
+
+
+def _named_entry(url: str, item: Item) -> str:
+    """Return the address of the entry that a link to a list names as well."""
+    parts = urlsplit(url)
+    named = {value for _, value in parse_qsl(parts.query)}
+    if named:
+        # Short links have the entry in the path and only the list behind it.
+        named.add(parts.path.rstrip("/").rpartition("/")[2])
+    named -= {"", item.id}
+    return next((entry.url for entry in item.entries if entry.id in named), "")
 
 
 @dataclass(frozen=True)
@@ -261,7 +346,6 @@ def _load_site(folder: Path, package_id: str) -> Site:
         urls = tuple(str(url).lower() if "/" not in url else str(url) for url in data["urls"])
         kinds = tuple(data["kinds"])
         settings = dict(data.get("settings", {}))
-        folder_name = net.clean_folder(str(data.get("folder", "")))
         title_remove = tuple(re.compile(pattern) for pattern in data.get("title_remove", []))
         single = tuple(re.compile(pattern) for pattern in data.get("single", []))
         read_args = tuple(str(argument) for argument in data.get("read_args", []))
@@ -283,27 +367,27 @@ def _load_site(folder: Path, package_id: str) -> Site:
         except Exception as error:  # pylint: disable=broad-exception-caught
             raise ValueError(f"{name}/module.py failed: {error}") from error
     return Site(
-        f"{package_id}/{name}" if package_id != "builtin" else name,
-        str(data.get("name", name)), urls, kinds, package_id, module, settings, folder_name,
-        data.get("nfo") is True, data.get("detailed_names") is True, title_remove,
-        single, str(data.get("oembed", "")), read_args,
+        f"{package_id}/{name}", str(data.get("name", name)), urls, kinds, package_id, module,
+        settings, title_remove=title_remove, single=single, oembed=str(data.get("oembed", "")),
+        read_args=read_args,
     )  # fmt: skip
 
 
 class SiteRegistry:
-    """Finds the site for a link. Added packages win over built-in sites."""
+    """Finds the site for a link."""
 
-    def __init__(self) -> None:
-        self._builtin = load_package(Path(__file__).parent / "builtin").sites
-        self._added: tuple[Site, ...] = ()
+    def __init__(self, ask_ytdlp: Callable[[str], bool | None] = lambda _: None) -> None:
+        # Tells from an address alone whether it is one item, see YtDlp.is_single.
+        self._ask_ytdlp = ask_ytdlp
+        self._sites: tuple[Site, ...] = ()
 
     def set_packages(self, packages: list[Package]) -> None:
-        """Replace all added packages at once."""
-        self._added = tuple(site for package in packages for site in package.sites)
+        """Replace all packages at once."""
+        self._sites = tuple(site for package in packages for site in package.sites)
 
     def all(self) -> list[Site]:
         """Return every known site."""
-        return [*self._added, *self._builtin]
+        return list(self._sites)
 
     def get(self, site_id: str) -> Site:
         """Return a site by its id, or the generic one if its package is gone."""
@@ -316,7 +400,11 @@ class SiteRegistry:
 
     def is_single(self, url: str) -> bool | None:
         """Tell from the address alone whether a link is one item. None means unknown."""
-        return self.find(url).is_single(url) or None
+        site = self.find(url)
+        if site.is_single(url):
+            return True
+        # A module may find a list where yt-dlp knows only one item.
+        return None if site.module is not None else self._ask_ytdlp(url)
 
     def check(self, url: str, allow_private: bool) -> str:
         """Validate a link and return its canonical address."""
@@ -325,11 +413,8 @@ class SiteRegistry:
 
     def find(self, url: str) -> Site:
         """Return the most specific site for a URL, or the generic one."""
-        for group in (self._added, self._builtin):
-            best = max(group, key=lambda site: site.match(url), default=None)
-            if best is not None and best.match(url):
-                return best
-        return GENERIC
+        best = max(self._sites, key=lambda site: site.match(url), default=GENERIC)
+        return best if best.match(url) else GENERIC
 
 
 def parse_json(text: str) -> dict[str, Any]:

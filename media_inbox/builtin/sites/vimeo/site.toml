@@ -1,5 +1,0 @@
-name = "Vimeo"
-urls = ["vimeo.com"]
-kinds = ["video", "audio"]
-single = ['^(www\.)?vimeo\.com/\d+(/|\?|$)']
-oembed = "https://vimeo.com/api/oembed.json"
