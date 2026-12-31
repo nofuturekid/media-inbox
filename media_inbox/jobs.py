@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
@@ -22,7 +23,7 @@ from .loaders import Stopped, Task
 from .loaders.options import check_options
 from .naming import split_title, video_height, video_name
 from .nfo import write_nfo
-from .sites import KINDS, Context, Item, Site, SiteRegistry
+from .sites import GENERIC, KINDS, Context, Item, SiteRegistry
 
 QUEUED, RUNNING, FINISHING, PAUSED = "queued", "running", "finishing", "paused"
 DONE, FAILED, CANCELED = "done", "failed", "canceled"
@@ -52,6 +53,22 @@ class AlreadyLoaded(Exception):
         self.created_at = created_at
 
 
+@dataclass(frozen=True)
+class Target:
+    """Where a download goes and what is written there.
+
+    A download keeps all of it, so changing or deleting a folder never changes the queue.
+    """
+
+    path: str = ""
+    # The folder of the app this comes from.
+    folder_id: int | None = None
+    # Write an .nfo file next to the download.
+    nfo: bool = False
+    # Name videos "Performer_-_Title_[1080p]" instead of "Title".
+    detailed_names: bool = False
+
+
 class _Run:
     """State of a running job that is not worth storing."""
 
@@ -71,17 +88,12 @@ class _Run:
         self.started = time.monotonic()
 
 
-def _package_settings(site: Site) -> dict[str, Any]:
-    return {"nfo": site.nfo, "detailed_names": site.detailed_names}
-
-
 class JobQueue:
     """Runs downloads in the background."""
 
     def __init__(
         self, db: Database, config: Config, registry: SiteRegistry, context: Context,
         events: EventHub, loaders: dict[str, Loader],
-        site_settings: Callable[[Site], dict[str, Any]] = _package_settings,
     ):  # fmt: skip
         self.db = db
         self.config = config
@@ -89,7 +101,6 @@ class JobQueue:
         self.context = context
         self.events = events
         self.loaders = loaders
-        self.site_settings = site_settings
         self._runs: dict[int, _Run] = {}
         self._threads: dict[int, threading.Thread] = {}
         # Jobs that shall start even if many others still wait for their conversion.
@@ -139,11 +150,10 @@ class JobQueue:
 
     def add(
         self, user_id: int, url: str, kind: str, options: dict[str, Any] | None = None,
-        folder: str = "", title: str = "", again: bool = False,
-        category_id: int | None = None, subfolder: str = "", thumbnail: str = "",
+        target: Target = Target(), title: str = "", again: bool = False, thumbnail: str = "",
     ) -> dict[str, Any]:  # fmt: skip
         """Queue a download. Raises AlreadyLoaded unless ``again`` is set."""
-        options, folder = self._check_request(kind, options, folder)
+        options = self._check_request(kind, options)
         url = self.registry.check(url, self.config.allow_private_urls)
         site_id = self._site_id(url, kind)
         # Checking and adding belong together: the same link may be shared twice at once.
@@ -156,11 +166,9 @@ class JobQueue:
                 site_id,
                 kind,
                 options,
-                folder,
+                target,
                 title,
                 None,
-                category_id,
-                subfolder,
                 again,
                 thumbnail,
             )
@@ -169,11 +177,10 @@ class JobQueue:
 
     def add_group(
         self, user_id: int, url: str, title: str, entries: list[tuple[str, str, str]], kind: str,
-        options: dict[str, Any] | None = None, folder: str = "", again: bool = False,
-        category_id: int | None = None, subfolder: str = "",
+        options: dict[str, Any] | None = None, target: Target = Target(), again: bool = False,
     ) -> dict[str, Any]:  # fmt: skip
         """Queue several entries (address, title, picture) as one group; known ones are skipped."""
-        options, folder = self._check_request(kind, options, folder)
+        options = self._check_request(kind, options)
         new: dict[str, tuple[str, str, str]] = {}
         hosts: set[str] = set()
         for entry_url, entry_title, thumbnail in entries:
@@ -196,8 +203,8 @@ class JobQueue:
             )  # fmt: skip
             for clean, (site_id, entry_title, thumbnail) in new.items():
                 self._insert(
-                    user_id, clean, site_id, kind, options, folder, entry_title, group_id,
-                    category_id, subfolder, again, thumbnail,
+                    user_id, clean, site_id, kind, options, target, entry_title, group_id, again,
+                    thumbnail,
                 )  # fmt: skip
             self._wake.notify_all()
         result["group"] = self.group(group_id)
@@ -205,12 +212,10 @@ class JobQueue:
         return result
 
     @staticmethod
-    def _check_request(
-        kind: str, options: dict[str, Any] | None, folder: str
-    ) -> tuple[dict[str, Any], str]:
+    def _check_request(kind: str, options: dict[str, Any] | None) -> dict[str, Any]:
         if kind not in KINDS:
             raise ValueError("Please choose video, audio or images.")
-        return check_options(kind, options or {}), net.clean_folder(folder)
+        return check_options(kind, options or {})
 
     def _site_id(self, url: str, kind: str) -> str:
         site = self.registry.find(url)
@@ -220,17 +225,17 @@ class JobQueue:
 
     def _insert(
         self, user_id: int, url: str, site_id: str, kind: str, options: dict[str, Any],
-        folder: str, title: str, group_id: int | None, category_id: int | None, subfolder: str,
-        again: bool, thumbnail: str,
+        target: Target, title: str, group_id: int | None, again: bool, thumbnail: str,
     ) -> int:  # fmt: skip
         return self.db.insert(
             "INSERT INTO jobs (work_id, user_id, url, site_id, kind, options, folder, title, "
-            "status, position, created_at, group_id, category_id, subfolder, again, "
+            "status, position, created_at, group_id, folder_id, nfo, detailed_names, again, "
             "details) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?, ?, ?)",
-            uuid.uuid4().hex, user_id, url, site_id, kind, json.dumps(options), folder,
-            title.strip()[:500], QUEUED, time.time(), group_id, category_id, subfolder, again,
+            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?, ?, ?, ?)",
+            uuid.uuid4().hex, user_id, url, site_id, kind, json.dumps(options),
+            net.clean_folder(target.path), title.strip()[:500], QUEUED, time.time(), group_id,
+            target.folder_id, target.nfo, target.detailed_names, again,
             json.dumps({"thumbnail": thumbnail} if thumbnail else {}),
         )  # fmt: skip
 
@@ -248,11 +253,14 @@ class JobQueue:
                 result.setdefault(row["url"], []).append(row["kind"])
         return result
 
-    def known_media(self, site_id: str, url: str, ids: list[str]) -> dict[str, list[str]]:
-        """Like known_kinds, but by the ids a site uses; this finds other addresses too."""
+    def known_media(self, site_id: str, links: list[tuple[str, str]]) -> list[list[str]]:
+        """Like known_kinds, but by the ids a site uses; this finds other addresses too.
+
+        Takes address and id of each link and returns the kinds in the same order.
+        """
         result: dict[str, list[str]] = {}
-        names = {_media_key(site_id, url, media_id): media_id for media_id in ids if media_id}
-        keys = list(names)
+        names = [media_id and _media_key(site_id, url, media_id) for url, media_id in links]
+        keys = list({name for name in names if name})
         for start in range(0, len(keys), 500):
             part = tuple(keys[start : start + 500])
             for row in self.db.all(
@@ -261,8 +269,8 @@ class JobQueue:
                 f"AND media_id IN ({_marks(part)}) AND status IN ({_marks(ACTIVE)})",
                 site_id, *part, site_id, *part, *ACTIVE,
             ):  # fmt: skip
-                result.setdefault(names[row["media_id"]], []).append(row["kind"])
-        return result
+                result.setdefault(row["media_id"], []).append(row["kind"])
+        return [result.get(name, []) for name in names]
 
     def _known(self, url: str, kind: str) -> sqlite3.Row | None:
         """Find an earlier or unfinished download of the same address."""
@@ -556,11 +564,12 @@ class JobQueue:
     def find(
         self, statuses: tuple[str, ...], user_id: int | None = None, search: str = "",
         limit: int = 100, before: int | None = None, group: int | None = None,
-        filters: dict[str, Any] | None = None,
+        filters: dict[str, Any] | None = None, folder: str | None = None,
     ) -> list[dict[str, Any]]:  # fmt: skip
         """Return jobs; the queue in download order, the history newest first.
 
-        ``group`` limits the list to one group; 0 means jobs without a group.
+        ``group`` limits the list to one group; 0 means jobs without a group. ``folder`` is a
+        path and includes everything below it.
         """
         where = [f"status IN ({_marks(statuses)})"]
         args: list[Any] = [*statuses]
@@ -571,9 +580,12 @@ class JobQueue:
             where.append("(instr(lower(title), lower(?)) OR instr(lower(url), lower(?)))")
             args += [search, search]
         for name, value in (filters or {}).items():
-            assert name in ("kind", "status", "category_id", "user_id")
+            assert name in ("kind", "status", "user_id")
             where.append(f"{name} = ?")
             args.append(value)
+        if folder is not None:
+            where.append("(folder = ? OR substr(folder, 1, ?) = ?)")
+            args += [folder, len(folder) + 1, f"{folder}/"]
         if group is not None:
             where.append("COALESCE(group_id, 0) = ?")
             args.append(group)
@@ -594,9 +606,10 @@ class JobQueue:
             for key in (
                 "id", "user_id", "url", "site_id", "kind", "folder", "title", "status",
                 "progress", "size", "seconds", "error", "created_at", "finished_at",
-                "group_id", "position", "category_id", "subfolder",
+                "group_id", "position", "folder_id",
             )
         }  # fmt: skip
+        result["site_name"] = self.registry.name(row["site_id"], row["url"])
         result["options"] = json.loads(row["options"])
         result["thumbnail"] = json.loads(row["details"]).get("thumbnail", "")
         result["files"] = [name for _, name in json.loads(row["moves"])]
@@ -732,16 +745,16 @@ class JobQueue:
             )
         )  # fmt: skip
         row = self._row(job_id)
-        settings, details = self.site_settings(site), json.loads(row["details"])
+        details = json.loads(row["details"])
         performers = details.get("performers") or []
         title, name = row["title"], ""
         if row["kind"] == "video":
             title = split_title(title, performers)
-            if settings["detailed_names"]:
+            if row["detailed_names"]:
                 name = video_name(title, performers, video_height(files[0]))
             else:
                 name = video_name(row["title"], [], None)
-        if settings["nfo"]:
+        if row["nfo"]:
             nfo = "gallery.nfo" if row["kind"] == "images" else "media.nfo"
             files.append(write_nfo(work / nfo, title, row["url"], details))
         with self._wake:
@@ -761,17 +774,19 @@ class JobQueue:
         urgent = step != run.step or values.get("progress") == 1
         run.step = step
         values = {key: value for key, value in values.items() if value != ""}
-        if "details" in values:
+        if "details" in values or "media_id" in values:
+            row = self._row(job_id)
             # The site module and yt-dlp may both know something.
-            known = json.loads(self._row(job_id)["details"])
-            values["details"] = json.dumps({**known, **values["details"]})
+            details = {**json.loads(row["details"]), **values.get("details", {})}
+            if "details" in values:
+                values["details"] = json.dumps(details)
+            if "media_id" in values:
+                address = details.get("address") or row["url"]
+                values["media_id"] = _media_key(row["site_id"], address, values["media_id"])
         # Progress arrives many times per second and is only stored now and then.
         if set(values) <= {"progress"} and not urgent and now - run.saved < 1:
             return
         run.saved = now
-        if "media_id" in values:
-            row = self._row(job_id)
-            values["media_id"] = _media_key(row["site_id"], row["url"], values["media_id"])
         if "title" in values:
             site = self.registry.find(self._row(job_id)["url"])
             values["title"] = site.clean_title(values["title"])
@@ -920,19 +935,18 @@ class JobQueue:
     def _save_moves(self, job_id: int, moves: list[list[str]]) -> None:
         self.db.run("UPDATE jobs SET moves = ? WHERE id = ?", json.dumps(moves), job_id)
 
-    def change_folder(
-        self, job_id: int, folder: str, category_id: int | None, subfolder: str
-    ) -> dict[str, Any]:
+    def change_folder(self, job_id: int, target: Target) -> dict[str, Any]:
         """Change the target of a download; files that are already there move along."""
         with self._wake:
             row = self._row(job_id)
             if row["status"] == FINISHING:
                 raise ValueError("The download is being finished. Please try again.")
-            if row["status"] == DONE and row["folder"] != folder:
-                self._relocate(row, Path(folder))
+            if row["status"] == DONE and row["folder"] != target.path:
+                self._relocate(row, Path(target.path))
             self.db.run(
-                "UPDATE jobs SET folder = ?, category_id = ?, subfolder = ? WHERE id = ?",
-                folder, category_id, subfolder, job_id,
+                "UPDATE jobs SET folder = ?, folder_id = ?, nfo = ?, detailed_names = ? "
+                "WHERE id = ?",
+                target.path, target.folder_id, target.nfo, target.detailed_names, job_id,
             )  # fmt: skip
         return self._changed(job_id)
 
@@ -970,11 +984,16 @@ class JobQueue:
             _remove_if_empty(root / old.parent)
 
     def _count(self, row: sqlite3.Row, size: int, seconds: float = 0, failed: int = 0) -> None:
+        site_id = row["site_id"]
+        if site_id == GENERIC.id:
+            # Without a package, the host tells the sites apart.
+            address = json.loads(row["details"]).get("address") or row["url"]
+            site_id = net.host(address) or site_id
         self.db.run(
             "INSERT INTO stats VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET "
             "downloads = downloads + excluded.downloads, failed = failed + excluded.failed, "
             "bytes = bytes + excluded.bytes, seconds = seconds + excluded.seconds",
-            date.today().isoformat(), row["user_id"], row["site_id"], row["kind"],
+            date.today().isoformat(), row["user_id"], site_id, row["kind"],
             0 if failed else 1, failed, size, seconds,
         )  # fmt: skip
 
@@ -984,8 +1003,8 @@ def _marks(values: tuple[Any, ...]) -> str:
 
 
 def _media_key(site_id: str, url: str, media_id: str) -> str:
-    """Unknown sites share one site id, so their media ids are only unique per host."""
-    return f"{urlsplit(url).hostname}:{media_id}" if site_id == "generic" else media_id
+    """Links without a package share one site id, so their media ids are only unique per host."""
+    return f"{net.host(url)}:{media_id}" if site_id == GENERIC.id else media_id
 
 
 def _create(target: Path) -> bool:

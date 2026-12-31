@@ -24,13 +24,13 @@ from .db import Database
 from .events import EventHub
 from .inbox import Inbox
 from .jobs import ACTIVE, FINISHED, AlreadyLoaded, JobQueue
-from .library import Library, Plan
+from .library import NO_FOLDER, Library, Plan
 from .loaders.images import ImageLoader
 from .loaders.options import ONLY_FOR, OPTIONS
 from .loaders.video import VideoLoader
 from .oidc import Identity, Oidc, OidcConfig, OidcError, Pending, safe_target
 from .packages import PackageManager, check_source_url
-from .sites import Context, Item, Site, SiteRegistry
+from .sites import KINDS, Context, Item, Site, SiteRegistry
 from .users import FRESH_SECONDS, Device, User, Users
 from .ytdlp import YtDlp
 
@@ -61,13 +61,12 @@ class Services:
         self.registry = SiteRegistry()
         self.packages = PackageManager(self.db, self.registry, config.config_dir)
         self.context = Context(config.allow_private_urls, self.ytdlp.read)
-        self.library = Library(self.db, self.registry)
+        self.library = Library(self.db)
         self.inbox = Inbox(self.db, self.registry, self.context, self.events)
         video = VideoLoader(self.ytdlp)
         self.queue = JobQueue(
             self.db, config, self.registry, self.context, self.events,
             {"video": video, "audio": video, "images": ImageLoader()},
-            self.library.site_settings,
         )  # fmt: skip
         self._stop = threading.Event()
 
@@ -185,7 +184,6 @@ class ProfileBody(BaseModel):
     display_name: str | None = None
     language: Literal["auto", "en", "de"] | None = None
     theme: Literal["auto", "light", "dark"] | None = None
-    folder: str | None = None
 
 
 class UsernameBody(BaseModel):
@@ -255,14 +253,13 @@ class InspectBody(LinkBody):
 
 
 class JobBody(LinkBody):
-    """A new download. Without a preset, the user's default for the kind applies."""
+    """A new download. Without a preset or folder, the ones used last for the site apply."""
 
     kind: Kind
     preset: int | None = None
+    folder: int | None = None
+    # Only to repeat a download exactly; they replace the preset, and nothing is remembered.
     options: dict[str, str] = {}
-    category: int | None = None
-    # None means the one of the preset, an empty text means none.
-    subfolder: str | None = None
     title: str = ""
     # Shown until the download has read the page itself.
     thumbnail: str = Field("", max_length=4000)
@@ -281,44 +278,68 @@ class ShareBody(LinkBody):
     thumbnail: str = Field("", max_length=4000)
 
 
-class PresetBody(BaseModel):
-    """A preset."""
+class LinksBody(BaseModel):
+    """Several links at once. Each one is checked on its own."""
 
-    name: str
-    kind: Kind
+    urls: list[str] = Field(min_length=1, max_length=200)
+
+
+class ChosenBody(BaseModel):
+    """Links of the inbox to decide on together."""
+
+    ids: list[int]
+
+
+class PresetChangeBody(BaseModel):
+    """Changes to a preset. An empty name follows the options."""
+
+    name: str = ""
     options: dict[str, str] = {}
-    subfolder: str = ""
-    # A button of its own when a link is asked about.
-    quick: bool = False
+
+
+class PresetBody(PresetChangeBody):
+    """A new preset."""
+
+    kind: Kind
     shared: bool = False
 
 
-class CategoryBody(BaseModel):
-    """A category."""
+class FolderChangeBody(BaseModel):
+    """Changes to a folder. An empty path is made from the name."""
 
     name: str
-    folder: str = ""
-    sites: list[str] = []
+    path: str = ""
     tags: list[str] = []
-    shared: bool = False
-
-
-class SiteBody(BaseModel):
-    """Changes to a site for everyone. An empty folder means the folder of the kind."""
-
-    folder: str | None = None
-    enabled: bool | None = None
-    # Write an .nfo file next to each download.
+    # Only for a main folder; None keeps a switch.
     nfo: bool | None = None
-    # Name videos "Performer_-_Title_[1080p]" instead of "Title".
     detailed_names: bool | None = None
 
 
+class FolderBody(BaseModel):
+    """A new folder."""
+
+    name: str
+    path: str = ""
+    tags: list[str] = []
+    parent: int | None = None
+    # Only for a main folder.
+    kind: Kind | None = None
+    shared: bool = False
+    nfo: bool = False
+    detailed_names: bool = False
+
+
+class SharedBody(BaseModel):
+    """Whether everybody is offered a folder."""
+
+    shared: bool
+
+
 class TargetBody(BaseModel):
-    """A new category for existing downloads."""
+    """Another folder for existing downloads."""
 
     jobs: list[int] = Field(min_length=1)
-    category: int | None = None
+    folder: int
 
 
 class EntryBody(LinkBody):
@@ -351,9 +372,6 @@ class SettingsBody(BaseModel):
     visibility: Literal["all", "own"] | None = None
     # Days until entries leave the history; 0 keeps them forever.
     history_days: int | None = Field(None, ge=0, le=3650)
-    folder_video: str | None = None
-    folder_audio: str | None = None
-    folder_images: str | None = None
     ytdlp_auto_update: Literal["off", "daily", "weekly"] | None = None
     ytdlp_channel: Literal["stable", "nightly"] | None = None
 
@@ -674,10 +692,7 @@ def add_account_routes(app: FastAPI) -> None:
 
     @app.patch("/api/me")
     def change_me(body: ProfileBody, app: App, current: Full) -> dict[str, Any]:
-        changes = given(body)
-        if "folder" in changes:
-            changes["folder"] = net.clean_folder(changes["folder"])
-        return asdict(app.users.update(current.user.id, **changes))
+        return asdict(app.users.update(current.user.id, **given(body)))
 
     @app.put("/api/me/username")
     def change_username(body: UsernameBody, app: App, current: Confirmed) -> dict[str, Any]:
@@ -949,18 +964,21 @@ def add_oidc_routes(app: FastAPI) -> None:
         app.oidc.configure(None)
 
 
-def plan_download(app: Services, current: Session, body: JobBody) -> tuple[Site, Plan]:
-    """Combine a request with preset, category and folders."""
-    site = app.registry.find(body.url)
-    plan = app.library.plan(
-        current.user, site, body.kind, body.preset, body.options, body.category, body.subfolder
+def plan_download(app: Services, current: Session, body: JobBody) -> Plan:
+    """Combine a request with preset and folder."""
+    # Choices belong to the host of the address that is loaded in the end.
+    url = app.registry.find(body.url).canonical(body.url)
+    return app.library.plan(
+        current.user, net.host(url), body.kind, body.preset, body.folder, body.options
     )
-    return site, plan
 
 
-def after_download(app: Services, current: Session, body: JobBody, site: Site) -> None:
+def after_download(
+    app: Services, current: Session, body: JobBody, plan: Plan, always: bool | None = None
+) -> None:
     """Remember the choice and clear the inbox entry."""
-    app.library.remember(current.user, site, body.url, body.kind, body.category, body.always)
+    if not body.options:
+        app.library.remember(current.user, plan, always)
     if body.inbox is not None:
         app.inbox.remove(current.user.id, body.inbox)
 
@@ -977,37 +995,31 @@ def read_link(app: Services, url: str, page: int = 1) -> tuple[Site, Item]:
 def describe(app: Services, current: Session, url: str, site: Site, item: Item) -> dict[str, Any]:
     """Return everything the selection sheet shows."""
     addresses = [url, *(site.canonical(entry.url) for entry in item.entries)]
-    ids = [item.id, *(entry.id for entry in item.entries)]
     by_address = app.queue.known_kinds(addresses)
-    by_id = app.queue.known_media(site.id, url, ids)
+    by_id = app.queue.known_media(
+        site.id,
+        [(item.address or url, item.id), *((entry.url, entry.id) for entry in item.entries)],
+    )
     known = [
-        sorted({*by_address.get(address, []), *by_id.get(media_id, [])})
-        for address, media_id in zip(addresses, ids, strict=True)
+        sorted({*by_address.get(address, []), *kinds})
+        for address, kinds in zip(addresses, by_id, strict=True)
     ]
-    choice = app.library.choice(current.user, site, url)
-    presets = [entry for entry in app.library.presets(current.user) if entry["kind"] in item.kinds]
-    result = item.to_dict()
-    del result["headers"]
-    for entry, kinds in zip(result["entries"], known[1:], strict=True):
-        entry["known"] = kinds
+    selection, host = app.library.selection(current.user), net.host(url)
+    always = selection.always(host)
     return {
-        **result, "url": url, "site": site.id, "name": site.name, "known": known[0],
-        "suggested_kind": choice["kind"] if choice["kind"] in item.kinds else item.kinds[0],
-        "always": bool(choice["always"]),
-        "reading": False,
-        "categories": app.library.categories(current.user, site.id),
-        "suggested_category": app.library.suggest_category(current.user, site, url, item.tags),
-        # Devices that may only add links cannot ask for the presets themselves.
-        "presets": [
-            {key: preset[key] for key in ("id", "name", "kind", "default", "quick", "subfolder")}
-            for preset in presets
+        "url": url, "title": item.title, "thumbnail": item.thumbnail,
+        "site": site.id, "name": app.registry.name(site.id, url),
+        "kinds": item.kinds, "known": known[0], "reading": False, "always": always is not None,
+        **selection.offers(host, item.kinds, item.tags),
+        "entries": [
+            {**asdict(entry), "known": kinds}
+            for entry, kinds in zip(item.entries, known[1:], strict=True)
         ],
-        # The browser extension before version 2.2 knows only these.
-        "quick_presets": [
-            {"id": preset["id"], "name": preset["name"], "kind": preset["kind"]}
-            for preset in presets
-            if preset["quick"] and not preset["default"]
-        ],
+        "pages": item.pages, "open_end": item.open_end, "single_url": item.single_url,
+        # The browser extension before version 3 needs these. Without "presets", its "More ..."
+        # opens the share page, which has both steps.
+        "suggested_kind": selection.last_kind(host, item.kinds) or item.kinds[0],
+        "categories": [], "suggested_category": None, "quick_presets": [],
     }  # fmt: skip
 
 
@@ -1019,6 +1031,45 @@ def describe_unread(
     return {**describe(app, current, url, site, item), "reading": True}
 
 
+def inbox_entries(app: Services, current: Session) -> list[dict[str, Any]]:
+    """Return the links of the inbox, and which kinds of them were loaded before."""
+    entries = app.inbox.list(current.user.id)
+    known = app.queue.known_kinds([entry["url"] for entry in entries])
+    return [{**entry, "known": sorted(set(known.get(entry["url"], [])))} for entry in entries]
+
+
+def offer_together(app: Services, current: Session, ids: list[int]) -> dict[str, Any]:
+    """Return what several links of the inbox have in common, one offer for each type."""
+    found = {entry["id"]: entry for entry in inbox_entries(app, current) if entry["ready"]}
+    chosen = [found[number] for number in sorted(set(ids)) if number in found]
+    selection = app.library.selection(current.user)
+    offers = []
+    for kind in KINDS:
+        links = [entry for entry in chosen if kind in entry["kinds"]]
+        if not links:
+            continue
+        presets, folders, reasons = zip(
+            *(selection.suggest(net.host(e["url"]), kind, e["tags"]) for e in links), strict=True
+        )
+        same_preset = all(preset.id == presets[0].id for preset in presets)
+        same_folder = all(folder.id == folders[0].id for folder in folders)
+        offer = selection.offer(
+            kind,
+            presets[0] if same_preset else selection.big_preset("", kind),
+            folders[0] if same_folder else selection.main_folder(kind),
+            reasons[0] if same_folder and len(set(reasons)) == 1 else "",
+        )
+        numbers = [entry["id"] for entry in links]
+        known = [entry["id"] for entry in links if kind in entry["known"]]
+        offers.append({**offer, "ids": numbers, "known": known})
+    return {
+        "offers": offers,
+        "folders": selection.public_folders([offer["kind"] for offer in offers]),
+        "hosts": sorted({net.host(entry["url"]) for entry in chosen}),
+        "left": [number for number in dict.fromkeys(ids) if number not in found],
+    }
+
+
 def add_link_routes(app: FastAPI) -> None:
     """Shared links and the inbox."""
 
@@ -1026,7 +1077,8 @@ def add_link_routes(app: FastAPI) -> None:
     def match(body: LinkBody, app: App, _: Adding) -> dict[str, Any]:
         """Tell immediately which site handles a link, without contacting it."""
         site = app.registry.find(body.url)
-        return {"site": site.id, "name": site.name, "kinds": site.kinds}
+        name = app.registry.name(site.id, body.url)
+        return {"site": site.id, "name": name, "kinds": site.kinds}
 
     @app.post("/api/preview")
     def preview(body: LinkBody, app: App, _: Adding) -> dict[str, str]:
@@ -1040,62 +1092,75 @@ def add_link_routes(app: FastAPI) -> None:
         """Read title, kinds and entries of a link."""
         url = app.registry.check(body.url, app.config.allow_private_urls)
         site = app.registry.find(url)
-        if body.quick and site.is_single(url):
+        if body.quick and app.registry.is_single(url):
             return describe_unread(app, current, url, site)
         return describe(app, current, url, *read_link(app, url, body.page))
 
-    def read(app: Services, current: Session, url: str, title: str) -> dict[str, Any]:
-        site, item = read_link(app, url)
-        item.title = item.title or title
-        return describe(app, current, url, site, item)
-
     @app.post("/api/share")
     def share(body: ShareBody, app: App, current: Adding) -> dict[str, Any]:
-        """Decide what happens with a link: start it, ask, choose entries, or keep it.
+        """Decide what happens with a link: start it, ask, or choose entries.
 
-        The answer has an ``action``: ``started``, ``ask``, ``choose`` or ``inbox``.
+        The answer has an ``action``: ``started``, ``ask`` or ``choose``.
         """
         url = app.registry.check(body.url, app.config.allow_private_urls)
         site = app.registry.find(url)
-        if not app.library.site_settings(site)["enabled"]:
-            app.inbox.add(current.user.id, url, body.title)
-            return {"action": "inbox", "name": site.name}
-        if site.is_single(url):
+        if app.registry.is_single(url):
             details = describe_unread(app, current, url, site, body.title)
         else:
-            details = read(app, current, url, body.title)
+            site, item = read_link(app, url)
+            item.title = item.title or body.title
+            details = describe(app, current, url, site, item)
         if details["entries"]:
             return {"action": "choose", **details}
-        # With a single kind there is still something to choose if the site has categories.
-        sure = details["always"] or (len(details["kinds"]) == 1 and not details["categories"])
-        if sure and details["reading"] and any(entry["tags"] for entry in details["categories"]):
-            # The category depends on the tags, and nobody is asked who could correct it.
-            details = read(app, current, url, body.title)
-        if sure and details["reading"]:
-            # The download finds the title by itself, but the queue looks better with it.
-            title, details["thumbnail"] = site.preview(app.context, url)
-            details["title"] = title or details["title"]
-        if sure and body.thumbnail.startswith(("http://", "https://")):
-            details["thumbnail"] = details["thumbnail"] or body.thumbnail
-        kind = details["suggested_kind"]
-        if not sure or kind in details["known"]:
+        always = app.library.selection(current.user).always(net.host(url))
+        kind = always[0].kind if always else ""
+        if always is None or kind not in details["kinds"] or kind in details["known"]:
             return {"action": "ask", **details}
-        category = details["suggested_category"]
-        plan = app.library.plan(current.user, site, kind, category_id=category)
+        preset, folder = always
+        title, thumbnail = details["title"], details["thumbnail"]
+        if details["reading"]:
+            # The download finds the title by itself, but the queue looks better with it.
+            found, thumbnail = site.preview(app.context, url)
+            title = found or title
+        if not thumbnail and body.thumbnail.startswith(("http://", "https://")):
+            thumbnail = body.thumbnail
         job = app.queue.add(
-            current.user.id, url, kind, plan.options, plan.folder, details["title"],
-            category_id=category, thumbnail=details["thumbnail"],
-        )  # fmt: skip
-        return {"action": "started", "job": job, "always": details["always"]}
+            current.user.id, url, kind, preset.options, folder.target, title, thumbnail=thumbnail
+        )
+        return {"action": "started", "job": job, "always": True}
 
     @app.get("/api/inbox")
     def inbox(app: App, current: Full) -> list[dict[str, Any]]:
-        return app.inbox.list(current.user.id)
+        return [
+            {key: value for key, value in entry.items() if key != "tags"}
+            for entry in inbox_entries(app, current)
+        ]
 
     @app.post("/api/inbox", status_code=201)
     def add_to_inbox(body: ShareBody, app: App, current: Adding) -> dict[str, int]:
         url = app.registry.check(body.url, app.config.allow_private_urls)
         return {"id": app.inbox.add(current.user.id, url, body.title)}
+
+    @app.post("/api/inbox/many", status_code=201)
+    def add_many_to_inbox(body: LinksBody, app: App, current: Adding) -> dict[str, Any]:
+        """Keep several links. One that is not valid does not stop the others."""
+        links: list[str] = []
+        rejected: list[dict[str, str]] = []
+        for url in body.urls:
+            try:
+                if len(url) > 4000:
+                    raise ValueError("This is not a valid link.")
+                links.append(app.registry.check(url, app.config.allow_private_urls))
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                # The module of a package may fail in any way.
+                rejected.append({"url": url, "reason": str(error)})
+        ids = app.inbox.add_all(current.user.id, list(dict.fromkeys(links)))
+        return {"ids": ids, "rejected": rejected}
+
+    @app.post("/api/inbox/offers")
+    def offers(body: ChosenBody, app: App, current: Full) -> dict[str, Any]:
+        """Tell what can be decided for several links of the inbox at once."""
+        return offer_together(app, current, body.ids)
 
     @app.delete("/api/inbox/{inbox_id}")
     def remove_from_inbox(inbox_id: int, app: App, current: Full) -> None:
@@ -1103,74 +1168,63 @@ def add_link_routes(app: FastAPI) -> None:
 
 
 def add_library_routes(app: FastAPI) -> None:
-    """Presets, categories and sites."""
+    """Folders, presets and what is always used."""
+
+    @app.get("/api/folders")
+    def folders(app: App, current: Full) -> list[dict[str, Any]]:
+        return [folder.public() for folder in app.library.folders(current.user)]
+
+    @app.post("/api/folders", status_code=201)
+    def add_folder(body: FolderBody, app: App, current: Full) -> dict[str, Any]:
+        return app.library.add_folder(current.user, **body.model_dump()).public()
+
+    @app.put("/api/folders/{folder_id}")
+    def change_folder(
+        folder_id: int, body: FolderChangeBody, app: App, current: Full
+    ) -> dict[str, Any]:
+        return app.library.change_folder(current.user, folder_id, **body.model_dump()).public()
+
+    @app.put("/api/folders/{folder_id}/shared")
+    def share_folder(folder_id: int, body: SharedBody, app: App, current: Admin) -> dict[str, Any]:
+        return app.library.share_folder(current.user, folder_id, body.shared).public()
+
+    @app.post("/api/folders/{folder_id}/copy", status_code=201)
+    def copy_folder(folder_id: int, app: App, current: Full) -> dict[str, Any]:
+        return app.library.copy_folder(current.user, folder_id).public()
+
+    @app.delete("/api/folders/{folder_id}")
+    def delete_folder(folder_id: int, app: App, current: Full) -> None:
+        app.library.delete_folder(current.user, folder_id)
 
     @app.get("/api/presets")
     def presets(app: App, current: Full) -> dict[str, Any]:
         """Return the presets and the options a preset can have."""
         return {
-            "presets": app.library.presets(current.user),
+            "presets": [preset.public() for preset in app.library.presets(current.user)],
             "options": OPTIONS,
             "only_for": ONLY_FOR,
         }
 
     @app.post("/api/presets", status_code=201)
     def add_preset(body: PresetBody, app: App, current: Full) -> dict[str, int]:
-        return {"id": app.library.save_preset(current.user, **body.model_dump())}
+        return {"id": app.library.add_preset(current.user, **body.model_dump())}
 
     @app.put("/api/presets/{preset_id}")
-    def change_preset(preset_id: int, body: PresetBody, app: App, current: Full) -> None:
-        app.library.save_preset(current.user, **body.model_dump(), preset_id=preset_id)
-
-    @app.post("/api/presets/{preset_id}/default")
-    def set_default_preset(preset_id: int, app: App, current: Full) -> None:
-        app.library.set_default(current.user, preset_id)
+    def change_preset(preset_id: int, body: PresetChangeBody, app: App, current: Full) -> None:
+        app.library.change_preset(current.user, preset_id, **body.model_dump())
 
     @app.delete("/api/presets/{preset_id}")
     def delete_preset(preset_id: int, app: App, current: Full) -> None:
-        app.library.delete("presets", preset_id, current.user)
+        app.library.delete_preset(current.user, preset_id)
 
-    @app.get("/api/categories")
-    def categories(app: App, current: Full) -> list[dict[str, Any]]:
-        return app.library.categories(current.user)
+    @app.get("/api/always")
+    def always(app: App, current: Full) -> list[dict[str, Any]]:
+        """Return the sites the user is not asked about."""
+        return app.library.always(current.user)
 
-    @app.post("/api/categories", status_code=201)
-    def add_category(body: CategoryBody, app: App, current: Full) -> dict[str, int]:
-        return {"id": app.library.save_category(current.user, **body.model_dump())}
-
-    @app.put("/api/categories/{category_id}")
-    def change_category(category_id: int, body: CategoryBody, app: App, current: Full) -> None:
-        app.library.save_category(current.user, **body.model_dump(), category_id=category_id)
-
-    @app.delete("/api/categories/{category_id}")
-    def delete_category(category_id: int, app: App, current: Full) -> None:
-        app.library.delete("categories", category_id, current.user)
-
-    @app.get("/api/sites")
-    def sites(app: App, current: Full) -> dict[str, Any]:
-        """Return every site with its settings, and where the user is no longer asked."""
-        return {
-            "sites": [
-                {
-                    "id": site.id, "name": site.name, "urls": site.urls, "kinds": site.kinds,
-                    "package": site.package, **app.library.site_settings(site),
-                }
-                for site in app.registry.all()
-            ],
-            "always": app.library.always(current.user),
-        }  # fmt: skip
-
-    # Declared before the route below, because a site id can contain a slash.
-    @app.delete("/api/sites/always/{key:path}")
-    def ask_again(key: str, app: App, current: Full) -> None:
-        app.library.ask_again(current.user, key)
-
-    @app.patch("/api/sites/{site_id:path}")
-    def change_site(site_id: str, body: SiteBody, app: App, _: Admin) -> None:
-        site = app.registry.get(site_id)
-        if site.id != site_id:
-            raise LookupError("This site does not exist.")
-        app.library.change_site(site, **body.model_dump())
+    @app.delete("/api/always/{host}")
+    def ask_again(host: str, app: App, current: Full) -> None:
+        app.library.ask_again(current.user, host)
 
 
 def add_download_routes(app: FastAPI) -> None:
@@ -1188,27 +1242,31 @@ def add_download_routes(app: FastAPI) -> None:
 
     @app.post("/api/jobs", status_code=201)
     def add_job(body: JobBody, app: App, current: Adding) -> dict[str, Any]:
-        site, plan = plan_download(app, current, body)
+        plan = plan_download(app, current, body)
         job = app.queue.add(
-            current.user.id, body.url, body.kind, plan.options, plan.folder, body.title,
-            body.again, plan.category_id, plan.subfolder, body.thumbnail,
+            current.user.id, body.url, body.kind, plan.options, plan.folder.target, body.title,
+            body.again, body.thumbnail,
         )  # fmt: skip
-        after_download(app, current, body, site)
+        after_download(app, current, body, plan, body.always)
         return job
 
     @app.get("/api/jobs")
     def jobs(
         app: App, current: Full, view: Literal["queue", "history"] = "queue", search: str = "",
         before: int | None = None, group: int | None = None, kind: Kind | None = None,
-        status: str | None = None, category: int | None = None, user: int | None = None,
+        status: str | None = None, folder: int | None = None, user: int | None = None,
     ) -> list[dict[str, Any]]:  # fmt: skip
-        """List downloads. ``group`` selects one group, 0 only downloads without one."""
+        """List downloads. ``group`` selects one group, 0 only downloads without one.
+
+        ``folder`` finds everything that was loaded to the place of a folder or below it.
+        """
         statuses, limit = (ACTIVE, 20_000) if view == "queue" else (FINISHED, 100)
-        filters = {"kind": kind, "status": status, "category_id": category, "user_id": user}
+        filters = {"kind": kind, "status": status, "user_id": user}
         given_filters = {name: value for name, value in filters.items() if value is not None}
         return app.queue.find(
-            statuses, only_user(app, current), search, limit, before, group, given_filters
-        )
+            statuses, only_user(app, current), search, limit, before, group, given_filters,
+            app.library.folder(current.user, folder).full_path if folder is not None else None,
+        )  # fmt: skip
 
     @app.get("/api/jobs/{job_id}/log")
     def job_log(job_id: int, app: App, current: Full) -> dict[str, str]:
@@ -1249,27 +1307,28 @@ def add_download_routes(app: FastAPI) -> None:
 
     @app.post("/api/groups", status_code=201)
     def add_group(body: GroupBody, app: App, current: Adding) -> dict[str, Any]:
-        site, plan = plan_download(app, current, body)
+        plan = plan_download(app, current, body)
         entries = [(entry.url, entry.title, entry.thumbnail) for entry in body.entries]
         result = app.queue.add_group(
-            current.user.id, body.url, body.title, entries, body.kind, plan.options, plan.folder,
-            body.again, plan.category_id, plan.subfolder,
+            current.user.id, body.url, body.title, entries, body.kind, plan.options,
+            plan.folder.target, body.again,
         )  # fmt: skip
-        after_download(app, current, body, site)
+        after_download(app, current, body, plan)
         return result
 
-    @app.patch("/api/jobs/category")
-    def change_category(body: TargetBody, app: App, current: Full) -> None:
-        """Change the category; files that are already there move along."""
+    @app.patch("/api/jobs/folder")
+    def change_job_folder(body: TargetBody, app: App, current: Full) -> None:
+        """Change the folder; files that are already there move along."""
+        folder = app.library.folder(current.user, body.folder)
+        # Everything is checked before the first file moves.
         for job_id in body.jobs:
             job = visible_job(app, current, job_id)
-            site = app.registry.get(job["site_id"])
-            owner = app.users.get(job["user_id"])
-            if body.category is not None:
-                # The person who changes it must be able to see the category.
-                app.library.folder(current.user, site, job["kind"], body.category, "")
-            folder = app.library.folder(owner, site, job["kind"], body.category, job["subfolder"])
-            app.queue.change_folder(job_id, folder, body.category, job["subfolder"])
+            if folder.user_id not in (None, job["user_id"]):
+                raise LookupError(NO_FOLDER)
+            if folder.kind != job["kind"]:
+                raise ValueError("This folder is made for another type.")
+        for job_id in body.jobs:
+            app.queue.change_folder(job_id, folder.target)
 
     @app.post("/api/groups/{group_id}/{action}")
     def group_action(
@@ -1315,7 +1374,7 @@ def add_download_routes(app: FastAPI) -> None:
         if (user_id := only_user(app, current)) is not None:
             where, args = where + " AND user_id = ?", [since, user_id]  # type: ignore[list-item]
         rows = app.db.all(f"SELECT * FROM stats WHERE {where} ORDER BY day", *args)
-        return [dict(row) for row in rows]
+        return [{**row, "site_name": app.registry.name(row["site_id"])} for row in rows]
 
     @app.get("/api/events", response_class=EventSourceResponse)
     async def events(request: Request, app: App, current: Full) -> AsyncIterator[ServerSentEvent]:
@@ -1383,8 +1442,7 @@ def add_admin_routes(app: FastAPI) -> None:
     @app.patch("/api/settings")
     def change_settings(body: SettingsBody, app: App, _: Admin) -> dict[str, Any]:
         for name, value in given(body).items():
-            is_folder = name.startswith("folder_")
-            app.db.save_setting(name, net.clean_folder(value) if is_folder else value)
+            app.db.save_setting(name, value)
         app.queue.wake()
         return {name: app.db.setting(name) for name in SettingsBody.model_fields}
 

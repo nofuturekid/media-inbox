@@ -4,12 +4,13 @@ import json
 import os
 import sqlite3
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from . import usernames
+from . import net, usernames
 
 
 def _separate_usernames(connection: sqlite3.Connection) -> None:
@@ -26,6 +27,140 @@ def _separate_usernames(connection: sqlite3.Connection) -> None:
                 "UPDATE users SET username = ?, display_name = ? WHERE id = ?",
                 (names[user_id], name, user_id),
             )
+
+
+_FOLDERS = """
+    -- Main folders decide owner, type and switches. The ones inside take them over.
+    -- A main folder without a user is shared.
+    CREATE TABLE folders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        parent_id INTEGER REFERENCES folders(id) ON DELETE CASCADE,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        kind TEXT CHECK (kind IN ('video', 'audio', 'images')),
+        tags TEXT NOT NULL DEFAULT '[]',
+        nfo INTEGER NOT NULL DEFAULT 0,
+        detailed_names INTEGER NOT NULL DEFAULT 0,
+        fixed INTEGER NOT NULL DEFAULT 0,
+        CHECK ((parent_id IS NULL) = (kind IS NOT NULL)),
+        CHECK (
+            parent_id IS NULL
+            OR (user_id IS NULL AND NOT nfo AND NOT detailed_names AND NOT fixed)
+        )
+    );
+    CREATE INDEX folders_parent ON folders(parent_id);
+    INSERT INTO folders (name, path, kind, fixed) VALUES
+        ('Videos', 'videos', 'video', 1), ('Music', 'music', 'audio', 1),
+        ('Pictures', 'pictures', 'images', 1);
+    DROP TABLE choices;
+    DROP TABLE default_presets;
+    DROP TABLE site_settings;
+    ALTER TABLE jobs DROP COLUMN category_id;
+    ALTER TABLE jobs DROP COLUMN subfolder;
+    DROP TABLE categories;
+    ALTER TABLE users DROP COLUMN folder;
+    ALTER TABLE jobs ADD COLUMN folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL;
+    ALTER TABLE jobs ADD COLUMN nfo INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN detailed_names INTEGER NOT NULL DEFAULT 0;
+    DROP TABLE presets;
+    -- Without a name, a preset is called after its options.
+    CREATE TABLE presets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL CHECK (kind IN ('video', 'audio', 'images')),
+        options TEXT NOT NULL
+    );
+    INSERT INTO presets (kind, options) VALUES
+        ('video', '{"height": "1080", "container": "mp4"}'),
+        ('video', '{"height": "720", "container": "mp4"}'),
+        ('video', '{"height": "best", "container": "mkv"}'),
+        ('audio', '{"format": "mp3", "bitrate": "192"}'),
+        ('audio', '{"format": "mp3", "bitrate": "128"}'),
+        ('audio', '{"format": "best"}'),
+        ('images', '{"format": "original"}');
+    -- What a user took last for a host and type, and whether to stop asking. The empty host
+    -- stands for the last preset of this type anywhere.
+    CREATE TABLE choices (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        host TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        preset_id INTEGER REFERENCES presets(id) ON DELETE SET NULL,
+        folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+        always INTEGER NOT NULL DEFAULT 0,
+        changed_at REAL NOT NULL,
+        PRIMARY KEY (user_id, host, kind)
+    );
+    ALTER TABLE inbox ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+    DELETE FROM settings WHERE key IN
+        ('folder_video', 'folder_audio', 'folder_images', 'presets_created')
+"""
+
+
+def _start_with_folders(connection: sqlite3.Connection) -> None:
+    """Replace categories, site folders and presets of version 2 by the first folders."""
+    _forget_included_sites(connection)
+    # Not executescript: it would end the transaction.
+    for statement in _FOLDERS.split(";"):
+        connection.execute(statement)
+
+
+def _forget_included_sites(connection: sqlite3.Connection) -> None:
+    """Treat links of the sites that were part of the app like all other links.
+
+    Their ids have no package in front. What was loaded stays known, now by host and id.
+    """
+    included = "site_id != 'generic' AND site_id NOT LIKE '%/%'"
+    hosts: dict[str, Counter[str]] = {}
+    for row in connection.execute(
+        f"SELECT site_id, url FROM memory WHERE {included} "
+        f"UNION ALL SELECT site_id, url FROM jobs WHERE {included}"
+    ):
+        if host := net.host(row["url"]):
+            hosts.setdefault(row["site_id"], Counter())[host] += 1
+    for table in ("memory", "jobs"):
+        connection.execute(
+            f"UPDATE OR REPLACE {table} SET media_id = substr(media_id, 5) "
+            "WHERE site_id = 'generic' AND media_id LIKE 'www.%:%'"
+        )
+    for row in connection.execute(f"SELECT * FROM memory WHERE {included}").fetchall():
+        keys = [row["media_id"]]
+        if row["media_id"] != row["url"]:
+            # One item has several addresses, often on another host than the link that was shared.
+            usual = [host for host, _ in hosts.get(row["site_id"], Counter()).most_common(3)]
+            own = net.host(row["url"])
+            keys = [f"{host}:{row['media_id']}" for host in {own, *usual} if host] or keys
+        connection.executemany(
+            "INSERT OR IGNORE INTO memory VALUES ('generic', ?, ?, ?, ?, ?)",
+            [(key, row["kind"], row["url"], row["user_id"], row["created_at"]) for key in keys],
+        )
+    connection.execute(f"DELETE FROM memory WHERE {included}")
+    for row in connection.execute(
+        f"SELECT id, url, media_id FROM jobs WHERE {included} AND media_id NOT IN ('', url)"
+    ).fetchall():
+        if host := net.host(row["url"]):
+            connection.execute(
+                "UPDATE jobs SET media_id = ? WHERE id = ?",
+                (f"{host}:{row['media_id']}", row["id"]),
+            )
+    connection.execute(f"UPDATE jobs SET site_id = 'generic' WHERE {included}")
+    for site_id, found in hosts.items():
+        # The statistics keep one line for each of them, now under its usual host.
+        connection.execute(
+            "INSERT INTO stats SELECT day, user_id, ?, kind, downloads, failed, bytes, seconds "
+            "FROM stats WHERE site_id = ? ON CONFLICT DO UPDATE SET "
+            "downloads = downloads + excluded.downloads, failed = failed + excluded.failed, "
+            "bytes = bytes + excluded.bytes, seconds = seconds + excluded.seconds",
+            (found.most_common(1)[0][0], site_id),
+        )
+        connection.execute("DELETE FROM stats WHERE site_id = ?", (site_id,))
+    # Some of them offered video only; every other link offers its sound as well.
+    connection.execute(
+        """UPDATE inbox SET kinds = '["video", "audio"]' """
+        f"""WHERE kinds = '["video"]' AND {included}"""
+    )
+    connection.execute(f"UPDATE inbox SET site_id = 'generic' WHERE {included}")
 
 
 # Append new steps; never edit a step that has been released.
@@ -237,12 +372,10 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     -- Whether the device is a phone or tablet; it is recognized whenever the app starts on it.
     ALTER TABLE devices ADD COLUMN phone INTEGER NOT NULL DEFAULT 0;
     """,
+    _start_with_folders,
 ]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "folder_video": "videos",
-    "folder_audio": "music",
-    "folder_images": "pictures",
     "login": "off",
     "parallel": 3,
     # A conversion keeps one core busy; the other half is for everything else.

@@ -40,7 +40,6 @@ class User:
     has_password: bool
     language: str
     theme: str
-    folder: str
 
 
 @dataclass(frozen=True)
@@ -97,7 +96,7 @@ def _user(row: sqlite3.Row) -> User:
     return User(
         row["id"], row["username"], row["display_name"], row["display_name"] or row["username"],
         bool(row["is_admin"]), bool(row["disabled"]),
-        row["password_hash"] is not None, row["language"], row["theme"], row["folder"],
+        row["password_hash"] is not None, row["language"], row["theme"],
     )  # fmt: skip
 
 
@@ -158,9 +157,7 @@ class Users:
 
     def update(self, user_id: int, **changes: object) -> User:
         """Change fields of a user, keeping at least one active administrator."""
-        allowed = {
-            "username", "display_name", "is_admin", "disabled", "language", "theme", "folder",
-        }  # fmt: skip
+        allowed = {"username", "display_name", "is_admin", "disabled", "language", "theme"}
         assert set(changes) <= allowed
         with self.db.transaction():
             self.get(user_id)
