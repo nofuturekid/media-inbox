@@ -16,8 +16,7 @@ from media_inbox import jobs as jobs_module
 from media_inbox.config import Config
 from media_inbox.db import Database
 from media_inbox.events import EventHub
-from media_inbox.jobs import JobQueue
-from media_inbox.library import Library
+from media_inbox.jobs import JobQueue, Target
 from media_inbox.loaders import Task
 from media_inbox.loaders.video import build_args
 from media_inbox.naming import MAX_BYTES, split_title, video_height, video_name
@@ -137,14 +136,14 @@ class FakeLoader:
 @pytest.fixture
 def setup(
     db: Database, config: Config, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[JobQueue, FakeLoader, Library]]:
+) -> Iterator[tuple[JobQueue, FakeLoader]]:
     package = config.config_dir / "packages/demo"
-    for site, extra in (("clips", "detailed_names = true\nnfo = true\n"), ("plain", "")):
+    for site in ("clips", "plain"):
         folder = package / "sites" / site
         folder.mkdir(parents=True)
         (folder / "site.toml").write_text(
             f'name = "{site}"\nurls = ["{site}.example"]\nkinds = ["video", "audio", "images"]\n'
-            f"title_remove = ['\\s+[-|] Clip Site$']\n{extra}"
+            f"title_remove = ['\\s+[-|] Clip Site$']\n"
         )
         (folder / "module.py").write_text(
             "from media_inbox.sites import Item\n"
@@ -156,14 +155,13 @@ def setup(
     monkeypatch.setattr(jobs_module, "video_height", lambda _: 720)
     user, registry, loader = Users(db).main(), SiteRegistry(), FakeLoader()
     PackageManager(db, registry, config.config_dir)
-    library = Library(db, registry)
     queue = JobQueue(
         db, config, registry, Context(False, lambda _: {}), EventHub(),
-        dict.fromkeys(("video", "audio", "images"), loader), library.site_settings,
+        dict.fromkeys(("video", "audio", "images"), loader),
     )  # fmt: skip
     queue.start()
     assert user.id == 1
-    yield queue, loader, library
+    yield queue, loader
     queue.close()
 
 
@@ -173,12 +171,18 @@ def finish(queue: JobQueue, *jobs: dict[str, Any]) -> list[list[str]]:
     return [queue.get(job["id"])["files"] for job in jobs]
 
 
-def add(queue: JobQueue, site: str = "clips", kind: str = "video") -> dict[str, Any]:
+BOTH = Target(nfo=True, detailed_names=True)
+
+
+def add(
+    queue: JobQueue, site: str = "clips", kind: str = "video", target: Target = BOTH
+) -> dict[str, Any]:
     return queue.add(
         1,
         f"https://{site}.example/1",
         kind,
         {"height": "1080"} if kind == "video" else {},
+        target,
         again=True,
     )
 
@@ -187,7 +191,7 @@ GOOD = "Ann_Example_and_Bob_Sample_-_A_Day_Out_[720p]"
 
 
 def test_name_and_nfo(setup: Any, config: Config) -> None:
-    queue, _, _ = setup
+    queue, _ = setup
     files = finish(queue, add(queue))[0]
     # The height of the file counts, not the requested 1080.
     assert files == [f"{GOOD}.mp4", f"{GOOD}.nfo"]
@@ -202,21 +206,20 @@ def test_name_and_nfo(setup: Any, config: Config) -> None:
     assert movie.findtext("tag") == "Cy Tagged"
 
 
-def test_other_sites_and_kinds_do_not_change(setup: Any) -> None:
-    queue, _, library = setup
-    title = "Ann_Example_-_A_Day_Out"
-    assert finish(queue, add(queue, "plain"))[0] == [f"{title}.mp4"]
-    assert finish(queue, add(queue, "plain", "audio"))[0] == [f"{title}.mp3"]
+def test_folders_without_switches_and_other_kinds(setup: Any) -> None:
+    queue, _ = setup
+    title, plain = "Ann_Example_-_A_Day_Out", Target()
+    assert finish(queue, add(queue, target=plain))[0] == [f"{title}.mp4"]
+    assert finish(queue, add(queue, kind="audio", target=plain))[0] == [f"{title}.mp3"]
+    # Performers and resolution are for videos only.
     assert finish(queue, add(queue, kind="audio"))[0][0] == f"{title}_(2).mp3"
-    assert finish(queue, add(queue, "plain", "images"))[0] == [f"{title}/001.jpg"]
-    # The setting can be switched for a site.
-    library.change_site(queue.registry.get("demo/clips"), detailed_names=False)
+    assert finish(queue, add(queue, kind="images", target=plain))[0] == [f"{title}/001.jpg"]
     # Number 2 is not free: its .nfo belongs to the audio file above.
-    assert finish(queue, add(queue))[0][0] == f"{title}_(3).mp4"
+    assert finish(queue, add(queue, target=plain))[0][0] == f"{title}_(3).mp4"
 
 
 def test_taken_names_get_a_number(setup: Any, config: Config) -> None:
-    queue, _, _ = setup
+    queue, _ = setup
     root = config.download_dir
     (root / f"{GOOD}.mp4").write_text("mine")
     (root / f"{GOOD}_(2).nfo").write_text("mine")
@@ -229,7 +232,7 @@ def test_taken_names_get_a_number(setup: Any, config: Config) -> None:
 
 
 def test_same_name_at_the_same_moment(setup: Any, config: Config) -> None:
-    queue, loader, _ = setup
+    queue, loader = setup
     for _ in range(5):
         loader.barrier = threading.Barrier(3)
         for files in finish(queue, *(add(queue) for _ in range(3))):
@@ -242,7 +245,7 @@ def test_name_taken_while_finishing(
     setup: Any, config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another program creates the .nfo between planning and moving."""
-    queue, _, _ = setup
+    queue, _ = setup
     root, plan = config.download_dir, queue._plan_moves
 
     def planned(*args: Any) -> None:
@@ -257,7 +260,7 @@ def test_name_taken_while_finishing(
 
 @pytest.mark.parametrize("taken", [False, True])
 def test_crash_between_video_and_nfo(setup: Any, config: Config, db: Database, taken: bool) -> None:
-    queue, _, _ = setup
+    queue, _ = setup
     job = add(queue)
     finish(queue, job)
     root = config.download_dir
@@ -277,21 +280,21 @@ def test_crash_between_video_and_nfo(setup: Any, config: Config, db: Database, t
 
 
 def test_moving_keeps_both_names_together(setup: Any, config: Config) -> None:
-    queue, _, _ = setup
+    queue, _ = setup
     root = config.download_dir
     first, second = add(queue), add(queue)
     finish(queue, first, second)
     (root / "new").mkdir()
     (root / "new" / f"{GOOD}.nfo").write_text("mine")
-    queue.change_folder(second["id"], "new", None, "")
-    queue.change_folder(first["id"], "new", None, "")
+    queue.change_folder(second["id"], Target("new"))
+    queue.change_folder(first["id"], Target("new"))
     assert queue.get(second["id"])["files"] == [f"new/{GOOD}_(2).mp4", f"new/{GOOD}_(2).nfo"]
     assert queue.get(first["id"])["files"] == [f"new/{GOOD}_(3).mp4", f"new/{GOOD}_(3).nfo"]
     assert (root / "new" / f"{GOOD}.nfo").read_text() == "mine"
 
 
 def test_title_patterns(setup: Any, config: Config) -> None:
-    queue, _, _ = setup
+    queue, _ = setup
     site = queue.registry.get("demo/clips")
     assert site.clean_title("A Day Out - Clip Site") == "A Day Out"
     assert site.clean_title("Clip Site visits us") == "Clip Site visits us"

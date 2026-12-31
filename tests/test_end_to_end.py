@@ -239,10 +239,12 @@ def test_fixed_bitrate_is_really_constant(
         if "-q:a" in source:
             assert len(set(mp3_bitrates(original.read_bytes()))) > 1
     options = {"format": "mp3", "bitrate": bitrate}
-    preset = {"name": "Car", "kind": "audio", "options": options, "subfolder": "Car"}
+    preset = {"name": "Car", "kind": "audio", "options": options}
     number = app.call("POST", "/api/presets", preset)["id"]
+    folder = app.call("POST", "/api/folders", {"name": "Car", "kind": "audio"})["id"]
     url = f"http://127.0.0.1:{media.server_port}/{path}"
-    app.call("POST", "/api/jobs", {"url": url, "kind": "audio", "preset": number})
+    body = {"url": url, "kind": "audio", "preset": number, "folder": folder}
+    app.call("POST", "/api/jobs", body)
     job = wait_for(lambda: app.job("history"), 40)
     assert job["status"] == "done", job
     assert job["files"] == [f"music/Car/{path[:4]}.mp3"]
@@ -336,10 +338,7 @@ def test_direct_media_address(app: App, media: Media) -> None:
     site = app.root / "config/packages/demo/sites/clips"
     site.mkdir(parents=True)
     (site.parent.parent / "package.toml").write_text('id = "demo"\napi = 1\n')
-    (site / "site.toml").write_text(
-        'name = "Clips"\nurls = ["127.0.0.1"]\nkinds = ["video"]\n'
-        "detailed_names = true\nnfo = true\n"
-    )
+    (site / "site.toml").write_text('name = "Clips"\nurls = ["127.0.0.1"]\nkinds = ["video"]\n')
     base = f"http://127.0.0.1:{media.server_port}"
     (site / "module.py").write_text(
         "from media_inbox.sites import Item\n"
@@ -348,13 +347,15 @@ def test_direct_media_address(app: App, media: Media) -> None:
         f"        media_url='{base}/clip.mp4')\n"
     )
     app.call("POST", "/api/packages/reload")
-    app.call("POST", "/api/jobs", {"url": f"{base}/watch/7", "kind": "video"})
+    body = {"name": "Films", "kind": "video", "nfo": True, "detailed_names": True}
+    folder = app.call("POST", "/api/folders", body)["id"]
+    app.call("POST", "/api/jobs", {"url": f"{base}/watch/7", "kind": "video", "folder": folder})
     job = wait_for(lambda: app.job("history"), 20)
     # The file is 360 lines high, although the preset allows 1080.
-    name = "videos/Ann_Example_-_Real_title_[360p]"
+    name = "videos/Films/Ann_Example_-_Real_title_[360p]"
     assert job["files"] == [f"{name}.mp4", f"{name}.nfo"], job
-    folder = app.root / "downloads/videos"
-    assert sorted(f"videos/{path.name}" for path in folder.iterdir()) == job["files"]
+    films = app.root / "downloads/videos/Films"
+    assert sorted(f"videos/Films/{path.name}" for path in films.iterdir()) == job["files"]
 
 
 def test_events(app: App, media: Media) -> None:

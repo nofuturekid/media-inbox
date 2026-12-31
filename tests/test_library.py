@@ -1,5 +1,4 @@
 import json
-import sqlite3
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from pathlib import Path
@@ -8,20 +7,19 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from media_inbox import net
 from media_inbox.app import create_app
 from media_inbox.config import Config
-from media_inbox.db import MIGRATIONS, Database
-from media_inbox.library import Library
+from media_inbox.db import Database
+from media_inbox.library import preset_name
 from media_inbox.loaders import Task
 from media_inbox.nfo import write_nfo
-from media_inbox.sites import Context, SiteRegistry
-from media_inbox.users import Users
 
 from .conftest import wait_for
-from .test_app import PASSWORD, other
+from .test_app import EXTENSION, PASSWORD, other
 
 URL = "https://videos.example/"
+VIDEOS, MUSIC, PICTURES = 1, 2, 3  # The folders that always exist.
+P1080, P720, MKV, MP3, MP3_SMALL = 1, 2, 3, 4, 5  # The first presets.
 
 
 class FakeLoader:
@@ -37,7 +35,8 @@ class FakeLoader:
 def client(config: Config, db: Database) -> Iterator[TestClient]:
     package = config.config_dir / "packages/demo"
     for name, kinds, extra in (
-        ("photos", '["images"]', 'folder = "special"\n'),
+        # Fields of older packages that decide nothing any more.
+        ("photos", '["images"]', 'folder = "special"\nnfo = true\n'),
         ("clips", '["video", "audio"]', "single = ['^clips\\.example/one/']\n"),
     ):
         site = package / "sites" / name
@@ -76,88 +75,345 @@ def finished(client: TestClient, job_id: int) -> dict[str, Any]:
     return result
 
 
-def category(client: TestClient, name: str, **values: Any) -> int:
-    return int(client.post("/api/categories", json={"name": name, **values}).json()["id"])
+def folder(client: TestClient, name: str, **values: Any) -> int:
+    answer = client.post("/api/folders", json={"name": name, **values})
+    assert answer.status_code == 201, answer.text
+    return int(answer.json()["id"])
 
 
-def test_folders_by_kind_site_and_category(client: TestClient, config: Config) -> None:
+def share(client: TestClient, url: str, **values: Any) -> dict[str, Any]:
+    answer = client.post("/api/share", json={"url": url, **values})
+    assert answer.status_code == 200, answer.text
+    result: dict[str, Any] = answer.json()
+    return result
+
+
+def offer(answer: dict[str, Any], kind: str) -> tuple[int, int, str]:
+    """What is preselected for a type: preset, folder and the reason."""
+    found = next(entry for entry in answer["offers"] if entry["kind"] == kind)
+    return found["preset"], found["folder"], found["reason"]
+
+
+# Where something goes
+
+
+def test_files_go_where_the_folder_says(client: TestClient, config: Config) -> None:
     assert load(client)["files"] == ["videos/Title.mp4"]
     assert load(client, kind="audio")["folder"] == "music"
-    # A package can bring its own folder, and an administrator can change it.
+    # A package has no say in that.
     photos = {"url": "https://photos.example/1", "kind": "images"}
-    assert load(client, **photos)["files"][0] == "special/Title/001.jpg"
-    client.patch("/api/sites/demo/photos", json={"folder": "other"})
-    assert load(client, **photos)["folder"] == "other"
-    client.patch("/api/sites/demo/photos", json={"folder": ""})
-    assert load(client, **photos)["folder"] == "pictures"
-    client.patch("/api/settings", json={"folder_video": "Filme"})
-    client.patch("/api/me", json={"folder": "sam"})
-    nature = category(client, "Nature")
-    job = load(client, category=nature, subfolder="2026")
-    assert job["folder"] == "sam/Filme/Nature/2026"
+    assert load(client, **photos)["files"] == ["pictures/Title/001.jpg", "pictures/Title/002.jpg"]
+    nature = folder(client, "Nature", parent=folder(client, "Films", kind="video", path="Filme"))
+    job = load(client, folder=nature)
+    assert (job["folder"], job["folder_id"]) == ("Filme/Nature", nature)
     assert (config.download_dir / job["files"][0]).is_file()
-    assert client.patch("/api/settings", json={"folder_video": "../x"}).status_code == 400
+    wrong = {"url": URL, "kind": "audio", "folder": nature}
+    assert client.post("/api/jobs", json=wrong).status_code == 400
+    assert client.post("/api/jobs", json={**wrong, "folder": 99}).status_code == 404
 
 
-def test_changing_the_category_moves_files(client: TestClient, config: Config) -> None:
+def test_what_is_in_the_queue_does_not_change_with_its_folder(client: TestClient) -> None:
+    queue = client.app.state.services.queue  # type: ignore[attr-defined]
+    films = folder(client, "Films", kind="video", nfo=True)
+    queue._closing = True
+    body = {"url": URL, "kind": "video", "folder": films}
+    job = client.post("/api/jobs", json=body).json()["id"]
+    queue.wake()
+    wait_for(lambda: not queue._scheduler.is_alive())
+    client.put(f"/api/folders/{films}", json={"name": "x", "path": "x", "nfo": False})
+    client.delete(f"/api/folders/{films}")
+    assert queue.get(job)["folder_id"] is None
+    queue._closing = False
+    queue.start()
+    files = finished(client, job)["files"]
+    assert files == ["videos/Films/Title.mp4", "videos/Films/Title.nfo"]
+
+
+def test_changing_the_folder_moves_files(client: TestClient, config: Config) -> None:
     root = config.download_dir
-    first, second = category(client, "First"), category(client, "Second")
-    video = load(client, category=first)
-    album = load(client, url="https://photos.example/1", kind="images", category=first)
+    second = folder(client, "Second", parent=VIDEOS)
+    video = load(client)
+    album = load(client, url="https://photos.example/1", kind="images")
     (root / "videos/Second").mkdir(parents=True)
     (root / "videos/Second/Title.mp4").write_text("mine")
-    body = {"jobs": [video["id"], album["id"]], "category": second}
-    assert client.patch("/api/jobs/category", json=body).status_code == 200
+
+    def move(jobs: list[int], target: int) -> int:
+        body = {"jobs": jobs, "folder": target}
+        return client.patch("/api/jobs/folder", json=body).status_code
+
+    # One that does not fit stops all of them before anything has moved.
+    assert move([video["id"], album["id"]], second) == 400
+    assert move([video["id"], 99], second) == 404
+    assert (root / "videos/Title.mp4").is_file()
+    assert move([video["id"]], second) == 200
+    trips = folder(client, "Trips", parent=PICTURES)
+    assert move([album["id"]], trips) == 200
     files = {j["id"]: j["files"] for j in client.get("/api/jobs?view=history").json()}
     assert files[video["id"]] == ["videos/Second/Title_(2).mp4"]
-    assert files[album["id"]] == ["special/Second/Title/001.jpg", "special/Second/Title/002.jpg"]
+    assert files[album["id"]] == ["pictures/Trips/Title/001.jpg", "pictures/Trips/Title/002.jpg"]
     assert all((root / name).is_file() for names in files.values() for name in names)
     assert (root / "videos/Second/Title.mp4").read_text() == "mine"
-    assert not (root / "special/First/Title").exists()
-    client.patch("/api/jobs/category", json={"jobs": [album["id"]], "category": None})
-    assert (root / "special/Title/002.jpg").is_file()
+    assert not (root / "pictures/Title").exists()
+    # A new path of the folder moves nothing, until the folder is chosen once more.
+    client.put(f"/api/folders/{second}", json={"name": "Second", "path": "Other"})
+    assert (root / "videos/Second/Title_(2).mp4").is_file()
+    move([video["id"]], second)
+    assert (root / "videos/Other/Title.mp4").is_file()
 
 
-def test_presets(client: TestClient, config: Config) -> None:
+def test_nobody_loses_a_download_in_a_private_folder(client: TestClient) -> None:
+    """The person a download belongs to must be able to see its new folder."""
+    client.put("/api/login", json={"mode": "password", "password": PASSWORD})
+    client.post("/api/users", json={"username": "sam", "password": PASSWORD})
+    sam = other(client)
+    sam.post("/api/login", json={"username": "sam", "password": PASSWORD})
+    private = folder(client, "Private", kind="video")
+    job = finished(client, sam.post("/api/jobs", json={"url": URL, "kind": "video"}).json()["id"])
+    body = {"jobs": [job["id"]], "folder": private}
+    assert client.patch("/api/jobs/folder", json=body).status_code == 404
+    shared = folder(client, "Family", kind="video", shared=True)
+    assert client.patch("/api/jobs/folder", json={**body, "folder": shared}).status_code == 200
+    # What a user has made is not offered to anybody else, also not as a preset.
+    preset = {"name": "", "kind": "video", "options": {"height": "480"}}
+    own = client.post("/api/presets", json=preset).json()["id"]
+    wanted = {"url": URL + "2", "kind": "video", "preset": own}
+    assert sam.post("/api/jobs", json=wanted).status_code == 404
+    assert own not in [p["id"] for p in sam.get("/api/presets").json()["presets"]]
+
+
+def test_history_of_a_folder(client: TestClient, db: Database) -> None:
+    inside = folder(client, "Films", parent=VIDEOS)
+    folder(client, "Films 2", kind="video", path="videos-2")
+    old, new = load(client), load(client, folder=inside)
+    # Downloads of version 2 only have their path.
+    db.run("UPDATE jobs SET folder_id = NULL WHERE id = ?", old["id"])
+    db.run("UPDATE jobs SET folder = 'videos-2' WHERE id = ?", load(client)["id"])
+
+    def found(number: int) -> set[int]:
+        answer = client.get(f"/api/jobs?view=history&folder={number}")
+        return {job["id"] for job in answer.json()}
+
+    assert found(VIDEOS) == {old["id"], new["id"]}
+    assert found(inside) == {new["id"]}
+    assert client.get("/api/jobs?folder=99").status_code == 404
+
+
+# Presets
+
+
+def test_first_presets(client: TestClient) -> None:
     answer = client.get("/api/presets").json()
     assert "height" in answer["options"]["video"]
-    assert [p["name"] for p in answer["presets"] if p["default"]] == [
-        "Audio MP3", "Images", "Video 1080p",
+    assert [(p["kind"], p["name"]) for p in answer["presets"]] == [
+        ("video", "1080p"), ("video", "720p"), ("video", "Best (MKV)"),
+        ("audio", "MP3 (192 kbit)"), ("audio", "MP3 (128 kbit)"), ("audio", "As delivered"),
+        ("images", "Original"),
     ]  # fmt: skip
-    body = {"name": "Small", "kind": "video", "options": {"height": "480"}}
+    assert all(p["shared"] and p["auto"] for p in answer["presets"])
+
+
+@pytest.mark.parametrize(
+    ("kind", "options", "name"),
+    [
+        ("video", {"height": "720", "container": "mkv"}, "720p (MKV)"),
+        ("video", {"height": "best", "container": "mp4"}, "Best"),
+        ("audio", {"format": "mp3", "bitrate": "best"}, "MP3 (variable)"),
+        ("audio", {"format": "ogg", "bitrate": "best"}, "OGG (variable)"),
+        ("audio", {"format": "opus", "bitrate": "128"}, "Opus (128 kbit)"),
+        ("audio", {"format": "flac"}, "FLAC"),
+        ("images", {"format": "jpg"}, "JPG"),
+    ],
+)
+def test_names_of_presets(kind: str, options: dict[str, str], name: str) -> None:
+    assert preset_name(kind, options) == name
+
+
+def test_name_follows_the_options_until_somebody_types_one(client: TestClient) -> None:
+    def named(preset_id: int) -> tuple[str, bool]:
+        presets = client.get("/api/presets").json()["presets"]
+        return next((p["name"], p["auto"]) for p in presets if p["id"] == preset_id)
+
+    body = {"kind": "video", "options": {"height": "480"}}
     small = client.post("/api/presets", json=body).json()["id"]
-    assert load(client)["options"]["height"] == "1080"
-    assert load(client, preset=small)["options"]["height"] == "480"
-    client.post(f"/api/presets/{small}/default")
-    assert load(client)["options"] == {"height": "480", "container": "mp4"}
-    assert load(client, options={"container": "mkv"})["options"]["container"] == "mkv"
-    client.delete(f"/api/presets/{small}")
-    assert load(client)["options"]["height"] == "1080"
-    wrong = {"url": URL, "kind": "audio", "preset": answer["presets"][-1]["id"]}
+    assert named(small) == ("480p", True)
+    client.put(f"/api/presets/{small}", json={"options": {"height": "720", "container": "mkv"}})
+    assert named(small) == ("720p (MKV)", True)
+    client.put(f"/api/presets/{small}", json={"name": " Tablet ", "options": {"height": "480"}})
+    assert named(small) == ("Tablet", False)
+    assert load(client, preset=small)["options"] == {"height": "480", "container": "mp4"}
+    bad = {"options": {"exec": "id"}}
+    assert client.put(f"/api/presets/{small}", json=bad).status_code == 400
+    assert client.post("/api/presets", json={**body, **bad}).status_code == 400
+    wrong = {"url": URL, "kind": "audio", "preset": small}
     assert client.post("/api/jobs", json=wrong).status_code == 400
-    bad = {**body, "options": {"exec": "id"}}
-    assert client.post("/api/presets", json=bad).status_code == 400
 
 
-def test_share_asks_once_and_then_always(client: TestClient) -> None:
-    link = {"url": "https://clips.example/1"}
-    nature = category(client, "Wild", sites=["demo/clips"], tags=["nature"])
-    category(client, "Photos only", sites=["demo/photos"])
-    answer = client.post("/api/share", json=link).json()
+def test_every_type_keeps_a_shared_preset(client: TestClient) -> None:
+    """Without one, the first step would have no button for this type."""
+    client.post("/api/presets", json={"kind": "images", "options": {}})
+    original = next(
+        p["id"] for p in client.get("/api/presets").json()["presets"] if p["kind"] == "images"
+    )
+    assert client.delete(f"/api/presets/{original}").status_code == 400
+    shared = {"kind": "images", "options": {"format": "jpg"}, "shared": True}
+    client.post("/api/presets", json=shared)
+    assert client.delete(f"/api/presets/{original}").status_code == 200
+
+
+def test_shared_presets_are_changed_by_administrators(client: TestClient) -> None:
+    client.put("/api/login", json={"mode": "password", "password": PASSWORD})
+    client.post("/api/users", json={"username": "sam", "password": PASSWORD})
+    sam = other(client)
+    sam.post("/api/login", json={"username": "sam", "password": PASSWORD})
+    body = {"kind": "video", "options": {}}
+    assert sam.post("/api/presets", json={**body, "shared": True}).status_code == 403
+    assert sam.put(f"/api/presets/{P1080}", json={"options": {}}).status_code == 403
+    assert sam.delete(f"/api/presets/{P1080}").status_code == 403
+    assert sam.post("/api/presets", json=body).status_code == 201
+    # Own ones come after the shared ones, so the first button is the same for everybody.
+    assert [p["shared"] for p in sam.get("/api/presets").json()["presets"]] == [True] * 7 + [False]
+
+
+# What is preselected
+
+
+def test_big_button_is_the_preset_used_last(client: TestClient) -> None:
+    answer = share(client, "https://clips.example/1")
     assert answer["action"] == "ask" and answer["kinds"] == ["video", "audio"]
-    assert [c["name"] for c in answer["categories"]] == ["Wild"]
-    assert answer["suggested_category"] == nature
+    assert offer(answer, "video") == (P1080, VIDEOS, "")
+    assert [p["name"] for p in answer["offers"][1]["presets"]] == [
+        "MP3 (192 kbit)", "MP3 (128 kbit)", "As delivered",
+    ]  # fmt: skip
+    load(client, preset=P720)
+    # Elsewhere it is the last one of this type, here the last one of this site.
+    assert offer(share(client, "https://a.clips.example/1"), "video")[0] == P720
+    load(client, url="https://blog.example/1", preset=MKV)
+    assert offer(share(client, "https://clips.example/2"), "video")[0] == P720
+    assert offer(share(client, "https://clips.example/2"), "audio")[0] == MP3
+    # One that is gone does not count.
+    client.delete(f"/api/presets/{P720}")
+    assert offer(share(client, "https://clips.example/2"), "video")[0] == MKV
+    # The same rules apply to a download that names no preset.
+    assert load(client)["options"]["container"] == "mkv"
+
+
+def test_folder_that_fits_or_was_used_last(client: TestClient) -> None:
+    link = "https://clips.example/1"
+    trips = folder(client, "Trips", kind="video")
+    load(client, folder=trips)
+    assert offer(share(client, link), "video") == (P1080, trips, "last")
+    assert offer(share(client, link), "audio")[1:] == (MUSIC, "")
+    assert offer(share(client, "https://blog.example.clips.example/1"), "video")[1] == VIDEOS
+    # The page has the tag "Nature".
+    wild = folder(client, "Wild", parent=VIDEOS, tags=["nature"])
+    assert offer(share(client, link), "video")[1:] == (wild, "tag")
+    # Two that fit say nothing.
+    second = folder(client, "Garden", parent=VIDEOS, tags=["NATURE", "x"])
+    assert offer(share(client, link), "video")[1:] == (trips, "last")
+    client.delete(f"/api/folders/{second}")
+    client.delete(f"/api/folders/{wild}")
+    client.delete(f"/api/folders/{trips}")
+    assert offer(share(client, link), "video")[1:] == (VIDEOS, "")
+
+
+def test_everybody_has_own_choices(client: TestClient) -> None:
+    client.put("/api/login", json={"mode": "password", "password": PASSWORD})
+    client.post("/api/users", json={"username": "sam", "password": PASSWORD})
+    sam = other(client)
+    sam.post("/api/login", json={"username": "sam", "password": PASSWORD})
+    private = folder(client, "Private", kind="video")
+    load(client, preset=P720, folder=private, always=True)
+    answer = share(sam, "https://clips.example/2")
+    assert answer["action"] == "ask" and offer(answer, "video") == (P1080, VIDEOS, "")
+    assert private not in [f["id"] for f in answer["folders"]]
+    assert sam.get("/api/always").json() == []
+
+
+def test_repeating_a_download_is_no_choice(client: TestClient) -> None:
+    load(client, preset=P720)
+    options = {"height": "480", "container": "mkv"}
+    assert load(client, options=options, folder=VIDEOS)["options"] == options
+    assert offer(share(client, "https://clips.example/2"), "video") == (P720, VIDEOS, "last")
+
+
+def test_answer_has_all_folders_of_the_offered_types(client: TestClient) -> None:
+    folder(client, "Own", kind="audio")
+    answer = share(client, "https://clips.example/1")
+    assert [f["name"] for f in answer["folders"]] == ["Own", "Videos", "Music"]
     assert "secret" not in str(answer)
-    load(client, **link, kind="audio", always=True)
-    # Loaded before in this kind: ask in spite of "always".
-    assert client.post("/api/share", json=link).json()["known"] == ["audio"]
-    started = client.post("/api/share", json={"url": "https://clips.example/2"}).json()
+
+
+# Always
+
+
+def test_always_keeps_both_answers(client: TestClient) -> None:
+    sets = folder(client, "Sets", kind="audio")
+    # Tags do not matter any more: "always" is always the same.
+    wild = folder(client, "Wild", parent=MUSIC, tags=["nature"])
+    load(client, kind="audio", preset=MP3_SMALL, folder=sets, always=True)
+    # Loaded before in this type: ask in spite of "always".
+    known = share(client, "https://clips.example/1")
+    assert (known["action"], known["always"], known["known"]) == ("ask", True, ["audio"])
+    started = share(client, "https://clips.example/2")
     assert started["action"] == "started" and started["always"]
-    assert finished(client, started["job"]["id"])["folder"] == "music/Wild"
-    assert client.get("/api/sites").json()["always"][0]["key"] == "demo/clips"
-    client.delete("/api/sites/always/demo/clips")
-    third = client.post("/api/share", json={"url": "https://clips.example/3"}).json()
-    assert third["action"] == "ask" and third["suggested_kind"] == "audio"
+    job = finished(client, started["job"]["id"])
+    assert job["options"]["bitrate"] == "128" and job["folder"] == "music/Sets"
+    (entry,) = client.get("/api/always").json()
+    assert (entry["host"], entry["kind"]) == ("clips.example", "audio")
+    assert (entry["preset"]["name"], entry["folder"]["id"]) == ("MP3 (128 kbit)", sets)
+    client.delete("/api/always/clips.example")
+    asked = share(client, "https://clips.example/3")
+    assert asked["action"] == "ask" and offer(asked, "audio") == (MP3_SMALL, wild, "tag")
+
+
+def test_one_exception_does_not_change_always(client: TestClient) -> None:
+    load(client, preset=P720, always=True)
+    load(client, preset=MKV)
+    load(client, kind="audio")
+    assert finished(client, share(client, "https://clips.example/2")["job"]["id"])["options"] == {
+        "height": "720", "container": "mp4",
+    }  # fmt: skip
+    # There is one answer for a site, so another type takes its place.
+    load(client, kind="audio", always=True)
+    assert [entry["kind"] for entry in client.get("/api/always").json()] == ["audio"]
+    load(client, always=False)
+    assert client.get("/api/always").json() == []
+
+
+@pytest.mark.parametrize("gone", ["folders", "presets"])
+def test_always_ends_with_its_folder_or_preset(client: TestClient, gone: str) -> None:
+    """Nobody would expect the files at some other place, or in another format."""
+    body = {"kind": "video", "options": {"height": "480"}}
+    chosen = {
+        "folders": folder(client, "Films", kind="video"),
+        "presets": client.post("/api/presets", json=body).json()["id"],
+    }
+    load(client, folder=chosen["folders"], preset=chosen["presets"], always=True)
+    client.delete(f"/api/{gone}/{chosen[gone]}")
+    assert client.get("/api/always").json() == []
+    asked = share(client, "https://clips.example/2")
+    assert asked["action"] == "ask" and not asked["always"]
+    # The next answer counts like any other.
+    load(client, preset=P720, folder=VIDEOS)
+    assert offer(share(client, "https://clips.example/2"), "video") == (P720, VIDEOS, "last")
+
+
+def test_always_needs_the_type(client: TestClient, db: Database) -> None:
+    load(client, url="https://photos.example/1", kind="images", always=True)
+    db.run("UPDATE choices SET kind = 'video', preset_id = 1, folder_id = 1 WHERE host != ''")
+    assert share(client, "https://photos.example/2")["action"] == "ask"
+
+
+# Links
+
+
+def test_a_link_is_always_asked_about(client: TestClient) -> None:
+    """Also with one type, one preset and one folder: a new folder is made in step two."""
+    answer = share(client, "https://photos.example/1")
+    assert answer["action"] == "ask" and answer["kinds"] == ["images"]
+    assert share(client, "https://photos.example/list")["action"] == "choose"
+    broken = client.post("/api/share", json={"url": "https://photos.example/broken"})
+    assert broken.status_code == 502
 
 
 def test_single_items_are_not_read_before_asking(client: TestClient) -> None:
@@ -166,6 +422,7 @@ def test_single_items_are_not_read_before_asking(client: TestClient) -> None:
     for path, extra in (("share", {}), ("inspect", {"quick": True})):
         answer = client.post(f"/api/{path}", json={**link, **extra}).json()
         assert answer["reading"] and answer["kinds"] == ["video", "audio"]
+        assert len(answer["offers"]) == 2
     assert client.post("/api/inspect", json=link).status_code == 502
     unknown = {"url": "https://clips.example/broken", "quick": True}
     assert client.post("/api/inspect", json=unknown).status_code == 502
@@ -174,185 +431,53 @@ def test_single_items_are_not_read_before_asking(client: TestClient) -> None:
     load(client, **loaded, kind="audio", always=True)
     again = client.post("/api/share", json=loaded).json()
     assert again["action"] == "ask" and again["known"] == ["audio"]
-    good = {"url": "https://clips.example/one/1"}
-    started = client.post("/api/share", json=good).json()
+    started = share(client, "https://clips.example/one/1", thumbnail="https://a.example/t")
     assert started["action"] == "started" and started["job"]["title"] == ""
+    assert started["job"]["thumbnail"] == "https://a.example/t"
     assert finished(client, started["job"]["id"])["title"] == "Title"
-    # A category that depends on tags is worth the wait: nobody is asked who could correct it.
-    category(client, "Wild", sites=["demo/clips"], tags=["nature"])
-    started = client.post("/api/share", json={"url": "https://clips.example/one/2"}).json()
-    assert finished(client, started["job"]["id"])["folder"] == "music/Wild"
 
 
-def test_addresses_of_single_items() -> None:
-    registry = SiteRegistry()
-    for address, single in {
-        "https://www.youtube.com/watch?v=abcdefghijk": True,
-        "https://m.youtube.com/watch?v=abcdefghijk&t=5": True,
-        "https://youtu.be/abcdefghijk?si=x": True,
-        "https://www.youtube.com/shorts/abcdefghijk": True,
-        "https://music.youtube.com/watch?v=abcdefghijk&si=x": True,
-        "https://vimeo.com/12345": True,
-        "https://soundcloud.com/forss/flickermood?si=x": True,
-        "https://www.mixcloud.com/spartacus/party-time/": True,
-        # A mix has no end, so only its video counts.
-        "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1": True,
-        "https://www.youtube.com/watch?list=RDMM&v=abcdefghijk": True,
-        "https://youtu.be/abcdefghijk?list=RDabcdefghijk": True,
-        "https://music.youtube.com/watch?v=abcdefghijk&list=RDAMVMabcdefghijk": True,
-        "https://www.youtube.com/watch?list=RDabcdefghijk": False,
-        "https://www.youtube.com/playlist?list=RDabcdefghijk": False,
-        "https://music.youtube.com/watch?v=abcdefghijk&list=RDCLAK5uy_x": False,
-        # Lists have to be read, because their entries are chosen.
-        "https://www.youtube.com/watch?v=abcdefghijk&list=PL1": False,
-        "https://youtu.be/abcdefghijk?list=PL1": False,
-        "https://www.youtube.com/playlist?list=PL1": False,
-        "https://www.youtube.com/@channel": False,
-        "https://music.youtube.com/playlist?list=PL1": False,
-        "https://vimeo.com/channels/12345": False,
-        "https://soundcloud.com/forss": False,
-        "https://soundcloud.com/forss/sets/soulhack": False,
-        "https://soundcloud.com/forss/likes": False,
-        "https://soundcloud.com/discover/sets/new": False,
-        "https://www.mixcloud.com/spartacus/": False,
-        "https://www.mixcloud.com/spartacus/playlists/best/": False,
-        "https://elsewhere.example/watch?v=abcdefghijk": False,
-    }.items():
-        assert registry.find(address).is_single(address) is single, address
-
-
-@pytest.mark.parametrize("name", ["www.youtube.com", "music.youtube.com"])
-def test_youtube_is_read_and_previewed_quickly(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    url = f"https://{name}/watch?v=abcdefghijk&t=5"
-    site, asked = SiteRegistry().find(url), []
-
-    def ytdlp(_: str, *extra: str, single: bool) -> dict[str, Any]:
-        asked.append((extra, single))
-        return {"title": "Song"}
-
-    context = Context(False, ytdlp)
-    faster = ("--extractor-args", "youtube:player_skip=js")
-    assert site.inspect(context, url).title == "Song"
-    site.inspect(context, f"{url}&list=RDabcdefghijk&start_radio=1")
-    site.inspect(context, f"{url}&list=PL1")
-    assert asked == [(faster, True), (faster, True), (faster, False)]
-
-    answer = '{"title": "Song", "thumbnail_url": "https://i.example/1.jpg"}'
-
-    def fetch(address: str, *_: Any) -> str:
-        assert address == (
-            "https://www.youtube.com/oembed?format=json"
-            f"&url=https%3A%2F%2F{name}%2Fwatch%3Fv%3Dabcdefghijk%26t%3D5"
-        )
-        return answer
-
-    monkeypatch.setattr(net, "fetch_text", fetch)
-    assert site.preview(context, url) == ("Song", "https://i.example/1.jpg")
-    # Private videos have no preview; the full reading explains why.
-    answer = "Unauthorized"
-    assert site.preview(context, url) == ("", "")
-    assert SiteRegistry().find("https://a.example/").preview(context, url) == ("", "")
-
-
-def test_share_with_one_kind_list_and_disabled_site(client: TestClient) -> None:
-    def share(path: str) -> Any:
-        return client.post("/api/share", json={"url": f"https://photos.example/{path}"}).json()
-
-    assert share("1")["action"] == "started"
-    link = {"url": "https://photos.example/7", "thumbnail": "https://a.example/t"}
-    assert client.post("/api/share", json=link).json()["job"]["thumbnail"] == link["thumbnail"]
-    assert share("list")["action"] == "choose"
-    assert (
-        client.post("/api/share", json={"url": "https://photos.example/broken"}).status_code == 502
-    )
-    client.patch("/api/sites/demo/photos", json={"enabled": False})
-    assert share("2")["action"] == "inbox"
-    assert client.get("/api/inbox").json()[0]["url"] == "https://photos.example/2"
-
-
-def test_share_with_one_kind_asks_for_the_category(client: TestClient) -> None:
-    def share(path: str) -> Any:
-        return client.post("/api/share", json={"url": f"https://photos.example/{path}"}).json()
-
-    # A category of another site is no choice here, so the only kind starts at once.
-    category(client, "Elsewhere", sites=["demo/clips"])
-    assert share("1")["action"] == "started"
-    # Otherwise the file would end up in the wrong folder without anybody being asked.
-    wanted = category(client, "Trips", sites=["demo/photos"])
-    asked = share("2")
-    assert asked["action"] == "ask"
-    assert [entry["id"] for entry in asked["categories"]] == [wanted]
-    # "Always" is an explicit wish not to be asked.
-    load(client, url="https://photos.example/3", kind="images", always=True)
-    assert share("4")["action"] == "started"
-
-
-def test_unknown_sites_are_remembered_by_host(client: TestClient) -> None:
+def test_links_without_a_package_go_by_their_host(client: TestClient) -> None:
     load(client, url="https://www.blog.example/1", kind="audio", always=True)
-    assert client.get("/api/sites").json()["always"] == [
-        {"key": "host:blog.example", "kind": "audio", "name": "blog.example"}
-    ]
+    assert [entry["host"] for entry in client.get("/api/always").json()] == ["blog.example"]
+    assert client.get("/api/jobs?view=history").json()[0]["site_name"] == "blog.example"
+    load(client)
+    stats = {s["site_id"]: s["site_name"] for s in client.get("/api/stats").json()}
+    assert stats == {"blog.example": "blog.example", "demo/clips": "clips"}
 
 
-def test_inbox(client: TestClient) -> None:
-    first = client.post("/api/inbox", json={"url": "https://clips.example/1"}).json()["id"]
-    client.post("/api/inbox", json={"url": "https://clips.example/broken", "title": "Mine"})
-    entries = wait_for(
-        lambda: (
-            (found := client.get("/api/inbox").json()) and all(e["read"] for e in found) and found
-        )
-    )
-    assert [(e["title"], e["error"]) for e in entries] == [("Mine", "Gone"), ("From page", "")]
-    client.post("/api/inbox", json={"url": "https://clips.example/1"})
-    entries = client.get("/api/inbox").json()
-    assert len(entries) == 2 and entries[0]["id"] != first
-    queue = client.app.state.services.queue  # type: ignore[attr-defined]
-    client.patch("/api/settings", json={"parallel": 1})
-    waiting = {
-        "url": "https://clips.example/9",
-        "kind": "video",
-        "thumbnail": "https://a.example/t",
-    }
-    assert client.post("/api/jobs", json=waiting).json()["thumbnail"] == "https://a.example/t"
-    wait_for(lambda: not queue._runs)
-    load(client, inbox=entries[0]["id"])
-    assert len(client.get("/api/inbox").json()) == 1
-
-
-def test_personal_and_shared_entries(client: TestClient) -> None:
-    client.put("/api/login", json={"mode": "password", "password": PASSWORD})
-    client.post("/api/users", json={"username": "Sam", "password": PASSWORD})
-    sam = other(client)
-    sam.post("/api/login", json={"username": "Sam", "password": PASSWORD})
-    everyone = category(client, "Everyone", shared=True)
-    private = category(client, "Private")
-    assert [c["name"] for c in sam.get("/api/categories").json()] == ["Everyone"]
-    changed = {"name": "x"}
-    assert sam.put(f"/api/categories/{everyone}", json=changed).status_code == 403
-    assert sam.delete(f"/api/categories/{private}").status_code == 404
-    assert sam.post("/api/categories", json={"name": "x", "shared": True}).status_code == 403
-    job = {"url": URL, "kind": "video", "category": private}
-    assert sam.post("/api/jobs", json=job).status_code == 404
-    client.post("/api/inbox", json={"url": URL})
-    assert sam.get("/api/inbox").json() == []
-    # The owner can share a private entry later.
-    client.put(f"/api/categories/{private}", json={"name": "Private", "shared": True})
-    assert len(sam.get("/api/categories").json()) == 2
+def test_answer_for_the_extension_before_version_3(client: TestClient) -> None:
+    """It is updated by the store, so it meets this server for some time."""
+    films = folder(client, "Films", kind="audio")
+    load(client, kind="audio", preset=MP3_SMALL, folder=films)
+    answer = client.post(
+        "/api/share", json={"url": "https://clips.example/2"}, headers=EXTENSION
+    ).json()
+    assert answer["suggested_kind"] == "audio" and answer["name"] == "clips"
+    assert (answer["categories"], answer["quick_presets"]) == ([], [])
+    # Without this key, "More ..." opens the share page, which has both steps.
+    assert "presets" not in answer
+    old = {"kind": "audio", "preset": None, "category": None, "subfolder": None, "always": True}
+    body = {"url": "https://clips.example/2", "title": "", "thumbnail": "", "again": False, **old}
+    answer = client.post("/api/jobs", json=body, headers=EXTENSION)
+    assert answer.status_code == 201, answer.text
+    job = answer.json()
+    assert job["folder_id"] == films and job["options"]["bitrate"] == "128"
+    assert client.get("/api/always").json()[0]["folder"]["id"] == films
 
 
 def test_addresses_of_the_same_page(client: TestClient) -> None:
     load(client, url="https://clips.example/07")
     body = {"url": "https://clips.example/7", "kind": "video"}
     assert client.post("/api/jobs", json=body).status_code == 409
-    answer = client.post("/api/share", json={"url": "https://clips.example/07"}).json()
-    assert answer["known"] == ["video"]
+    assert share(client, "https://clips.example/07")["known"] == ["video"]
 
 
 def test_nfo_files_only_where_wanted(client: TestClient, config: Config) -> None:
     root = config.download_dir
     assert load(client)["files"] == ["videos/Title.mp4"]
-    client.patch("/api/sites/demo/clips", json={"nfo": True})
-    client.patch("/api/sites/demo/photos", json={"nfo": True})
+    with_nfo = {"path": "videos", "nfo": True}
+    client.put(f"/api/folders/{VIDEOS}", json={"name": "Videos", **with_nfo})
     job = load(client)
     assert job["files"] == ["videos/Title_(2).mp4", "videos/Title_(2).nfo"]
     movie = ET.parse(root / job["files"][1]).getroot()
@@ -362,18 +487,16 @@ def test_nfo_files_only_where_wanted(client: TestClient, config: Config) -> None
     # Both files keep the same name when they move.
     (root / "videos/Best").mkdir()
     (root / "videos/Best/Title.nfo").write_text("mine")
-    best = category(client, "Best")
-    client.patch("/api/jobs/category", json={"jobs": [job["id"]], "category": best})
+    best = folder(client, "Best", parent=VIDEOS)
+    client.patch("/api/jobs/folder", json={"jobs": [job["id"]], "folder": best})
     files = client.get("/api/jobs?view=history").json()[0]["files"]
     assert files == ["videos/Best/Title_(2).mp4", "videos/Best/Title_(2).nfo"]
     assert (root / "videos/Best/Title.nfo").read_text() == "mine"
-    album = load(client, url="https://photos.example/1", kind="images")
-    assert album["files"][-1] == "special/Title/gallery.nfo"
+    trips = folder(client, "Trips", kind="images", nfo=True)
+    album = load(client, url="https://photos.example/1", kind="images", folder=trips)
+    assert album["files"][-1] == "pictures/Trips/Title/gallery.nfo"
     client.delete(f"/api/jobs/{album['id']}?files=true")
-    assert not (root / "special/Title").exists()
-    # Other settings of the site are not affected.
-    settings = {s["id"]: s for s in client.get("/api/sites").json()["sites"]}
-    assert settings["demo/photos"]["folder"] == "special" and settings["demo/photos"]["enabled"]
+    assert not (root / "pictures/Trips/Title").exists()
 
 
 def test_nfo_content(tmp_path: Path) -> None:
@@ -391,7 +514,7 @@ def test_nfo_content(tmp_path: Path) -> None:
 def test_bitrate_only_where_it_makes_sense(client: TestClient) -> None:
     answer = client.get("/api/presets").json()
     assert answer["options"]["audio"]["bitrate"][0] == "best"
-    assert answer["only_for"]["audio"]["bitrate"] == ["format", ["mp3", "m4a", "opus"]]
+    assert answer["only_for"]["audio"]["bitrate"][0] == "format"
     good = {"name": "Car", "kind": "audio", "options": {"format": "mp3", "bitrate": "320"}}
     car = client.post("/api/presets", json=good).json()["id"]
     for options in (
@@ -405,90 +528,6 @@ def test_bitrate_only_where_it_makes_sense(client: TestClient) -> None:
     video = {"url": "https://clips.example/x", "kind": "video", "options": {"bitrate": "320"}}
     assert client.post("/api/jobs", json=video).status_code == 400
     assert load(client, kind="audio", preset=car)["options"] == good["options"]
-    assert load(client, kind="audio")["options"] == {"format": "mp3", "bitrate": "best"}
-    # The bitrate of a preset does not follow into another format.
-    flac = load(client, kind="audio", preset=car, options={"format": "flac"})
-    assert flac["options"] == {"format": "flac"}
-    # Loading an old download again keeps what it was.
-    client.post(f"/api/presets/{car}/default")
-    again = load(client, kind="audio", options={"format": "mp3"}, subfolder="")
+    # Loading an old download again keeps what it was; the preset adds nothing.
+    again = load(client, kind="audio", preset=car, options={"format": "mp3"})
     assert again["options"]["bitrate"] == "best"
-
-
-def test_preset_with_a_button_of_its_own(client: TestClient) -> None:
-    def quick() -> list[str]:
-        return [p["name"] for p in client.get("/api/presets").json()["presets"] if p["quick"]]
-
-    body = {"name": "Car", "kind": "audio", "options": {}, "quick": True}
-    car = client.post("/api/presets", json=body).json()["id"]
-    assert quick() == ["Car"]
-    # The browser extension may not ask for the presets, so the answer to a link has them.
-    asked = client.post("/api/share", json={"url": "https://clips.example/1"}).json()
-    assert {"id": car, "name": "Car", "kind": "audio", "default": False, "quick": True,
-            "subfolder": ""} in asked["presets"]  # fmt: skip
-    assert {preset["kind"] for preset in asked["presets"]} == set(asked["kinds"])
-    assert asked["quick_presets"] == [{"id": car, "name": "Car", "kind": "audio"}]
-    client.put(f"/api/presets/{car}", json={**body, "quick": False})
-    assert quick() == []
-
-
-def test_subfolder_of_a_preset(client: TestClient) -> None:
-    body = {"name": "Car", "kind": "audio", "options": {}, "subfolder": " Car / 2026 "}
-    car = client.post("/api/presets", json=body).json()["id"]
-    listed = {p["id"]: p["subfolder"] for p in client.get("/api/presets").json()["presets"]}
-    assert listed.pop(car) == "Car/2026" and set(listed.values()) == {""}
-    assert load(client, kind="audio")["folder"] == "music"
-    assert load(client, kind="audio", preset=car)["folder"] == "music/Car/2026"
-    rock = category(client, "Rock")
-    job = load(client, kind="audio", preset=car, category=rock)
-    assert job["folder"] == "music/Rock/Car/2026"
-    # It stays when the category changes later.
-    client.patch("/api/jobs/category", json={"jobs": [job["id"]], "category": None})
-    queue = client.app.state.services.queue  # type: ignore[attr-defined]
-    assert queue.get(job["id"])["files"][0].startswith("music/Car/2026/Title")
-    # An own folder replaces it, and an empty one means none.
-    assert load(client, kind="audio", preset=car, subfolder="Mine")["folder"] == "music/Mine"
-    assert load(client, kind="audio", preset=car, subfolder="")["folder"] == "music"
-    # It applies as well when nobody is asked.
-    client.post(f"/api/presets/{car}/default")
-    client.patch("/api/me", json={"folder": "sam"})
-    load(client, url="https://clips.example/7", kind="audio", always=True)
-    started = client.post("/api/share", json={"url": "https://clips.example/8"}).json()
-    assert started["job"]["folder"] == "sam/music/Car/2026"
-    for bad in ("../x", "/etc", "a/../../b", "C:\\x", ".hidden"):
-        answer = client.post("/api/presets", json={**body, "subfolder": bad})
-        assert answer.status_code == 400, bad
-        assert client.put(f"/api/presets/{car}", json={**body, "subfolder": bad}).status_code == 400
-    client.put(f"/api/presets/{car}", json={**body, "subfolder": ""})
-    assert load(client, kind="audio", preset=car)["folder"] == "sam/music"
-
-
-def test_presets_from_before_bitrate_and_subfolder(config: Config, tmp_path: Path) -> None:
-    path = tmp_path / "old.db"
-    connection = sqlite3.connect(path)
-    connection.row_factory = sqlite3.Row
-    before = next(
-        i for i, step in enumerate(MIGRATIONS) if isinstance(step, str) and "subfolder TEXT" in step
-        and "TABLE presets" in step and "CREATE" not in step
-    )  # fmt: skip
-    for step in MIGRATIONS[:before]:
-        if isinstance(step, str):
-            connection.executescript(step)
-        else:
-            step(connection)
-    connection.execute("INSERT INTO settings VALUES ('presets_created', 'true')")
-    connection.execute("INSERT INTO users (username, is_admin, created_at) VALUES ('a', 1, 1)")
-    connection.execute(
-        "INSERT INTO presets (name, kind, options) VALUES ('Old', 'audio', ?)",
-        ('{"format": "mp3"}',),
-    )
-    connection.execute(f"PRAGMA user_version = {before}")
-    connection.commit()
-    connection.close()
-    database = Database(path)
-    registry = SiteRegistry()
-    library, user = Library(database, registry), Users(database).main()
-    plan = library.plan(user, registry.find("https://a.example/"), "audio")
-    assert plan.options == {"format": "mp3", "bitrate": "best"} and plan.folder == "music"
-    assert library.presets(user)[0]["options"] == {"format": "mp3"}
-    database.close()

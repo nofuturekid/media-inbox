@@ -967,7 +967,8 @@ def add_oidc_routes(app: FastAPI) -> None:
 def plan_download(app: Services, current: Session, body: JobBody) -> Plan:
     """Combine a request with preset and folder."""
     # Choices belong to the host of the address that is loaded in the end.
-    url = app.registry.find(body.url).canonical(body.url)
+    url = body.url.strip()
+    url = app.registry.find(url).canonical(url)
     return app.library.plan(
         current.user, net.host(url), body.kind, body.preset, body.folder, body.options
     )

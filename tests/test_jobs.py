@@ -13,7 +13,7 @@ import pytest
 from media_inbox.config import Config
 from media_inbox.db import Database
 from media_inbox.events import EventHub
-from media_inbox.jobs import ACTIVE, FINISHED, AlreadyLoaded, JobQueue
+from media_inbox.jobs import ACTIVE, FINISHED, AlreadyLoaded, JobQueue, Target
 from media_inbox.loaders import Task
 from media_inbox.sites import Context, SiteRegistry
 from media_inbox.users import Users
@@ -27,6 +27,7 @@ class FakeLoader:
     """Writes one byte per step and waits while ``hold`` is set."""
 
     def __init__(self) -> None:
+        self.address = ""
         self.hold = False
         self.error = ""
         self.media_id = ""
@@ -35,7 +36,8 @@ class FakeLoader:
     def load(self, task: Task) -> list[Path]:
         path = task.work / "media.mp4"
         self.resumed_at.append(path.stat().st_size if path.exists() else 0)
-        task.report(title="A: title", media_id=self.media_id or task.url)
+        details = {"address": self.address} if self.address else {}
+        task.report(title="A: title", media_id=self.media_id or task.url, details=details)
         with path.open("ab") as file:
             file.write(b"x")
         while self.hold:
@@ -90,7 +92,7 @@ def add(queue: JobQueue, name: str = "a", **kwargs: Any) -> dict[str, Any]:
 
 def test_download(make: Any, config: Config, db: Database) -> None:
     queue = make()
-    job = add(queue, folder="Films")
+    job = add(queue, target=Target("Films"))
     wait_for(status(queue, job, "done"))
     done = queue.get(job["id"])
     assert done["files"] == ["Films/A_title.mp4"]
@@ -99,7 +101,7 @@ def test_download(make: Any, config: Config, db: Database) -> None:
     assert tuple(db.one("SELECT downloads, failed, bytes FROM stats")) == (1, 0, 1)
     with pytest.raises(AlreadyLoaded):
         add(queue)
-    second = add(queue, folder="Films", again=True)
+    second = add(queue, target=Target("Films"), again=True)
     wait_for(status(queue, second, "done"))
     assert queue.get(second["id"])["files"] == ["Films/A_title_(2).mp4"]
 
@@ -255,9 +257,9 @@ def test_invalid_downloads(make: Any) -> None:
     with pytest.raises(ValueError):
         add(queue, options={"exec": "id"})
     with pytest.raises(ValueError):
-        add(queue, folder="../x")
+        add(queue, target=Target("../x"))
     with pytest.raises(ValueError):
-        queue.add(1, "https://soundcloud.com/x", "video")
+        add(queue, kind="images")  # Only a package can offer them.
 
 
 def add_playlist(queue: JobQueue, count: int = 4, name: str = "p") -> dict[str, Any]:
@@ -399,13 +401,28 @@ def test_same_media_under_two_addresses(
     assert "another address" in queue.get(second["id"])["error"]
     loader.hold = False
     wait_for(status(queue, first, "done"))
-    assert queue.known_media("generic", URL, ["42"]) == {"42": ["video"]}
+    assert queue.known_media("generic", [(URL, ""), (URL, "42")]) == [[], ["video"]]
     # Another unknown site may use the same id for something else.
     other = queue.add(1, "https://other.example/42", "video")
     wait_for(status(queue, other, "done"))
     # The user wants it anyway.
     queue.resume(second["id"])
     wait_for(status(queue, second, "done"))
+
+
+def test_short_address_of_the_same_media(make: Any, loader: FakeLoader, db: Database) -> None:
+    """A phone shares short links on a host of their own; the page has another address."""
+    queue = make()
+    loader.media_id, loader.address = "42", "https://www.videos.example/watch/42"
+    first = queue.add(1, "https://v.example/42", "video")
+    wait_for(status(queue, first, "done"))
+    loader.address = ""
+    second = add(queue, "watch/42")
+    wait_for(status(queue, second, "canceled"))
+    # Both count for the same site, and "www." makes no other one.
+    assert [tuple(row) for row in db.all("SELECT site_id, downloads FROM stats")] == [
+        ("videos.example", 1)
+    ]
 
 
 class ConvertingLoader:
