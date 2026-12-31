@@ -70,7 +70,7 @@
 </script>
 
 <Dialog title={question(what, true)} {error} onclose={() => (overlay.many = null)}>
-  <p class="mut">{T.itemCount(waiting.length)}</p>
+  <p class="mut" style="margin-bottom:12px">{T.itemCount(waiting.length)}</p>
   {#if together}
     <TwoSteps
       {offers}

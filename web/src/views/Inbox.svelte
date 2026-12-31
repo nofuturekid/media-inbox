@@ -119,6 +119,7 @@
 <style>
   .paste {
     flex-wrap: wrap;
+    align-items: start;
   }
   .problems {
     flex-basis: 100%;

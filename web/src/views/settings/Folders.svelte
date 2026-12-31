@@ -156,8 +156,8 @@
       <button
         class="b d"
         onclick={() => {
-          deleting = null;
           void change('DELETE', String(folder.id), T.folderDeleted);
+          deleting = null;
         }}
       >
         {T.delete}

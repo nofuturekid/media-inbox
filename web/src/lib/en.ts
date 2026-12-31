@@ -86,7 +86,9 @@ export const en = {
   },
   onlyThisItem: 'Only this item',
   knownMany: (n: number) =>
-    `${plural(n, 'link was', 'links were')} loaded before or already in the queue.`,
+    n === 1
+      ? '1 link was loaded before or is in the queue.'
+      : `${n} links were loaded before or are in the queue.`,
   againToo: 'Load them again',
   knownAs: (kinds: string) => `Already downloaded or in the queue: ${kinds}`,
   knownTag: 'Already downloaded',

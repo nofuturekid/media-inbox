@@ -912,7 +912,7 @@ dialog.at::backdrop {
 }
 .what .first {
   min-height: 104px;
-  padding: 0 8px;
+  padding: 10px 8px;
   border-radius: 16px;
   background: var(--ac);
   color: var(--acink);
