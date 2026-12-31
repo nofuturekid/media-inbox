@@ -7,6 +7,8 @@ import {
   type Page,
   type Worker,
 } from '@playwright/test';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 // @ts-expect-error The extension is plain JavaScript.
 import { readLink, readPage } from '../../extension/page.js';
@@ -83,10 +85,18 @@ class Popup {
 
   text = () => this.run<string>('document.body.innerText');
   see = (text: string | RegExp) => expect.poll(this.text).toMatch(text);
+  press = (label: string) =>
+    this.click(`[...document.querySelectorAll('button')]
+      .find((button) => button.innerText.trim() === ${JSON.stringify(label)})`);
+  /** The big button of a type in the first step, which names the type and the preset. */
+  big = (kind: string) =>
+    this.click(`document.querySelector('section[aria-label="${kind}"] .first')`);
+  /** The rows or buttons that match, as they are read. */
+  all = (selector: string) =>
+    this.run<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})]
+      .map((element) => element.innerText.replace(/\\s+/g, ' ').trim())`);
   /** Waits for the button, because the popup may still be drawing it. */
-  async press(label: string) {
-    const button = `[...document.querySelectorAll('button')]
-      .find((button) => button.innerText.trim() === ${JSON.stringify(label)})`;
+  private async click(button: string) {
     await expect.poll(() => this.run(`${button}?.disabled`)).toBe(false);
     // Clicks a moment later, because a popup that closes at once would never answer.
     await this.run(`void setTimeout(() => ${button}.click())`);
@@ -136,7 +146,8 @@ test('it connects by a click on the server and then sends pages', async () => {
   await popup.see(/Page slow-page-from-chrome\s+Reading the page/);
   await expect.poll(() => popup.run('document.querySelector("img")?.src')).toBe(picture);
   await popup.see(/Slow page from chrome[^]*Video[^]*Audio/);
-  await popup.press('Audio');
+  await popup.big('Audio');
+  await popup.press('Load audio\nMP3 (192 kbit)');
   await popup.see('Downloading');
   const [job] = await jobsFor('slow-page-from-chrome');
   expect(job).toMatchObject({ kind: 'audio' });
@@ -208,57 +219,21 @@ test('lists are chosen from on the server, and broken pages can be kept', async 
   await api('DELETE', `/inbox/${entry.id}`);
 });
 
-test('preset and subfolder are chosen without leaving the page', async () => {
-  const body = { name: 'Car', kind: 'audio', options: {}, subfolder: 'Car' };
-  const { id } = await (await api('POST', '/presets', body)).json();
-  try {
-    const tabs = context.pages().length;
-    const popup = await click('https://clips.example/slow-page-with-options');
-    await popup.see('More …');
-    await popup.press('More …');
-    await popup.see(/Preset[^]*Additional subfolder/);
-    // The site is still being read; its answer must not take away what is entered meanwhile.
-    await popup.run(`{
-      const select = document.querySelector('select');
-      select.value = [...select.options].find((option) => option.text === 'Car (Audio)').value;
-      select.dispatchEvent(new Event('change'));
-      const field = document.querySelector('input[type=text]');
-      window.hint = field.placeholder;
-      field.focus();
-      field.value = 'Trip';
-      field.dispatchEvent(new Event('input'));
-      field.setSelectionRange(2, 2);
-    }`);
-    expect(await popup.run('hint')).toBe('Car');
-    await popup.see(/Slow page with options\s+Clips(?! ·)/i);
-    const typed = '[document.activeElement.value, document.activeElement.selectionStart]';
-    expect(await popup.run(typed)).toEqual(['Trip', 2]);
-    // The preset decides on the type, so there is only one way left to start.
-    const start = '[...document.querySelectorAll(".kinds button")].map((b) => b.innerText)';
-    expect(await popup.run(start)).toEqual(['Download audio']);
-    expect(await popup.run('document.querySelector("input[type=checkbox]").disabled')).toBe(true);
-    await popup.press('Download audio');
-    await popup.see('Downloading');
-    const [job] = await jobsFor('slow-page-with-options');
-    expect(job).toMatchObject({ kind: 'audio', folder: expect.stringMatching(/\/Trip$/) });
-    expect(context.pages()).toHaveLength(tabs);
-  } finally {
-    await api('DELETE', `/presets/${id}`);
-  }
-});
-
-test('the tab for more options closes itself and leads back to the page', async () => {
+test('the tab for a new folder closes itself and leads back to the page', async () => {
   // Without a way back, the browser would show this one, because it is the last.
   const other = await context.newPage();
   const more = async (name: string) => {
     await page.bringToFront();
     const popup = await click(`https://clips.example/${name}`);
-    await popup.see('More …');
+    await popup.big('Video');
     const opened = context.waitForEvent('page');
-    await popup.press('More …');
-    await popup.see('New …');
-    await popup.press('New …');
+    await popup.press('New folder');
     return opened;
+  };
+  /** The page of the server asks in the same two steps. */
+  const load = async (share: Page) => {
+    await share.getByRole('button', { name: /^Video/ }).click();
+    await share.getByRole('button', { name: /^Load video/ }).click();
   };
   const inFront = () =>
     worker.evaluate(async () => (await chrome.tabs.query({ active: true }))[0]!.index);
@@ -267,7 +242,7 @@ test('the tab for more options closes itself and leads back to the page', async 
   // A sign-in on the way leaves more than one page in the history of the tab.
   await share.goto(`${share.url()}&again`);
   let closed = share.waitForEvent('close');
-  await share.getByRole('button', { name: 'Video' }).click();
+  await load(share);
   await closed;
   expect(await inFront()).toBe(0);
   expect(await jobsFor('fast-more')).toHaveLength(1);
@@ -280,10 +255,10 @@ test('the tab for more options closes itself and leads back to the page', async 
 
   // Whoever goes on in the tab keeps it.
   share = await more('fast-queue');
-  await share.getByRole('button', { name: 'Video' }).click();
+  await load(share);
   await share.getByRole('button', { name: 'Go to downloads' }).click();
   const changed = await more('fast-changed');
-  await changed.getByRole('button', { name: 'Video' }).click();
+  await load(changed);
   await changed.getByRole('button', { name: 'Change' }).click();
   await changed.waitForTimeout(3000);
   expect([share.isClosed(), changed.isClosed()]).toEqual([false, false]);
@@ -322,7 +297,8 @@ test('with sign-in, it has its own key that can be removed', async () => {
 
     popup = await click('https://clips.example/fast-with-key');
     await popup.see(/Fast with key[^]*Video/);
-    await popup.press('Video');
+    await popup.big('Video');
+    await popup.press('Load video\n1080p');
     await popup.see('Downloading');
     expect(await jobsFor('fast-with-key')).toHaveLength(1);
 
@@ -351,5 +327,265 @@ test('pages and links tell their title and picture', async () => {
   expect(await page.evaluate(readLink, 'https://clips.example/two')).toEqual({
     title: 'The second video',
     thumbnail: picture,
+  });
+});
+
+/**
+ * A server that answers exactly as the test says, so that every suggestion and every request of the
+ * popup can be seen. It speaks the two steps of version 3.0, or the answers of an older one.
+ */
+class Fake {
+  address = '';
+  /** What the popup asked for, without the preflights of the browser. */
+  requests: { path: string; body: any }[] = [];
+  share: object = {};
+  /** The full reading answers only when the test lets it. */
+  inspect: Promise<object> = new Promise(() => {});
+  private server = createServer((request, response) => {
+    let text = '';
+    request.on('data', (chunk) => (text += chunk));
+    request.on('end', () => void this.answer(request, response, text));
+  });
+
+  async start() {
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    this.address = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  stop() {
+    this.server.closeAllConnections();
+    this.server.close();
+  }
+
+  private async answer(request: IncomingMessage, response: ServerResponse, text: string) {
+    response.setHeader('Access-Control-Allow-Origin', request.headers.origin ?? '*');
+    response.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    if (request.method === 'OPTIONS') return response.writeHead(204).end();
+    const { pathname } = new URL(request.url!, this.address);
+    if (!pathname.startsWith('/api/')) {
+      response.setHeader('Content-Type', 'text/html');
+      return response.end('<meta name="application-name" content="Media Inbox">');
+    }
+    const path = pathname.slice(4);
+    if (path !== '/me') this.requests.push({ path, body: JSON.parse(text || '{}') });
+    const answers: Record<string, unknown> = {
+      '/me': { login: 'off' },
+      '/share': this.share,
+      '/preview': { title: '', thumbnail: '' },
+    };
+    const data = path === '/inspect' ? await this.inspect : (answers[path] ?? {});
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify(data));
+  }
+
+  sent = (path: string) => this.requests.filter((entry) => entry.path === path).map((e) => e.body);
+}
+
+const folderOf = (id: number, name: string, full_path: string, more: object = {}) => ({
+  ...{ id, parent: null, depth: 0, name, path: full_path, full_path, kind: 'video' },
+  ...{ shared: false, fixed: false, tags: [], nfo: false, detailed_names: false },
+  ...more,
+});
+const folders = [
+  folderOf(1, 'Television', 'videos/TV'),
+  folderOf(2, 'Live concerts', 'videos/TV/Concerts', { parent: 1, depth: 1, tags: ['concert'] }),
+  folderOf(3, 'Videos', 'videos', { shared: true, fixed: true }),
+  folderOf(4, 'Music', 'music', { kind: 'audio', shared: true, fixed: true }),
+];
+const presets = (...names: [number, string][]) =>
+  names.map(([id, name]) => ({ id, name, auto: true, options: {} }));
+const video = {
+  kind: 'video',
+  presets: presets([1, '1080p'], [2, '720p'], [3, 'Best (MKV)']),
+  preset: 2,
+  folder: 2,
+  reason: 'tag',
+};
+const audio = {
+  kind: 'audio',
+  presets: presets([4, 'MP3 (192 kbit)'], [5, 'MP3 (128 kbit)']),
+  preset: 4,
+  folder: 4,
+  reason: '',
+};
+const details = (changes: object = {}) => ({
+  action: 'ask',
+  url: 'https://clips.example/usual-address',
+  title: 'Evening concert',
+  thumbnail: '',
+  site: 'generic',
+  name: 'clips.example',
+  kinds: ['video', 'audio'],
+  known: [],
+  reading: false,
+  always: false,
+  offers: [video, audio],
+  folders,
+  entries: [],
+  pages: 1,
+  open_end: false,
+  single_url: '',
+  ...changes,
+});
+
+test.describe('with the two steps of version 3.0', () => {
+  const fake = new Fake();
+  test.beforeAll(async () => {
+    await fake.start();
+    const popup = await click(fake.address);
+    await popup.press('Connect');
+    await popup.see('Connected');
+  });
+  test.afterAll(() => fake.stop());
+  test.beforeEach(() => {
+    fake.requests = [];
+    fake.inspect = new Promise(() => {});
+  });
+
+  const open = (answer: object) => {
+    fake.share = answer;
+    return click('https://clips.example/concert');
+  };
+
+  test('it asks what and then where, with the suggestions of the server', async () => {
+    const popup = await open(details());
+    await popup.see('What do you want to load?');
+    // The big button is the preset used last, which need not be the first one.
+    const column = 'section[aria-label="Video"] button';
+    expect(await popup.all(column)).toEqual(['Video 720p', '1080p', 'Best (MKV)']);
+    await popup.press('Best (MKV)');
+
+    await popup.see('Where should it go?');
+    await popup.see(/Video Best \(MKV\), change[^]*My folders[^]*Television[^]*Shared folders/);
+    // Only folders of the chosen type, and the reason beside the suggested one.
+    expect(await popup.all('.dir')).toEqual([
+      'Television',
+      'Live concerts fits this link',
+      'Videos',
+    ]);
+    expect(await popup.all('.dir[aria-pressed="true"]')).toEqual(['Live concerts fits this link']);
+    await popup.see(/Goes to\s+videos\/TV\/Concerts\//);
+
+    await popup.press('Video Best (MKV), change');
+    await popup.big('Audio');
+    expect(await popup.all('.dir')).toEqual(['Music']);
+    await popup.press('Audio MP3 (192 kbit), change');
+    await popup.big('Video');
+    await popup.press('Load video\n720p');
+    await popup.see('Downloading');
+    // `always: null` leaves alone what the server remembers about this site.
+    expect(fake.sent('/jobs')).toEqual([
+      {
+        url: 'https://clips.example/usual-address',
+        title: 'Evening concert',
+        // Until the server has a picture, the one of the page is used.
+        thumbnail: picture,
+        kind: 'video',
+        preset: 2,
+        folder: 2,
+        always: null,
+        again: false,
+      },
+    ]);
+  });
+
+  test('another folder, "always" and loading again are passed on', async () => {
+    const popup = await open(details({ known: ['video'] }));
+    await popup.see('Already downloaded: Video');
+    await popup.big('Video');
+    await popup.press('Videos');
+    await popup.see(/Goes to\s+videos\//);
+    await popup.run('document.querySelector("input[type=checkbox]").click()');
+    await popup.press('Load video\n720p');
+    await popup.see('Downloading');
+    expect(fake.sent('/jobs')[0]).toMatchObject({ folder: 3, always: true, again: true });
+  });
+
+  test('a box that is ticked from the start counts, and unticking it asks again', async () => {
+    for (const untick of [false, true]) {
+      fake.requests = [];
+      const popup = await open(details({ always: true }));
+      await popup.big('Audio');
+      expect(await popup.run('document.querySelector("input[type=checkbox]").checked')).toBe(true);
+      if (untick) await popup.run('document.querySelector("input[type=checkbox]").click()');
+      await popup.press('Load audio\nMP3 (192 kbit)');
+      await popup.see('Downloading');
+      expect(fake.sent('/jobs')[0]).toMatchObject({ always: !untick });
+    }
+  });
+
+  test('a late answer changes suggestions, but nothing that was chosen', async () => {
+    let answer!: (data: object) => void;
+    fake.inspect = new Promise((resolve) => (answer = resolve));
+    const early = { ...video, folder: 3, reason: '' };
+    const popup = await open(details({ reading: true, offers: [early, audio] }));
+    await popup.see('Reading the page');
+    await popup.big('Video');
+    expect(await popup.all('.dir[aria-pressed="true"]')).toEqual(['Videos']);
+    answer(details());
+    // Nobody had touched the suggestion, so the tags of the page move it.
+    await popup.see('fits this link');
+    expect(await popup.all('.dir[aria-pressed="true"]')).toEqual(['Live concerts fits this link']);
+
+    fake.inspect = new Promise((resolve) => (answer = resolve));
+    const second = await open(details({ reading: true, offers: [early, audio] }));
+    await second.big('Video');
+    await second.press('Television');
+    answer(details());
+    await second.see('fits this link');
+    expect(await second.all('.dir[aria-pressed="true"]')).toEqual(['Television']);
+  });
+
+  test('a type that the page turns out not to have stays in its place', async () => {
+    let answer!: (data: object) => void;
+    fake.inspect = new Promise((resolve) => (answer = resolve));
+    const popup = await open(details({ reading: true }));
+    await popup.big('Video');
+    await popup.see('Where should it go?');
+    answer(details({ kinds: ['audio'], offers: [audio] }));
+    // Back to the first step, and the other button does not jump under the pointer.
+    await popup.see(/What do you want to load\?[^]*Not available here/);
+    const disabled = `[...document.querySelectorAll('.what section')]
+      .map((section) => [section.ariaLabel, section.querySelector('button').disabled])`;
+    expect(await popup.run(disabled)).toEqual([
+      ['Video', true],
+      ['Audio', false],
+    ]);
+  });
+
+  test('new folders are made on the server', async () => {
+    const popup = await open(details());
+    await popup.big('Video');
+    const opened = context.waitForEvent('page');
+    await popup.press('New folder');
+    const share = await opened;
+    const url = new URL(share.url());
+    expect(url.origin + url.pathname).toBe(`${fake.address}/share`);
+    expect(url.searchParams.get('url')).toBe('https://clips.example/concert');
+    expect(url.searchParams.get('extension')).toBe('3.0.0');
+    // The key of the extension may only add.
+    expect(fake.sent('/folders')).toEqual([]);
+    await share.close();
+  });
+
+  test('an older server is left to ask on its own page', async () => {
+    const popup = await open({
+      action: 'ask',
+      url: 'https://clips.example/concert',
+      title: 'Evening concert',
+      name: 'Clips',
+      kinds: ['video', 'audio'],
+      known: [],
+      entries: [],
+      reading: true,
+      categories: [],
+      presets: [],
+    });
+    await popup.see('older than version 3.0');
+    expect(await popup.all('main button')).toEqual(['Choose on the server', 'Decide later']);
+    await popup.press('Decide later');
+    await popup.see('In the inbox');
+    // Nothing is loaded or read again behind its back.
+    expect(fake.requests.map(({ path }) => path)).toEqual(['/share', '/inbox']);
   });
 });
