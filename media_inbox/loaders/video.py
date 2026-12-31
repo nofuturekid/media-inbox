@@ -11,7 +11,7 @@ from .convert import convert, finished_file
 from .options import check_options
 
 _META = "MI-META "
-_FIELDS = "id,title,upload_date,description,channel,uploader,tags,cast,thumbnail"
+_FIELDS = "id,title,upload_date,description,channel,uploader,tags,cast,thumbnail,webpage_url"
 _PROGRESS = "MI-PROGRESS "
 _STEP = "MI-STEP "
 _FILE = "MI-FILE "
