@@ -1282,6 +1282,21 @@ test('signing in with an external provider', async ({ page, browser }) => {
   await turnOffSignIn(page);
 });
 
+test('the folder of a download is readable beside a running list', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 1200, 'Narrow screens have no column for it.');
+  const { id: folder } = await addFolder(page, unique('Trip'), 'video');
+  const list = unique('slow-list');
+  const single = unique('slow-concert-in-the-courtyard-of-the-old-castle');
+  await addList(page, list, 2);
+  const job = { url: `https://clips.example/${single}`, kind: 'video', folder };
+  await api(page, 'POST', '/jobs', job);
+  await page.goto('/downloads');
+  // Its status is wide and used to squeeze the path until the words broke.
+  await expect(page.locator('tr', { hasText: title(list) }).locator('.col .bar')).toBeVisible();
+  const path = page.locator('tr', { hasText: title(single) }).locator('.col .path');
+  expect((await path.boundingBox())!.height).toBeLessThan(30);
+});
+
 test('no page is wider than the screen', async ({ page }) => {
   await addList(page, unique('a-list-with-a-rather-long-name-that-needs-space'), 2);
   const settings = ['general', 'folders', 'presets', 'sign-in', 'packages', 'updates'];

@@ -203,6 +203,13 @@ h3 {
 .tag.path {
   white-space: normal;
 }
+/* Without a width, the column gets so narrow that even "pictures" breaks. */
+@media (min-width: 1200px) {
+  .col > .tag.path {
+    width: max-content;
+    max-width: 170px;
+  }
+}
 .sm {
   font-size: 14px;
 }
