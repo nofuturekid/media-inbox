@@ -68,12 +68,6 @@
   "load_images": {
     "message": "Bilder laden"
   },
-  "category": {
-    "message": "Kategorie"
-  },
-  "noCategory": {
-    "message": "Ohne"
-  },
   "known": {
     "message": "Schon geladen: $1"
   },
@@ -82,24 +76,6 @@
   },
   "later": {
     "message": "Später"
-  },
-  "more": {
-    "message": "Mehr …"
-  },
-  "preset": {
-    "message": "Vorgabe"
-  },
-  "myDefault": {
-    "message": "Mein Standard"
-  },
-  "subfolder": {
-    "message": "Weiterer Unterordner"
-  },
-  "optional": {
-    "message": "optional"
-  },
-  "newCategory": {
-    "message": "Neu …"
   },
   "retry": {
     "message": "Erneut versuchen"
@@ -116,9 +92,6 @@
   "kept": {
     "message": "Liegt in der Inbox"
   },
-  "siteOff": {
-    "message": "$1 ist ausgeschaltet. Der Link liegt in der Inbox."
-  },
   "downloads": {
     "message": "Downloads zeigen"
   },
@@ -130,5 +103,44 @@
   },
   "blocked": {
     "message": "Die Seite sperrt automatische Zugriffe. Vielleicht klappt es später."
+  },
+  "what": {
+    "message": "Was möchtest Du laden?"
+  },
+  "whereIt": {
+    "message": "Wo soll es hin?"
+  },
+  "whereThey": {
+    "message": "Wo sollen sie hin?"
+  },
+  "change": {
+    "message": "$1 $2, ändern"
+  },
+  "myFolders": {
+    "message": "Meine Ordner"
+  },
+  "sharedFolders": {
+    "message": "Gemeinsame Ordner"
+  },
+  "newFolder": {
+    "message": "Neuer Ordner"
+  },
+  "goesTo": {
+    "message": "Kommt nach"
+  },
+  "fits": {
+    "message": "passt zu diesem Link"
+  },
+  "lastUsed": {
+    "message": "zuletzt für $1"
+  },
+  "notOffered": {
+    "message": "Gibt es hier nicht"
+  },
+  "oldServer": {
+    "message": "Dieser Server ist älter als Version 3.0. Wähle auf seiner Seite aus."
+  },
+  "onServer": {
+    "message": "Auf dem Server wählen"
   }
 }

@@ -12,6 +12,9 @@ const icons = {
   images: 'M3 4h18v16H3zM3 16l5-5 5 5 3-3 5 5M15 8h.01',
   inbox: 'M3 13h5l2 3h4l2-3h5M3 13l3-8h12l3 8v6H3z',
   ok: 'M5 13l4 4L19 7',
+  folder: 'M3 6h7l2 2h9v11H3z',
+  plus: 'M12 5v14M5 12h14',
+  back: 'M15 6l-6 6 6 6',
 };
 
 const saved = await chrome.storage.local.get();
@@ -208,10 +211,7 @@ function showConnected(message, serverTab = null) {
   };
   // Rarely needed, so it is small and away from everything that is clicked often.
   showFooter(button(T('disconnect'), disconnect));
-  show(
-    h('p', {}, message),
-    button(T('openServer'), home, { className: 'main' }, 'inbox'),
-  );
+  show(h('p', {}, message), button(T('openServer'), home, { className: 'main' }, 'inbox'));
 }
 
 // Sending
@@ -225,7 +225,7 @@ function done(message) {
 }
 
 async function send(tab, link) {
-  /** The page of the server offers everything, also entries of lists and new categories. */
+  /** The page of the server offers everything, also entries of lists and new folders. */
   const elsewhere = () => {
     const { url, title } = link;
     const query = new URLSearchParams({ url, title, extension: version });
@@ -249,8 +249,11 @@ async function send(tab, link) {
       later(),
     );
   };
+  /** Something was sent, so a late answer must not bring the question back. */
+  let sent = false;
   const run = async (work) => {
-    for (const element of main.querySelectorAll('button, input, select')) element.disabled = true;
+    sent = true;
+    for (const element of main.querySelectorAll('button, input')) element.disabled = true;
     try {
       await work();
     } catch (error) {
@@ -273,180 +276,207 @@ async function send(tab, link) {
   showFooter();
 
   let details;
-  let category;
-  let always = false;
   let note = null;
-  /** Preset and subfolder are only shown when somebody asks for them. */
-  let more = false;
-  let chosen = null;
-  let subfolder = '';
+  /** The answer of the first step; `null` while it is asked. */
+  let pick = null;
+  /** A folder that somebody chose; else the suggestion of the server is used. */
+  let folder = null;
+  /** `null` leaves what the server remembers for this site as it is. */
+  let always = null;
+  /** Every type that was offered once, so that none moves under the pointer. */
+  let columns = [];
 
-  const load = (kind, preset = null) =>
-    run(async () => {
-      const { url, known } = details;
-      const again = known.length > 0;
-      const { title, thumbnail } = shown();
-      await post('/jobs', {
-        url,
-        title,
-        thumbnail,
-        kind,
-        preset,
-        category,
-        // An empty field leaves the folder to the preset.
-        subfolder: subfolder.trim() || null,
-        always: always && !preset,
-        again,
-      });
-      done(T('started'));
-    });
-
+  const offer = (kind) => details.offers.find((entry) => entry.kind === kind);
+  const site = () => details.name || host(details.url);
   /** The site knows best; until it has answered, the page itself has to do. */
   const shown = () => ({
     title: details.title || link.title || host(details.url),
     thumbnail: details.thumbnail || link.thumbnail,
   });
 
-  function draw() {
-    const controls = () => [...main.querySelectorAll('button, input, select')];
-    const before = document.activeElement;
-    const focused = controls().indexOf(before);
-    render();
-    const after = controls()[focused];
-    after?.focus();
-    // Whoever is typing goes on at the same place.
-    if (after?.type === 'text' && before.type === 'text')
-      after.setSelectionRange(before.selectionStart, before.selectionEnd);
+  /** Takes over an answer of the server without undoing what somebody has chosen. */
+  function take(answer) {
+    details = answer;
+    for (const entry of details.offers) {
+      const column = columns.find(({ kind }) => kind === entry.kind);
+      if (column) Object.assign(column, entry);
+      else columns.push({ ...entry });
+    }
+    const now = pick && offer(pick.kind);
+    const preset = now?.presets.find(({ id }) => id === pick.preset);
+    pick = preset ? { kind: pick.kind, preset: preset.id, name: preset.name } : null;
+    if (!details.folders.some(({ id }) => id === folder)) folder = null;
   }
 
-  function options() {
-    const { kinds, presets } = details;
-    const preset = presets.find(({ id }) => id === chosen);
-    const standard = kinds.length === 1 && presets.find((entry) => entry.default);
-    const label = ({ name, kind }) => (kinds.length > 1 ? `${name} (${T(kind)})` : name);
-    const select = h(
-      'select',
-      {
-        onchange: () => {
-          chosen = Number(select.value) || null;
-          draw();
-        },
-      },
-      h('option', { value: '' }, T('myDefault')),
-      ...presets.map((entry) => h('option', { value: entry.id }, label(entry))),
-    );
-    select.value = chosen ?? '';
-    const folder = h('input', {
-      type: 'text',
-      value: subfolder,
-      placeholder: (preset || standard)?.subfolder || T('optional'),
-      oninput: () => (subfolder = folder.value),
+  const load = () =>
+    run(async () => {
+      const { url, known } = details;
+      const { title, thumbnail } = shown();
+      await post('/jobs', {
+        url,
+        title,
+        thumbnail,
+        kind: pick.kind,
+        preset: pick.preset,
+        folder: folder ?? offer(pick.kind).folder,
+        // A ticked box says "always", also if it was ticked from the start.
+        always: always ?? (details.always || null),
+        again: known.length > 0,
+      });
+      done(T('started'));
     });
-    return h(
-      'div',
-      { className: 'more' },
-      h('label', {}, T('preset'), select),
-      h('label', {}, T('subfolder'), folder),
-    );
+
+  function draw() {
+    const controls = () => [...main.querySelectorAll('button, input')];
+    const focused = controls().indexOf(document.activeElement);
+    const scrolled = main.querySelector('.folders')?.scrollTop;
+    render();
+    const list = main.querySelector('.folders');
+    if (list && scrolled !== undefined) list.scrollTop = scrolled;
+    controls()[focused]?.focus();
   }
 
-  function showMore() {
-    // Servers before version 2.3 do not tell their presets, but their page offers them.
-    if (!details.presets) return elsewhere();
-    more = true;
-    draw();
-    main.querySelector('select').focus();
+  /** The first step: what to load. */
+  function what() {
+    const column = ({ kind, presets, preset }) => {
+      const gone = !offer(kind);
+      const big = presets.find(({ id }) => id === preset) ?? presets[0];
+      const choose = ({ id, name }, properties, ...content) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            disabled: gone,
+            onclick: () => {
+              pick = { kind, preset: id, name };
+              draw();
+              const chosen = main.querySelector('[aria-pressed="true"]');
+              chosen?.scrollIntoView({ block: 'nearest' });
+              chosen?.focus();
+            },
+            ...properties,
+          },
+          ...content,
+        );
+      return h(
+        'section',
+        { ariaLabel: T(kind) },
+        choose(big, { className: 'first' }, icon(kind), T(kind), h('small', {}, big.name)),
+        ...presets.filter((entry) => entry !== big).map((entry) => choose(entry, {}, entry.name)),
+        gone && h('small', { className: 'muted' }, T('notOffered')),
+      );
+    };
+    return [h('div', { className: 'what' }, ...columns.map(column)), later()];
+  }
+
+  /** The second step: where it goes. */
+  function where() {
+    const { kind, name } = pick;
+    const suggested = offer(kind);
+    const to = folder ?? suggested.folder;
+    const folders = details.folders.filter((entry) => entry.kind === kind);
+    const why = { tag: T('fits'), last: T('lastUsed', site()) }[suggested.reason];
+    const row = (entry) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'dir',
+          style: `--depth: ${entry.depth}`,
+          ariaPressed: String(entry.id === to),
+          onclick: () => {
+            folder = entry.id;
+            draw();
+          },
+        },
+        icon('folder'),
+        h('span', {}, entry.name),
+        entry.id === suggested.folder && why ? h('small', { className: 'tag' }, why) : '',
+      );
+    const group = (shared, heading) => {
+      const own = folders.filter((entry) => entry.shared === shared);
+      return own.length ? [h('h2', {}, T(heading)), ...own.map(row)] : [];
+    };
+    const target = folders.find(({ id }) => id === to);
+    const back = () => {
+      pick = null;
+      draw();
+      main.querySelector('.first:enabled')?.focus();
+    };
+    return [
+      button(T('change', T(kind), name), back, { className: 'crumb' }, 'back'),
+      h(
+        'div',
+        { className: 'folders' },
+        ...group(false, 'myFolders'),
+        ...group(true, 'sharedFolders'),
+      ),
+      // The key of the extension may not create one, but the page of the server can.
+      button(T('newFolder'), elsewhere, {}, 'plus'),
+      h(
+        'div',
+        { className: 'target' },
+        icon('folder'),
+        h(
+          'div',
+          {},
+          h('span', { className: 'muted' }, T('goesTo')),
+          h('b', {}, target ? `${target.full_path}/` : ''),
+        ),
+      ),
+      h(
+        'button',
+        { type: 'button', className: 'main go', onclick: load },
+        icon(kind),
+        T(`load_${kind}`),
+        h('small', {}, name),
+      ),
+      h(
+        'label',
+        { className: 'check' },
+        h('input', {
+          type: 'checkbox',
+          checked: always ?? details.always,
+          onchange: (event) => (always = event.target.checked),
+        }),
+        T('always', site()),
+      ),
+    ];
   }
 
   function render() {
     const { title, thumbnail } = shown();
-    const site = details.name || host(details.url);
     if (details.entries.length) {
       const count = T('entries', details.entries.length + (details.pages > 1 ? '+' : ''));
       show(
-        item(title, `${site} · ${count}`, thumbnail, details.kinds[0]),
+        item(title, `${site()} · ${count}`, thumbnail, details.kinds[0]),
         button(T('choose'), elsewhere, { className: 'main' }),
         later(),
       );
       return;
     }
     const known = details.known.map((kind) => T(kind)).join(', ');
-    const chip = (id, name) =>
-      button(
-        name,
-        () => {
-          category = id;
-          draw();
-        },
-        { ariaPressed: String(category === id) },
-      );
-    const { categories, kinds, quick_presets: quick } = details;
-    // The full reading may offer other kinds than expected.
-    const preset = details.presets?.find(({ id }) => id === chosen);
-    if (!preset) chosen = null;
+    const heading = pick ? T(pick.kind === 'images' ? 'whereThey' : 'whereIt') : T('what');
     show(
-      item(title, details.reading ? `${site} · ${T('reading')}` : site, thumbnail, kinds[0]),
+      h('h1', {}, heading),
+      item(
+        title,
+        details.reading ? `${site()} · ${T('reading')}` : site(),
+        thumbnail,
+        pick?.kind ?? details.kinds[0],
+      ),
       known && h('p', { className: 'warn' }, T('known', known)),
       note && h('p', { className: 'bad' }, note),
-      (more || categories.length > 0) && h('b', {}, T('category')),
-      (more || categories.length > 0) &&
-        h(
-          'div',
-          { className: 'chips' },
-          ...categories.map(({ id, name }) => chip(id, name)),
-          chip(null, T('noCategory')),
-          // The key of the extension may not create one, but the page of the server can.
-          more && button(T('newCategory'), elsewhere),
-        ),
-      more && options(),
-      h(
-        'div',
-        { className: 'kinds' },
-        // A preset already says what to download, so only one way to start is left.
-        ...(preset
-          ? [
-              button(
-                T(`load_${preset.kind}`),
-                () => load(preset.kind, preset.id),
-                { className: 'main' },
-                preset.kind,
-              ),
-            ]
-          : kinds.map((kind) => {
-              const className = kind === details.suggested_kind ? 'main' : '';
-              return button(T(kind), () => load(kind), { className }, kind);
-            })),
-      ),
-      // A site only remembers the kind, so "always" would lose the preset.
-      ...(preset ? [] : quick).map(({ id, name, kind }) =>
-        button(name, () => load(kind, id), { disabled: always }, kind),
-      ),
-      kinds.length > 1 &&
-        h(
-          'label',
-          { className: 'check' },
-          h('input', {
-            type: 'checkbox',
-            checked: always && !preset,
-            disabled: Boolean(preset),
-            onchange: (event) => {
-              always = event.target.checked;
-              draw();
-            },
-          }),
-          T('always', site),
-        ),
-      h('div', { className: 'row' }, later(), !more && button(T('more'), showMore)),
+      ...(pick ? where() : what()),
     );
   }
 
   /** The choice is already there; title, picture and the rest follow. */
   async function complete() {
-    const before = details.suggested_category;
-    const url = details.url;
+    const { url } = details;
     post('/preview', { url })
       .then(({ title, thumbnail }) => {
-        if (!details.reading || !title || busy()) return;
+        if (!details.reading || !title || sent) return;
         details = { ...details, title, thumbnail };
         draw();
       })
@@ -454,25 +484,36 @@ async function send(tab, link) {
       .catch(() => {});
     try {
       const answer = await post('/inspect', { url });
-      if (category === before) category = answer.suggested_category;
-      details = { ...answer, title: answer.title || details.title };
+      if (!sent) take({ ...answer, title: answer.title || details.title });
     } catch (error) {
       details.reading = false;
       note = error.message;
     }
-    if (!busy()) draw();
+    if (!sent) draw();
   }
-  /** Something was chosen, so a late answer must not bring the question back. */
-  const busy = () => !main.querySelector('.kinds button:enabled');
 
   await run(async () => {
     const answer = await post('/share', link);
+    // Before version 3.0, a site that is turned off kept the link.
+    if (answer.action === 'inbox') return done(T('kept'));
     if (answer.action === 'started')
       return done(`${T('started')}: ${answer.job.title || link.title}`);
-    if (answer.action === 'inbox') return done(T('siteOff', answer.name));
-    details = answer;
-    category = answer.suggested_category;
-    always = answer.always;
+    // Older servers know no folders. Their page asks in the way that fits them.
+    if (!answer.offers) {
+      show(
+        item(
+          answer.title || link.title || host(link.url),
+          answer.name || host(link.url),
+          answer.thumbnail || link.thumbnail,
+        ),
+        h('p', { className: 'muted' }, T('oldServer')),
+        button(T('onServer'), elsewhere, { className: 'main' }),
+        later(),
+      );
+      return;
+    }
+    sent = false;
+    take(answer);
     draw();
     if (answer.reading) void complete();
   });

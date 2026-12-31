@@ -24,11 +24,16 @@ h1 {
   margin: 0 0 8px;
   font-size: 19px;
 }
+h2 {
+  margin: 0;
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
 p {
   margin: 0 0 12px;
 }
 button,
-select,
 input:not([type='checkbox']) {
   width: 100%;
   min-height: 42px;
@@ -62,16 +67,12 @@ button.main {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-select,
 input:not([type='checkbox']) {
   margin: 4px 0 10px;
   padding: 0 12px;
   border: 1.5px solid light-dark(#8b8da1, #686b80);
   font-weight: 400;
   background: transparent;
-}
-option {
-  background: light-dark(#fff, #181a22);
 }
 svg {
   flex: none;
@@ -129,45 +130,95 @@ svg {
   height: 100%;
   object-fit: cover;
 }
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  max-height: 122px;
-  margin: 6px 0 14px;
-  overflow: auto;
-  padding: 2px;
-}
-.chips button {
-  width: auto;
-  min-height: 34px;
-  border: 1.5px solid var(--line);
-  border-radius: 17px;
-  background: none;
-  font-weight: 500;
-}
-.chips [aria-pressed='true'] {
-  border-color: var(--accent);
-  background: light-dark(#e6e8ff, #2b2f5e);
-}
-.kinds {
+.what {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
 }
-.kinds button {
+.what section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.what .first {
   flex-direction: column;
   gap: 4px;
-  min-height: 72px;
+  min-height: 92px;
+  background: var(--accent);
+  color: var(--on-accent);
 }
-main > button,
-.row {
+.first small,
+.go small {
+  font-size: 13px;
+  font-weight: 400;
+}
+.crumb {
+  justify-content: flex-start;
+  margin: -6px 0 8px;
+  background: none;
+  color: var(--accent);
+}
+.folders {
+  max-height: 150px;
+  overflow: auto;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  padding: 4px;
+}
+.dir {
+  justify-content: flex-start;
+  min-height: 36px;
+  padding-left: calc(8px + var(--depth) * 20px);
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.dir span {
+  flex: 1;
+  min-width: 0;
+}
+.dir[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.tag {
+  padding: 1px 8px;
+  border-radius: 9px;
+  background: var(--soft);
+  color: light-dark(#1b1c26, #e8e9f2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.target {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.target div {
+  min-width: 0;
+}
+.target span {
+  display: block;
+  font-size: 13px;
+}
+.go {
+  flex-wrap: wrap;
+  min-height: 56px;
+  overflow-wrap: anywhere;
+}
+main > button {
   margin-top: 8px;
 }
-.row {
-  display: flex;
-  gap: 8px;
+main > button.crumb {
+  margin-top: -6px;
 }
 label {
   display: block;
@@ -179,9 +230,6 @@ label.check {
   align-items: center;
   margin-top: 12px;
   font-weight: 400;
-}
-label.check:has(:disabled) {
-  opacity: 0.5;
 }
 label.check input {
   flex: none;

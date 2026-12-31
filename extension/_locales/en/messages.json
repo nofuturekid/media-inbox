@@ -60,19 +60,13 @@
     "message": "Images"
   },
   "load_video": {
-    "message": "Download video"
+    "message": "Load video"
   },
   "load_audio": {
-    "message": "Download audio"
+    "message": "Load audio"
   },
   "load_images": {
-    "message": "Download images"
-  },
-  "category": {
-    "message": "Category"
-  },
-  "noCategory": {
-    "message": "None"
+    "message": "Load images"
   },
   "known": {
     "message": "Already downloaded: $1"
@@ -82,24 +76,6 @@
   },
   "later": {
     "message": "Decide later"
-  },
-  "more": {
-    "message": "More …"
-  },
-  "preset": {
-    "message": "Preset"
-  },
-  "myDefault": {
-    "message": "My default"
-  },
-  "subfolder": {
-    "message": "Additional subfolder"
-  },
-  "optional": {
-    "message": "optional"
-  },
-  "newCategory": {
-    "message": "New …"
   },
   "retry": {
     "message": "Try again"
@@ -116,9 +92,6 @@
   "kept": {
     "message": "In the inbox"
   },
-  "siteOff": {
-    "message": "$1 is turned off. The link is in the inbox."
-  },
   "downloads": {
     "message": "Show downloads"
   },
@@ -130,5 +103,44 @@
   },
   "blocked": {
     "message": "The site blocks automatic access. It may work later."
+  },
+  "what": {
+    "message": "What do you want to load?"
+  },
+  "whereIt": {
+    "message": "Where should it go?"
+  },
+  "whereThey": {
+    "message": "Where should they go?"
+  },
+  "change": {
+    "message": "$1 $2, change"
+  },
+  "myFolders": {
+    "message": "My folders"
+  },
+  "sharedFolders": {
+    "message": "Shared folders"
+  },
+  "newFolder": {
+    "message": "New folder"
+  },
+  "goesTo": {
+    "message": "Goes to"
+  },
+  "fits": {
+    "message": "fits this link"
+  },
+  "lastUsed": {
+    "message": "last used for $1"
+  },
+  "notOffered": {
+    "message": "Not available here"
+  },
+  "oldServer": {
+    "message": "This server is older than version 3.0. Choose on its page."
+  },
+  "onServer": {
+    "message": "Choose on the server"
   }
 }

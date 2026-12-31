@@ -15,7 +15,8 @@ sends the package; texts and pictures are changed there by hand.
 > Send the page you are looking at to your own Media Inbox server.
 >
 > Click the extension on any page, or choose "Send to Media Inbox" in the menu of a link. It asks
-> what you want to keep: video, audio or images, and in which category. Your server does the rest.
+> what you want to keep, video, audio or images and in which quality, and then where it should go.
+> Your server does the rest.
 >
 > To connect, open your server and click the extension there. It gets a key of its own that can only
 > add links, and you can remove it at any time.
@@ -29,8 +30,8 @@ sends the package; texts and pictures are changed there by hand.
 > Schickt die geöffnete Seite an Deinen eigenen Media-Inbox-Server.
 >
 > Klicke auf einer Seite auf die Erweiterung oder wähle im Menü eines Links „An Media Inbox
-> senden“. Sie fragt, was Du behalten möchtest: Video, Audio oder Bilder, und in welcher Kategorie.
-> Den Rest erledigt Dein Server.
+> senden“. Sie fragt, was Du behalten möchtest, Video, Audio oder Bilder und in welcher Qualität,
+> und dann, wo es hin soll. Den Rest erledigt Dein Server.
 >
 > Zum Verbinden öffnest Du Deinen Server und klickst dort auf die Erweiterung. Sie bekommt einen
 > eigenen Schlüssel, der nur Links hinzufügen darf und den Du jederzeit entfernen kannst.
