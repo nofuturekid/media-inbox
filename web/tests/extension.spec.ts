@@ -91,6 +91,8 @@ class Popup {
   /** The big button of a type in the first step, which names the type and the preset. */
   big = (kind: string) =>
     this.click(`document.querySelector('section[aria-label="${kind}"] .first')`);
+  /** Loads with the suggestions; the preset is the one an earlier test used last. */
+  load = () => this.click(`document.querySelector('button.go')`);
   /** The rows or buttons that match, as they are read. */
   all = (selector: string) =>
     this.run<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})]
@@ -147,7 +149,7 @@ test('it connects by a click on the server and then sends pages', async () => {
   await expect.poll(() => popup.run('document.querySelector("img")?.src')).toBe(picture);
   await popup.see(/Slow page from chrome[^]*Video[^]*Audio/);
   await popup.big('Audio');
-  await popup.press('Load audio\nMP3 (192 kbit)');
+  await popup.load();
   await popup.see('Downloading');
   const [job] = await jobsFor('slow-page-from-chrome');
   expect(job).toMatchObject({ kind: 'audio' });
@@ -298,7 +300,7 @@ test('with sign-in, it has its own key that can be removed', async () => {
     popup = await click('https://clips.example/fast-with-key');
     await popup.see(/Fast with key[^]*Video/);
     await popup.big('Video');
-    await popup.press('Load video\n1080p');
+    await popup.load();
     await popup.see('Downloading');
     expect(await jobsFor('fast-with-key')).toHaveLength(1);
 
