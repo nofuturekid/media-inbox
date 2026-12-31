@@ -8,6 +8,7 @@ import importlib.metadata
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,31 @@ _START = (
     "import yt_dlp\n"
     "yt_dlp.main()\n"
 )
+# Answers for each address (JSON, one per line) whether it is one item (true), a list (false) or
+# unknown (null). It never contacts a site. It ends together with the app, which closes its input,
+# and after ten minutes without a question, because it takes 60 MB.
+_JUDGE = """
+import json, signal, sys
+answers, sys.stdout = sys.stdout, sys.stderr
+try:
+    from yt_dlp.extractor import gen_extractor_classes
+    extractors = [each for each in gen_extractor_classes() if each.ie_key() != "Generic"]
+except Exception:
+    extractors = []
+for line in sys.stdin:
+    signal.alarm(600)
+    try:
+        url = json.loads(line)
+        found = next(each for each in extractors if each.suitable(url))
+        single = found.is_single_video(url)
+        if single and found._match_valid_url(url).groupdict().get("playlist_id"):
+            single = None  # The address names a list as well.
+    except Exception:
+        single = None
+    print(json.dumps(single if isinstance(single, bool) else None), file=answers, flush=True)
+"""
+# Longer than it takes to start on a busy server. Without an answer the link is simply read.
+_JUDGE_SECONDS = 5
 
 
 def newest_version(data: dict[str, Any], channel: str) -> str:
@@ -62,6 +88,10 @@ class YtDlp:
         self._lock = threading.Lock()
         self._usage_lock = threading.Lock()
         self._used: dict[str, int] = {}
+        self._judge_lock = threading.Lock()
+        self._judge: subprocess.Popen[str] | None = None
+        self._judge_version = ""
+        self._judged: dict[str, bool | None] = {}
         self.updating = False
         self.error = ""
         try:
@@ -122,13 +152,64 @@ class YtDlp:
         with self._usage_lock:
             self._used[name] -= 1
 
-    def read(self, url: str, *faster: str, single: bool = False) -> dict[str, Any]:
+    def is_single(self, url: str) -> bool | None:
+        """Tell from the address alone whether a link is one item. None means unknown.
+
+        Loading all extractors takes a moment and an update must count at once, so the active
+        version answers from a process of its own, which is kept for the next question.
+        """
+        with self._judge_lock:
+            version = self.active
+            if version != self._judge_version:
+                self._stop_judge()
+                self._judge_version = version
+                self._judged.clear()
+            if url not in self._judged:
+                if len(self._judged) >= 1000:
+                    self._judged.clear()
+                try:
+                    self._judged[url] = self._ask_judge(url)
+                except (OSError, ValueError):
+                    self._stop_judge()
+                    return None
+            return self._judged[url]
+
+    def _ask_judge(self, url: str) -> bool | None:
+        if self._judge is not None and self._judge.poll() is not None:
+            self._stop_judge()
+        if self._judge is None:
+            self._judge = subprocess.Popen(  # pylint: disable=consider-using-with
+                [sys.executable, "-P", "-c", _JUDGE],
+                env=self._environment(self._judge_version),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        assert self._judge.stdin is not None and self._judge.stdout is not None
+        self._judge.stdin.write(json.dumps(url) + "\n")
+        self._judge.stdin.flush()
+        if not select.select([self._judge.stdout], [], [], _JUDGE_SECONDS)[0]:
+            raise ValueError("No answer in time.")
+        answer: bool | None = json.loads(self._judge.stdout.readline())
+        return answer
+
+    def _stop_judge(self) -> None:
+        if self._judge is not None:
+            self._judge.kill()
+            self._judge.communicate()
+            self._judge = None
+
+    def read(self, url: str, *faster: str, single: bool = False, items: str = "") -> dict[str, Any]:
         """Return the metadata of a link.
 
         With ``single``, only the item is read if the link also names a list.
+        ``items`` limits what is read of a list, for example ``1:100``.
         ``faster`` are arguments that save time but may fail; then it is read without them.
         """
         always = ["--no-playlist"] if single else []
+        if items:
+            always += ["--playlist-items", items]
         if faster:
             try:
                 return self._read(url, *always, *faster)
