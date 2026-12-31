@@ -24,12 +24,15 @@ let browser: CDPSession;
 let page: Page;
 
 test.describe.configure({ mode: 'serial' });
-test.beforeAll(async () => {
+async function launch(locale: string) {
   context = await chromium.launchPersistentContext('', {
     channel: process.env.CHROMIUM_PATH ? undefined : 'chromium',
     executablePath: process.env.CHROMIUM_PATH,
-    locale: 'en-US',
+    locale,
+    // The language of the browser itself, which decides on the texts of extensions.
+    env: { ...process.env, LANGUAGE: locale },
     args: [
+      `--lang=${locale}`,
       `--disable-extensions-except=${folder}`,
       `--load-extension=${folder}`,
       '--enable-unsafe-extension-debugging',
@@ -44,7 +47,8 @@ test.beforeAll(async () => {
       <meta property="og:image" content="${picture}">`;
     return route.fulfill({ contentType: 'text/html', body });
   });
-});
+}
+test.beforeAll(() => launch('en-US'));
 test.afterAll(() => context.close());
 
 const api = (method: string, path: string, data?: unknown) =>
@@ -394,18 +398,24 @@ const folders = [
   folderOf(3, 'Videos', 'videos', { shared: true, fixed: true }),
   folderOf(4, 'Music', 'music', { kind: 'audio', shared: true, fixed: true }),
 ];
-const presets = (...names: [number, string][]) =>
-  names.map(([id, name]) => ({ id, name, auto: true, options: {} }));
+const preset = (id: number, name: string, options: object) => ({ id, name, auto: true, options });
 const video = {
   kind: 'video',
-  presets: presets([1, '1080p'], [2, '720p'], [3, 'Best (MKV)']),
+  presets: [
+    preset(1, '1080p', { height: '1080', container: 'mp4' }),
+    preset(2, '720p', { height: '720', container: 'mp4' }),
+    preset(3, 'Best (MKV)', { height: 'best', container: 'mkv' }),
+  ],
   preset: 2,
   folder: 2,
   reason: 'tag',
 };
 const audio = {
   kind: 'audio',
-  presets: presets([4, 'MP3 (192 kbit)'], [5, 'MP3 (128 kbit)']),
+  presets: [
+    preset(4, 'MP3 (192 kbit)', { format: 'mp3', bitrate: '192' }),
+    preset(5, 'MP3 (128 kbit)', { format: 'mp3', bitrate: '128' }),
+  ],
   preset: 4,
   folder: 4,
   reason: '',
@@ -598,4 +608,40 @@ test.describe('with the two steps of version 3.0', () => {
     // Nothing is loaded or read again behind its back.
     expect(fake.requests.map(({ path }) => path)).toEqual(['/share', '/inbox']);
   });
+});
+
+test('a German browser names the presets as the German app does', async () => {
+  await context.close();
+  await launch('de-DE');
+  // The server names them in English only. A name somebody typed stays as it is.
+  const made: number[] = [];
+  for (const [name, options] of [
+    ['', { format: 'mp3', bitrate: 'best' }],
+    ['Best (MKV)', { format: 'flac' }],
+  ]) {
+    made.push((await (await api('POST', '/presets', { name, kind: 'audio', options })).json()).id);
+  }
+  try {
+    let popup = await click(server);
+    await popup.press('Verbinden');
+    await popup.see('Verbunden');
+    popup = await click('https://clips.example/fast-german');
+    await popup.see('Was möchtest Du laden?');
+    const names = async (kind: string) =>
+      (await popup.all(`section[aria-label="${kind}"] button`)).map((name) =>
+        name.replace(/^(Video|Audio) /, ''),
+      );
+    expect((await names('Video')).sort()).toEqual(['1080p', '720p', 'Beste (MKV)']);
+    expect((await names('Audio')).sort()).toEqual([
+      'Best (MKV)',
+      'MP3 (128 kbit)',
+      'MP3 (192 kbit)',
+      'MP3 (variabel)',
+      'Wie geliefert',
+    ]);
+    await popup.press('Wie geliefert');
+    await popup.see(/Audio Wie geliefert, ändern[^]*Audio laden\s+Wie geliefert/);
+  } finally {
+    for (const id of made) await api('DELETE', `/presets/${id}`);
+  }
 });

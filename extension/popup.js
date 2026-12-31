@@ -64,6 +64,19 @@ function item(title, note, thumbnail, kind = 'video') {
   return h('div', { className: 'item' }, picture, texts);
 }
 
+/** The server names a preset in English only, until somebody types a name for it. */
+function presetName(kind, { name, auto, options }) {
+  if (!auto) return name;
+  const { height, container, format, bitrate } = options;
+  if (kind === 'video') {
+    const quality = height === 'best' ? T('best') : `${height}p`;
+    return container === 'mp4' ? quality : `${quality} (${container.toUpperCase()})`;
+  }
+  if (format === 'best') return T('asDelivered');
+  if (bitrate !== 'best') return name;
+  return name.replace(/\(.*\)$/, `(${T('variable')})`);
+}
+
 async function openTab(path) {
   await chrome.tabs.create({ url: server + path });
   window.close();
@@ -298,6 +311,7 @@ async function send(tab, link) {
   function take(answer) {
     details = answer;
     for (const entry of details.offers) {
+      for (const preset of entry.presets) preset.name = presetName(entry.kind, preset);
       const column = columns.find(({ kind }) => kind === entry.kind);
       if (column) Object.assign(column, entry);
       else columns.push({ ...entry });

@@ -148,5 +148,14 @@
   },
   "onServer": {
     "message": "Choose on the server"
+  },
+  "best": {
+    "message": "Best"
+  },
+  "asDelivered": {
+    "message": "As delivered"
+  },
+  "variable": {
+    "message": "variable"
   }
 }
