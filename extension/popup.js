@@ -64,6 +64,29 @@ function item(title, note, thumbnail, kind = 'video') {
   return h('div', { className: 'item' }, picture, texts);
 }
 
+/** From this number on, folders can be searched, as in the app. */
+const MANY = 12;
+
+/** The rules of the app: every word counts, but not case and accents; a minus excludes. */
+const plain = (text) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+const matches = (text, search) =>
+  plain(search)
+    .split(/\s+/)
+    .filter((word) => word && word !== '-')
+    .every((word) =>
+      word.startsWith('-') ? !plain(text).includes(word.slice(1)) : plain(text).includes(word),
+    );
+
+/** The folders that are searched for, with everything they lie in. */
+function findFolders(folders, search) {
+  const found = new Set();
+  // Backwards, because every folder comes after the one it lies in.
+  for (const { id, parent, name, full_path } of folders.toReversed()) {
+    if (found.has(id) || matches(`${name} ${full_path}`, search)) found.add(id).add(parent);
+  }
+  return found;
+}
+
 /** The server names a preset in English only, until somebody types a name for it. */
 function presetName(kind, { name, auto, options }) {
   if (!auto) return name;
@@ -294,6 +317,8 @@ async function send(tab, link) {
   let pick = null;
   /** A folder that somebody chose; else the suggestion of the server is used. */
   let folder = null;
+  /** What folders are searched for. */
+  let search = '';
   /** `null` leaves what the server remembers for this site as it is. */
   let always = null;
   /** Every type that was offered once, so that none moves under the pointer. */
@@ -343,11 +368,11 @@ async function send(tab, link) {
   function draw() {
     const controls = () => [...main.querySelectorAll('button, input')];
     const focused = controls().indexOf(document.activeElement);
-    const scrolled = main.querySelector('.folders')?.scrollTop;
+    const scrolled = main.querySelector('.choices')?.scrollTop;
     render();
-    const list = main.querySelector('.folders');
+    const list = main.querySelector('.choices');
     if (list && scrolled !== undefined) list.scrollTop = scrolled;
-    controls()[focused]?.focus();
+    controls()[focused]?.focus({ preventScroll: true });
   }
 
   /** The first step: what to load. */
@@ -386,19 +411,57 @@ async function send(tab, link) {
     return [h('div', { className: 'what' }, ...columns.map(column)), later()];
   }
 
-  /** The second step: where it goes. */
+  /** Hides what is not searched for. Nothing is drawn again, so the field keeps its cursor. */
+  function filter() {
+    const found = findFolders(
+      details.folders.filter(({ kind }) => kind === pick.kind),
+      search,
+    );
+    for (const group of main.querySelectorAll('.folders section')) {
+      const rows = [...group.querySelectorAll('.dir')];
+      for (const row of rows) row.hidden = !found.has(Number(row.value));
+      group.hidden = rows.every((row) => row.hidden);
+    }
+    main.querySelector('.nothing').hidden = found.size > 0;
+  }
+
+  const searchField = () =>
+    h('input', {
+      type: 'search',
+      className: 'find',
+      value: search,
+      placeholder: T('searchFolders'),
+      ariaLabel: T('searchFolders'),
+      oninput: (event) => {
+        search = event.target.value;
+        filter();
+        main.querySelector('.folders').scrollIntoView({ block: 'start' });
+      },
+      onkeydown: (event) => {
+        // The first press only clears the field; it must not close the popup.
+        if (event.key !== 'Escape' || !search) return;
+        event.preventDefault();
+        event.target.value = search = '';
+        filter();
+      },
+    });
+
+  /** The second step: where it goes. The first part scrolls, the second one stays in sight. */
   function where() {
     const { kind, name } = pick;
     const suggested = offer(kind);
     const to = folder ?? suggested.folder;
     const folders = details.folders.filter((entry) => entry.kind === kind);
-    const why = { tag: T('fits'), last: T('lastUsed', site()) }[suggested.reason];
+    const why = { tag: T('fits'), last: T('lastUsed', site()), recent: T('lastFolder') }[
+      suggested.reason
+    ];
     const row = (entry) =>
       h(
         'button',
         {
           type: 'button',
           className: 'dir',
+          value: entry.id,
           style: `--depth: ${entry.depth}`,
           ariaPressed: String(entry.id === to),
           onclick: () => {
@@ -407,29 +470,38 @@ async function send(tab, link) {
           },
         },
         icon('folder'),
-        h('span', {}, entry.name),
-        entry.id === suggested.folder && why ? h('small', { className: 'tag' }, why) : '',
+        h(
+          'span',
+          {},
+          h('span', {}, entry.name),
+          entry.id === suggested.folder && why && h('small', { className: 'tag' }, why),
+        ),
       );
     const group = (shared, heading) => {
       const own = folders.filter((entry) => entry.shared === shared);
-      return own.length ? [h('h2', {}, T(heading)), ...own.map(row)] : [];
+      return own.length > 0 && h('section', {}, h('h2', {}, T(heading)), ...own.map(row));
     };
     const target = folders.find(({ id }) => id === to);
     const back = () => {
       pick = null;
+      search = '';
       draw();
       main.querySelector('.first:enabled')?.focus();
     };
-    return [
+    const choices = [
       button(T('change', T(kind), name), back, { className: 'crumb' }, 'back'),
+      folders.length >= MANY && searchField(),
       h(
         'div',
         { className: 'folders' },
-        ...group(false, 'myFolders'),
-        ...group(true, 'sharedFolders'),
+        group(false, 'myFolders'),
+        group(true, 'sharedFolders'),
+        h('p', { className: 'muted nothing', hidden: true }, T('nothingFound')),
       ),
       // The key of the extension may not create one, but the page of the server can.
       button(T('newFolder'), elsewhere, {}, 'plus'),
+    ];
+    const foot = [
       h(
         'div',
         { className: 'target' },
@@ -459,6 +531,7 @@ async function send(tab, link) {
         T('always', site()),
       ),
     ];
+    return [choices, foot];
   }
 
   function render() {
@@ -474,8 +547,7 @@ async function send(tab, link) {
     }
     const known = details.known.map((kind) => T(kind)).join(', ');
     const heading = pick ? T(pick.kind === 'images' ? 'whereThey' : 'whereIt') : T('what');
-    show(
-      h('h1', {}, heading),
+    const about = [
       item(
         title,
         details.reading ? `${site()} · ${T('reading')}` : site(),
@@ -484,8 +556,11 @@ async function send(tab, link) {
       ),
       known && h('p', { className: 'warn' }, T('known', known)),
       note && h('p', { className: 'bad' }, note),
-      ...(pick ? where() : what()),
-    );
+    ];
+    if (!pick) return show(h('h1', {}, heading), ...about, ...what());
+    const [choices, foot] = where();
+    show(h('h1', {}, heading), h('div', { className: 'choices' }, ...about, ...choices), ...foot);
+    filter();
   }
 
   /** The choice is already there; title, picture and the rest follow. */

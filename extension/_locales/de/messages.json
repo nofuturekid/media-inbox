@@ -134,6 +134,15 @@
   "lastUsed": {
     "message": "zuletzt für $1"
   },
+  "lastFolder": {
+    "message": "zuletzt benutzt"
+  },
+  "searchFolders": {
+    "message": "Ordner suchen"
+  },
+  "nothingFound": {
+    "message": "Nichts gefunden"
+  },
   "notOffered_video": {
     "message": "Es gibt kein Video."
   },

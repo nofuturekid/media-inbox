@@ -161,9 +161,43 @@ svg {
   background: none;
   color: var(--accent);
 }
-.folders {
-  max-height: 150px;
+/* Chrome shows no popup higher than this. What to press stays in sight, the rest scrolls. */
+body:has(.choices) {
+  display: flex;
+  flex-direction: column;
+  max-height: 600px;
+}
+main:has(.choices) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+main:has(.choices) > :not(.choices),
+footer {
+  flex: none;
+}
+.choices {
   overflow: auto;
+  margin: 0 -16px;
+  padding: 0 16px 8px;
+  border-bottom: 1px solid var(--line);
+}
+[hidden] {
+  display: none !important;
+}
+input.find {
+  position: sticky;
+  z-index: 1;
+  top: 2px;
+  margin: 0 0 8px;
+  background: light-dark(#fff, #181a22);
+  box-shadow: 0 0 0 3px light-dark(#fff, #181a22);
+}
+.nothing {
+  margin: 8px 10px;
+}
+.folders {
+  scroll-margin-top: 52px;
   border: 1.5px solid var(--line);
   border-radius: 10px;
   padding: 4px;
@@ -175,9 +209,19 @@ svg {
   background: none;
   text-align: left;
   overflow-wrap: anywhere;
+  scroll-margin-block: 52px;
 }
-.dir span {
+/* The label goes below a name that needs the whole line. */
+.dir > span {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
+  min-width: 0;
+}
+.dir span > span {
+  flex: 1 1 auto;
   min-width: 0;
 }
 .dir[aria-pressed='true'] {
@@ -214,10 +258,11 @@ svg {
   min-height: 56px;
   overflow-wrap: anywhere;
 }
-main > button {
+main > button,
+.choices > button {
   margin-top: 8px;
 }
-main > button.crumb {
+.choices > button.crumb {
   margin-top: -6px;
 }
 label {

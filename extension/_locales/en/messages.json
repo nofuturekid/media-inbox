@@ -134,6 +134,15 @@
   "lastUsed": {
     "message": "last used for $1"
   },
+  "lastFolder": {
+    "message": "last used"
+  },
+  "searchFolders": {
+    "message": "Search folders"
+  },
+  "nothingFound": {
+    "message": "Nothing found"
+  },
   "notOffered_video": {
     "message": "There is no video."
   },

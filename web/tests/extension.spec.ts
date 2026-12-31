@@ -477,6 +477,8 @@ test.describe('with the two steps of version 3.0', () => {
     ]);
     expect(await popup.all('.dir[aria-pressed="true"]')).toEqual(['Live concerts fits this link']);
     await popup.see(/Goes to\s+videos\/TV\/Concerts\//);
+    // Few folders need no search.
+    expect(await popup.all('input[type=search]')).toEqual([]);
 
     await popup.press('Video Best (MKV), change');
     await popup.big('Audio');
@@ -507,6 +509,59 @@ test.describe('with the two steps of version 3.0', () => {
         again: false,
       },
     ]);
+  });
+
+  test('with many folders, the button stays in sight and a search finds them', async () => {
+    const many = Array.from({ length: 45 }, (_, n) =>
+      n % 5
+        ? folderOf(100 + n, `Evening ${n}`, `videos/Year_${n - (n % 5)}/Evening_${n}`, {
+            parent: 100 + n - (n % 5),
+            depth: 1,
+          })
+        : folderOf(100 + n, `Year ${n}`, `videos/Year_${n}`),
+    );
+    const last = { ...video, folder: 142, reason: 'recent' };
+    // What else there is to say must not push the button away.
+    const popup = await open(
+      details({ folders: many, offers: [last, audio], known: ['video', 'audio'] }),
+    );
+    await popup.big('Video');
+    await popup.see('Where should it go?');
+    expect(await popup.all('.dir[aria-pressed="true"]')).toEqual(['Evening 42 last used']);
+    const box = (selector: string) =>
+      popup.run<{ top: number; bottom: number }>(
+        `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`,
+      );
+    // Chrome makes no popup higher than 600 pixels.
+    expect((await box('footer')).bottom).toBeLessThanOrEqual(600);
+    const [chosen, choices] = [await box('.dir[aria-pressed="true"]'), await box('.choices')];
+    expect(chosen.top).toBeGreaterThanOrEqual(choices.top);
+    expect(chosen.bottom).toBeLessThanOrEqual(choices.bottom);
+    expect((await box('.target')).top).toBeGreaterThanOrEqual(choices.bottom);
+
+    const type = (text: string) =>
+      popup.run(`{
+        const field = document.querySelector('input[type=search]');
+        field.value = ${JSON.stringify(text)};
+        field.dispatchEvent(new Event('input'));
+      }`);
+    const found = () => popup.all('.dir:not([hidden])');
+    await type('EVENING 31');
+    expect(await found()).toEqual(['Year 30', 'Evening 31']);
+    await type('year_10/');
+    expect(await found()).toEqual(
+      [10, 11, 12, 13, 14].map((n) => `${n % 5 ? 'Evening' : 'Year'} ${n}`),
+    );
+    await type('nowhere');
+    await popup.see('Nothing found');
+    await type('evening 31');
+    await popup.press('Evening 31');
+    await popup.see(/Goes to\s+videos\/Year_30\/Evening_31\//);
+    // The choice does not end the search.
+    expect(await found()).toEqual(['Year 30', 'Evening 31']);
+    await popup.press('Load video\n720p');
+    await popup.see('Downloading');
+    expect(fake.sent('/jobs')[0]).toMatchObject({ folder: 131 });
   });
 
   test('another folder, "always" and loading again are passed on', async () => {
