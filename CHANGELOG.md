@@ -7,6 +7,65 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+**Folders and presets have to be set up again after this update.** Version 3 replaces categories,
+folders of sites, personal folders and presets by a simpler idea and starts with fresh ones. The app
+no longer includes any sites, because it reads every link by the same general means.
+
+- **Your files are not touched**, moved or renamed.
+- **What stays:** users, sign-in, connected devices, installed packages, inbox, history, statistics
+  and all other settings. Downloads that wait in the queue continue to their old folder.
+- **What starts new:** folders, presets and "always". The first folders are `videos`, `music` and
+  `pictures`. Other folders of version 2 stay on the disk, but new downloads go there only after you
+  create a folder with this path.
+- `.nfo` files and detailed file names are off at first, also for downloads that wait in the queue
+  during the update. Turn them on in a main folder.
+- Sites that were turned off ask again.
+- An update cannot be undone inside the app. To be able to return to version 2, copy the folder
+  `config` before.
+
+### Added
+
+- Folders, nested as in a file manager. A main folder decides type, `.nfo` files and detailed file
+  names for everything inside. "My folders" are offered only to you, "Shared folders" to all users.
+- Loading asks in two steps: what, then where. Step one shows every preset as a button, step two the
+  folders with a suggestion and its reason, the full path, and a way to create a new folder.
+- Several links can be pasted at once under "Paste a link" and decided on together. Text around the
+  links is ignored, and a line that is not a link is named.
+- OGG Vorbis as an audio format.
+- Lists are read 100 entries at a time, so long and endless ones appear quickly. If a link names one
+  item and a list, "Only this item" loads just that one.
+- The browser extension asks in the same two steps.
+
+### Changed
+
+- Presets contain only format and quality. Each choice is explained, and the name follows the choice
+  until you write your own.
+- The preset you used last becomes the big button, for each site and type. This replaces default
+  presets, "Show as a button of its own" and "More …".
+- "Best quality" for audio is now called "Variable", because that is what it means. Opus gets a target
+  of about 160 kbit/s for stereo; before, files could end up very small.
+- Every link offers sound as well as video, also from sites for which the app offered only video.
+- Packages only read pages. Their fields `folder`, `nfo` and `detailed_names` are ignored, and older
+  packages keep working. They have a page of their own in the settings.
+- Title and picture come from the page itself, for every site instead of a few.
+- Browser extension 3.0 with a server of version 2 can only open its page to choose, or keep the link
+  in the inbox. The extension of version 2 keeps working with this server.
+
+### Removed
+
+- The included sites and the page "Sites", categories, the personal folder, and the subfolder of
+  presets and downloads.
+
+### Fixed
+
+- Moving several downloads checks all of them first. Before, some files could already have moved when
+  a later one was refused.
+- The same item under an address with and without `www.` is recognized as loaded before.
+- Audio with one channel can be converted to Opus with 320 kbit/s, and audio with surround layouts
+  such as 5.1(side) can be converted to Opus.
+- Clearing the filter of the history no longer breaks the page while a list is open.
+- The last shared preset of a type can no longer be deleted, which left nothing to choose.
+
 ## [2.3.2] - 2026-12-31
 
 ### Fixed

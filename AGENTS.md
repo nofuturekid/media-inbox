@@ -1,8 +1,8 @@
 # Working on Media Inbox
 
 - Everything in this repository is in English: code, comments, documentation, commit messages.
-- The app stays neutral. Built-in sites are only entries in `media_inbox/builtin`; anything that
-  needs code belongs in a separate package. Tests and examples use `.example` hosts.
+- The app stays neutral: it knows no single site. Whatever a site needs belongs in a separate package.
+  Tests and examples use `.example` hosts.
 - Loaders and site modules know nothing about users, queue or target folders.
 - User input never becomes free yt-dlp arguments. Options are fixed lists.
 - Never edit a released database migration; add a new one.

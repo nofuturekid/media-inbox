@@ -32,17 +32,18 @@ Texts are in `src/lib/en.ts` and `de.ts`; the compiler reports missing translati
 | `app.py` | HTTP API and access rules |
 | `jobs.py` | Queue, restarts, moving finished files |
 | `loaders/` | Fetch files into a work folder |
-| `library.py` | Presets, categories and target folders |
+| `library.py` | Folders, presets, and what is suggested for a link |
 | `inbox.py` | Links that wait for a decision |
 | `naming.py` | Names of video files |
 | `nfo.py` | Optional `.nfo` files |
-| `sites.py`, `packages.py` | Site format, installing packages |
+| `sites.py`, `packages.py` | Reading links, site format, installing packages |
 | `ytdlp.py` | Running and updating yt-dlp |
 | `users.py`, `usernames.py`, `oidc.py` | Users, devices, pairing, external sign-in |
 | `db.py` | Database and its schema |
 
 A download is fetched into `<downloads>/.media-inbox/<id>`. When it is complete, the planned
-moves are stored before the first file is moved, so a crash at any point can be completed.
+moves are stored before the first file is moved, so a crash at any point can be completed. It keeps
+its path and the switches of its folder itself, so a change to a folder never affects the queue.
 
 ## Database
 
@@ -74,7 +75,8 @@ job; the rules shared by all repositories are in [repo-standards](https://github
 The folder `extension` contains the extension for Chrome. It has no build step.
 
 - `popup.js` asks what to download, below the icon. It uses the API of the server with a key of its
-  own that may only add links. Lists and new categories are left to the share page of the server.
+  own that may only add links. It asks in the same two steps as the app; lists and new folders are
+  left to the share page of the server. With a server older than 3.0, everything is left to that page.
 - `page.js` reads title and picture from the open page, only after a click.
 - `background.js` adds the entry to the context menu.
 - The server accepts requests from extensions, but never with the cookie of the browser, and only

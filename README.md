@@ -8,12 +8,13 @@ Share a link, choose what you want, and the server downloads it.
 - **Downloads** of video, audio and images. Almost every site works through
   [yt-dlp](https://github.com/yt-dlp/yt-dlp); sites with special needs are added as
   [packages](docs/site-packages.md).
-- **A tidy target**: folders for video, audio and images, with categories below them. Changing a
-  category later moves the files.
-- **File names you can keep**: only a title, or for chosen sites also performers and resolution.
-- **[Presets](docs/presets.md)** for quality, format and bitrate, for everyone or just for you.
-- **An inbox** for links you want to decide on later.
-- **Few questions**: the app asks only if a site offers several kinds or categories, and remembers "always".
+- **Two questions**: what to load, and where it should go. The app suggests what you took last for
+  the same site, and remembers "always".
+- **[Folders](docs/presets.md#folders)**, nested as in a file manager, shared or just for you. You can
+  create one while loading, and changing the folder later moves the files.
+- **[Presets](docs/presets.md)** for quality, format and bitrate, shared or just for you.
+- **File names you can keep**: only a title, or for chosen folders also performers and resolution.
+- **An inbox** for links you want to decide on later. Paste a whole list of links at once.
 - **A queue that survives restarts**, including downloads that were running.
 - **yt-dlp updates without a new image**: automatic or on request, tested before use, and
   reversible.
