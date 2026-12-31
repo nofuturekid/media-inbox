@@ -270,6 +270,23 @@ def test_share_with_one_kind_list_and_disabled_site(client: TestClient) -> None:
     assert client.get("/api/inbox").json()[0]["url"] == "https://photos.example/2"
 
 
+def test_share_with_one_kind_asks_for_the_category(client: TestClient) -> None:
+    def share(path: str) -> Any:
+        return client.post("/api/share", json={"url": f"https://photos.example/{path}"}).json()
+
+    # A category of another site is no choice here, so the only kind starts at once.
+    category(client, "Elsewhere", sites=["demo/clips"])
+    assert share("1")["action"] == "started"
+    # Otherwise the file would end up in the wrong folder without anybody being asked.
+    wanted = category(client, "Trips", sites=["demo/photos"])
+    asked = share("2")
+    assert asked["action"] == "ask"
+    assert [entry["id"] for entry in asked["categories"]] == [wanted]
+    # "Always" is an explicit wish not to be asked.
+    load(client, url="https://photos.example/3", kind="images", always=True)
+    assert share("4")["action"] == "started"
+
+
 def test_unknown_sites_are_remembered_by_host(client: TestClient) -> None:
     load(client, url="https://www.blog.example/1", kind="audio", always=True)
     assert client.get("/api/sites").json()["always"] == [

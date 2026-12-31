@@ -13,7 +13,7 @@ Share a link, choose what you want, and the server downloads it.
 - **File names you can keep**: only a title, or for chosen sites also performers and resolution.
 - **[Presets](docs/presets.md)** for quality, format and bitrate, for everyone or just for you.
 - **An inbox** for links you want to decide on later.
-- **Few questions**: the app asks only if a site offers several kinds, and remembers "always".
+- **Few questions**: the app asks only if a site offers several kinds or categories, and remembers "always".
 - **A queue that survives restarts**, including downloads that were running.
 - **yt-dlp updates without a new image**: automatic or on request, tested before use, and
   reversible.

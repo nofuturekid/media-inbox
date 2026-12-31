@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Links of sites that offer only one type no longer start at once if there are categories to choose
+  from. The app and the browser extension now ask, as they do for other sites.
+
 ## [2.3.1] - 2026-12-30
 
 ### Changed

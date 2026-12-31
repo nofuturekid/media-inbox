@@ -1066,7 +1066,8 @@ def add_link_routes(app: FastAPI) -> None:
             details = read(app, current, url, body.title)
         if details["entries"]:
             return {"action": "choose", **details}
-        sure = len(details["kinds"]) == 1 or details["always"]
+        # With a single kind there is still something to choose if the site has categories.
+        sure = details["always"] or (len(details["kinds"]) == 1 and not details["categories"])
         if sure and details["reading"] and any(entry["tags"] for entry in details["categories"]):
             # The category depends on the tags, and nobody is asked who could correct it.
             details = read(app, current, url, body.title)
