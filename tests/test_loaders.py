@@ -10,7 +10,7 @@ import pytest
 
 from media_inbox.loaders import Task
 from media_inbox.loaders.convert import convert
-from media_inbox.loaders.options import check_options
+from media_inbox.loaders.options import OPTIONS, check_options
 from media_inbox.loaders.video import VideoLoader, build_args
 
 # Noise and silence in turn, different left and right: an encoder is free to vary its bitrate.
@@ -65,6 +65,16 @@ def converted(tmp_path: Path, source: Path, audio_format: str, bitrate: str) -> 
     copy = work / f"source{source.suffix}"
     copy.write_bytes(source.read_bytes())
     return convert(task(work), copy, audio_format, bitrate)
+
+
+@pytest.mark.parametrize("audio_format", [f for f in OPTIONS["audio"]["format"] if f != "best"])
+def test_every_format_on_offer_can_be_loaded(tmp_path: Path, audio_format: str) -> None:
+    """A preset can be made for each of them, so none may fail only when something is loaded."""
+    make(tmp_path / "source.wav", "sine=r=48000:d=1", "-ac", "2")
+    [result] = VideoLoader(None).load(task(tmp_path, format=audio_format))  # type: ignore[arg-type]
+    assert result.suffix == f".{audio_format}"
+    codec = {"m4a": "aac", "ogg": "vorbis"}.get(audio_format, audio_format)
+    assert probe(result)["codec_name"] == codec
 
 
 def test_ogg_is_offered_with_variable_and_fixed_bitrates() -> None:

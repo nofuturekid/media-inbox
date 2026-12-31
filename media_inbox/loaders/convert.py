@@ -20,12 +20,13 @@ ENCODERS = {
     "m4a": ["-c:a", "aac", "-movflags", "+faststart"],
     "opus": ["-c:a", "libopus"],
     "ogg": ["-c:a", "libvorbis"],
+    "flac": ["-c:a", "flac"],
 }
 # The variable bitrate. MP3 and M4A as yt-dlp chooses it. Vorbis quality 6 is meant for about
 # 192 kbit/s; yt-dlp would take 10, which gives files of up to 500 kbit/s. Opus has no quality
-# scale, only a target, see OPUS_TARGET.
-BEST = {"mp3": ["-q:a", "0"], "m4a": ["-q:a", "4"], "opus": [], "ogg": ["-q:a", "6"]}
-CODECS = {"mp3": "mp3", "m4a": "aac", "opus": "opus", "ogg": "vorbis"}
+# scale, only a target, see OPUS_TARGET. FLAC loses nothing, so it has nothing to choose.
+BEST = {"mp3": ["-q:a", "0"], "m4a": ["-q:a", "4"], "opus": [], "ogg": ["-q:a", "6"], "flac": []}
+CODECS = {"mp3": "mp3", "m4a": "aac", "opus": "opus", "ogg": "vorbis", "flac": "flac"}
 # kbit/s per channel, so 160 for stereo. Without a target libopus chooses far less for some
 # sound: about 65 for stereo noise.
 OPUS_TARGET = 80

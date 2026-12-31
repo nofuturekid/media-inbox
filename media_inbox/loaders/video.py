@@ -63,7 +63,7 @@ class VideoLoader:
         options = check_options(task.kind, task.options)
         if task.kind != "audio" or options["format"] == "best":
             return self._download(task)
-        audio_format, bitrate = options["format"], options["bitrate"]
+        audio_format, bitrate = options["format"], options.get("bitrate", "best")
         # The app may have been stopped right after the conversion.
         finished = finished_file(task.work, audio_format)
         if finished.is_file():

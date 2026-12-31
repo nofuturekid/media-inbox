@@ -58,6 +58,7 @@ no longer includes any sites, because it reads every link by the same general me
 
 ### Fixed
 
+- Audio can be loaded as FLAC. Every such download failed with the message `'bitrate'`.
 - Moving several downloads checks all of them first. Before, some files could already have moved when
   a later one was refused.
 - The same item under an address with and without `www.` is recognized as loaded before.
