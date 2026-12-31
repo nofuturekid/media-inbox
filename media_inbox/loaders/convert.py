@@ -1,8 +1,10 @@
-"""Converts audio to another format or to a fixed bitrate.
+"""Converts audio to another format or to a fixed bitrate, and video that does not fit into MP4.
 
 yt-dlp only extracts the audio, and the conversion happens here. So the queue decides when it
 starts, its progress is known, and a source that already has the wanted format is converted
 nevertheless if a fixed bitrate is wanted; yt-dlp would only copy it.
+
+yt-dlp can only repackage video. What MP4 cannot hold is converted here, track by track.
 """
 
 import json
@@ -36,6 +38,16 @@ MONO_MAX = {"opus": 256, "ogg": 240}
 LAYOUTS = {"opus": "7.1|5.1|stereo|mono", "ogg": "5.1|stereo|mono"}
 # MP3 knows the higher bitrates only at these sample rates.
 MP3_RATES = (32000, 44100, 48000)
+# How a track becomes one that fits into MP4. Many players know H.264 only with 4:2:0 colours,
+# and those need an even width and height.
+MP4_ENCODERS = {
+    "video": {
+        "c": "libx264", "crf": "20", "pix_fmt": "yuv420p",
+        "filter": "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+    },
+    "audio": {"c": "aac", "q": "4"},
+    "subtitle": {"c": "mov_text"},
+}  # fmt: skip
 
 
 def finished_file(work: Path, audio_format: str) -> Path:
@@ -89,6 +101,55 @@ def convert(task: Task, source: Path, audio_format: str, bitrate: str) -> Path:
     return partial.replace(target)
 
 
+def convert_to_mp4(task: Task, source: Path) -> None:
+    """Put a video into an MP4 file beside it; only tracks that do not fit are converted."""
+    task.converting()
+    target = source.with_suffix(".mp4")
+    # What a failed attempt to repackage leaves behind would later pass for the finished file.
+    target.unlink(missing_ok=True)
+    tracks, duration = _tracks(source)
+    arguments: list[str] = []
+    position = 0
+    for track in tracks:
+        task.check_stop()
+        index, kind, codec = track["index"], track["codec_type"], track.get("codec_name", "unknown")
+        if kind not in MP4_ENCODERS:
+            continue
+        encoder = {"c": "copy"}
+        if not _fits_mp4(source, index, "copy"):
+            encoder = MP4_ENCODERS[kind]
+            # A cover cannot be a video, and subtitles made of pictures cannot become text.
+            cover = track.get("disposition", {}).get("attached_pic")
+            if cover or (kind == "subtitle" and not _fits_mp4(source, index, encoder["c"])):
+                task.log(f"Track {index} ({codec}) does not fit into MP4 and is left out.")
+                continue
+            task.log(f"Track {index} ({codec}) does not fit into MP4 and is converted.")
+        arguments += ["-map", f"0:{index}"]
+        for name, value in encoder.items():
+            arguments += [f"-{name}:{position}", value]
+        position += 1
+    partial = source.with_name("converting.mp4")
+    command = [
+        "ffmpeg", "-v", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", str(source),
+        *arguments, "-movflags", "+faststart", str(partial),
+    ]  # fmt: skip
+    _run(task, command, duration)
+    partial.replace(target)
+    source.unlink()
+
+
+def _fits_mp4(source: Path, index: int, codec: str) -> bool:
+    """Ask ffmpeg itself, with the first second; what it can write differs between versions."""
+    command = [
+        "ffmpeg", "-v", "error", "-t", "1", "-i", str(source), "-map", f"0:{index}",
+        "-c", codec, "-f", "mp4", "-y", "/dev/null",
+    ]  # fmt: skip
+    done = subprocess.run(
+        command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False
+    )
+    return done.returncode == 0
+
+
 def _run(task: Task, command: list[str], duration: float) -> None:
     done = threading.Event()
     with (
@@ -120,7 +181,7 @@ def _run(task: Task, command: list[str], duration: float) -> None:
         lines = errors.read().decode("utf-8", "replace").strip().splitlines() or ["unknown error"]
     task.check_stop()
     if process.returncode:
-        raise ValueError(f"The audio cannot be converted: {lines[-1]}")
+        raise ValueError(f"The {task.kind} cannot be converted: {lines[-1]}")
 
 
 def _probe(source: Path) -> tuple[str, int, int, float]:
@@ -138,3 +199,18 @@ def _probe(source: Path) -> tuple[str, int, int, float]:
         return stream["codec_name"], rate, channels, duration
     except (ValueError, LookupError):
         return "", 0, 0, 0
+
+
+def _tracks(source: Path) -> tuple[list[dict[str, Any]], float]:
+    """Return all tracks and the length in seconds, 0 if it is not known."""
+    done = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=index,codec_type,codec_name:stream_disposition=attached_pic:format=duration",
+         "-of", "json", str(source)],
+        stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False,
+    )  # fmt: skip
+    try:
+        data: dict[str, Any] = json.loads(done.stdout)
+        return data["streams"], float(data.get("format", {}).get("duration") or 0)
+    except (ValueError, LookupError):
+        return [], 0

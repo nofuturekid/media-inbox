@@ -3,15 +3,17 @@
 import json
 import subprocess
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from media_inbox.loaders import Task
-from media_inbox.loaders.convert import convert
+from media_inbox.loaders import Stopped, Task
+from media_inbox.loaders.convert import convert, convert_to_mp4
 from media_inbox.loaders.options import OPTIONS, check_options
-from media_inbox.loaders.video import VideoLoader, build_args
+from media_inbox.loaders.video import VideoLoader, _NotProcessed, build_args
 
 # Noise and silence in turn, different left and right: an encoder is free to vary its bitrate.
 MUSIC = "aevalsrc='(random(0)-0.5)*lt(mod(t,2),1)|(random(1)-0.5)*lt(mod(t,2),1)':s=44100:d=8"
@@ -167,3 +169,131 @@ def test_the_usual_address_is_asked_for(tmp_path: Path) -> None:
     args = build_args(task(tmp_path))
     printed = args[args.index("--print") + 1]
     assert "webpage_url" in printed
+
+
+PICTURE = "testsrc2=s=160x120:r=25:d=2"
+
+
+def video(path: Path, vcodec: str, acodec: str, picture: str = PICTURE, *args: str) -> Path:
+    sound = ["-f", "lavfi", "-i", "sine=r=48000:d=2", "-ac", "2"]
+    return make(path, picture, *sound, "-c:v", vcodec, "-c:a", acodec, *args)
+
+
+def hashes(path: Path, track: str) -> str:
+    """A hash of the content of a track, without the container."""
+    command = ["ffmpeg", "-v", "error", "-i", str(path), "-map", f"0:{track}", "-c", "copy"]
+    done = subprocess.run(
+        [*command, "-f", "streamhash", "-"], check=True, capture_output=True, timeout=60
+    )
+    return done.stdout.decode().splitlines()[-1]
+
+
+def codecs(path: Path) -> list[str]:
+    command = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name", "-of", "json"]
+    done = subprocess.run([*command, str(path)], check=True, capture_output=True, timeout=60)
+    return [stream["codec_name"] for stream in json.loads(done.stdout)["streams"]]
+
+
+def as_mp4(source: Path) -> Path:
+    job = task(source.parent)
+    job.kind = "video"
+    copy = source.with_name(f"media{source.suffix}")
+    copy.write_bytes(source.read_bytes())
+    convert_to_mp4(job, copy)
+    result = copy.with_suffix(".mp4")
+    # Every picture and sound can be decoded.
+    check = ["ffmpeg", "-v", "error", "-xerror", "-i", str(result), "-f", "null", "-"]
+    subprocess.run(check, check=True, timeout=60)
+    assert abs(probe(result)["duration"] - 2) < 0.2
+    return result
+
+
+@pytest.mark.parametrize(
+    ("name", "vcodec", "acodec", "kept"),
+    [
+        ("s.ogv", "libtheora", "libvorbis", "a"),
+        ("s.webm", "libvpx", "libopus", "a"),
+        ("s.avi", "mpeg4", "pcm_mulaw", "v"),
+        ("s.wmv", "wmv2", "wmav2", ""),
+        ("s.mpg", "mpeg2video", "mp2", "va"),
+        ("s.mkv", "libx265", "aac", "va"),
+        ("s.webm", "libvpx-vp9", "libopus", "va"),
+        ("s.mov", "libx264", "pcm_s16le", "va"),
+    ],
+)
+def test_only_what_does_not_fit_into_mp4_is_converted(
+    tmp_path: Path, name: str, vcodec: str, acodec: str, kept: str
+) -> None:
+    """Converting costs quality and time, so a track that fits must stay exactly as it is."""
+    source = video(tmp_path / name, vcodec, acodec)
+    before, after = codecs(source), codecs(as_mp4(source))
+    expected = [codec if "va"[n] in kept else ["h264", "aac"][n] for n, codec in enumerate(before)]
+    # MP4 has one name for MP2 and MP3.
+    assert [codec.replace("mp3", "mp2") for codec in after] == expected
+    for track in kept:
+        assert hashes(source, track) == hashes(tmp_path / "media.mp4", track)
+
+
+@pytest.mark.parametrize(("vcodec", "colours"), [("ffvhuff", "yuv444p"), ("libvpx", "yuv420p")])
+def test_odd_sizes_and_rare_colours_become_video_that_plays_everywhere(
+    tmp_path: Path, vcodec: str, colours: str
+) -> None:
+    source = video(
+        tmp_path / "s.mkv", vcodec, "aac", "testsrc=s=161x121:d=2",
+        "-pix_fmt", colours,
+    )  # fmt: skip
+    entries = "stream=width,height,pix_fmt"
+    command = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", entries]
+    done = subprocess.run(
+        [*command, "-of", "csv=p=0", str(as_mp4(source))], check=True, capture_output=True
+    )
+    assert done.stdout.decode().strip() == "162,122,yuv420p"
+
+
+def test_subtitles_are_kept_as_text(tmp_path: Path) -> None:
+    """They must not make a video fail either."""
+    text = tmp_path / "s.srt"
+    text.write_text("1\n00:00:01,500 --> 00:00:01,900\nHello\n")
+    source = tmp_path / "s.mkv"
+    make(source, PICTURE, "-i", str(text), "-c:v", "libvpx", "-c:s", "srt")
+    assert codecs(as_mp4(source)) == ["h264", "mov_text"]
+
+
+def test_a_stopped_video_conversion_can_start_again(tmp_path: Path) -> None:
+    """No half file may stay under the name that yt-dlp takes for the finished one."""
+    source = video(tmp_path / "media.webm", "libvpx", "libopus")
+    (tmp_path / "media.mp4").write_bytes(b"left by yt-dlp")
+    job = task(tmp_path)
+
+    def report(**values: Any) -> None:
+        if values.get("step_progress") is not None:
+            job.stop.set()
+
+    job.report = report
+    with pytest.raises(Stopped):
+        convert_to_mp4(job, source)
+    assert source.is_file() and not (tmp_path / "media.mp4").exists()
+
+
+def test_video_waits_for_its_place_among_the_conversions(tmp_path: Path) -> None:
+    """The limit protects the server, and H.264 needs far more of it than any audio."""
+    source = video(tmp_path / "media.webm", "libvpx", "libopus")
+    seen: list[str] = []
+
+    class Loader(VideoLoader):
+        def _download(self, _: Task) -> list[Path]:
+            if source.exists():
+                raise _NotProcessed("Conversion failed!")
+            seen.append("metadata")
+            return [tmp_path / "media.mp4"]
+
+    @contextmanager
+    def conversion() -> Iterator[None]:
+        seen.append("start" if source.exists() else "too late")
+        yield
+        seen.append("too early" if source.exists() else "end")
+
+    job = task(tmp_path)
+    job.kind, job.conversion = "video", conversion
+    assert Loader(None).load(job) == [tmp_path / "media.mp4"]  # type: ignore[arg-type]
+    assert seen == ["start", "end", "metadata"]

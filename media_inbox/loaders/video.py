@@ -7,7 +7,7 @@ from pathlib import Path
 from ..sites import item_from_ytdlp
 from ..ytdlp import YtDlp, error_message
 from . import Task
-from .convert import convert, finished_file, has_codec
+from .convert import convert, convert_to_mp4, finished_file, has_codec
 from .options import check_options
 
 _META = "MI-META "
@@ -41,7 +41,9 @@ def build_args(task: Task) -> list[str]:
         prefer = ["ext:mp4:m4a"] if container == "mp4" else []
         if limit or prefer:
             args += ["--format-sort", ",".join(limit + prefer)]
-        args += ["--merge-output-format", container, "--remux-video", container]
+        # Separate tracks that may not fit into MP4 are put together as MKV first.
+        merge = "mp4/mkv" if container == "mp4" else container
+        args += ["--merge-output-format", merge, "--remux-video", container]
     if task.item is not None:
         for name, value in task.item.headers.items():
             args += ["--add-headers", f"{name}:{value}"]
@@ -49,6 +51,10 @@ def build_args(task: Task) -> list[str]:
         # A bare media address has no real title, so none is written into the file.
         return [*args, "--parse-metadata", ":(?P<meta_title>)", "--", task.item.media_url]
     return [*args, "--", task.url]
+
+
+class _NotProcessed(ValueError):
+    """yt-dlp failed after the download itself."""
 
 
 class VideoLoader:
@@ -61,6 +67,8 @@ class VideoLoader:
         """Download into the work folder and return the finished files."""
         task.check_stop()
         options = check_options(task.kind, task.options)
+        if task.kind == "video" and options["container"] == "mp4":
+            return self._load_mp4(task)
         if task.kind != "audio" or options["format"] == "best":
             return self._download(task)
         audio_format, bitrate = options["format"], options.get("bitrate", "best")
@@ -79,6 +87,20 @@ class VideoLoader:
         with task.conversion():
             return [convert(task, source, audio_format, bitrate)]
 
+    def _load_mp4(self, task: Task) -> list[Path]:
+        try:
+            return self._download(task)
+        except _NotProcessed:
+            # The download is complete, but yt-dlp could not repackage it.
+            sources = [path for path in task.work.glob("media.*") if path.stem == "media"]
+            source = next((path for path in sources if path.suffix not in (".mp4", ".meta")), None)
+            if source is None:
+                raise
+        with task.conversion():
+            convert_to_mp4(task, source)
+        # yt-dlp finds the finished file and only adds what it knows about the video.
+        return self._download(task)
+
     def _download(self, task: Task) -> list[Path]:
         process = self.ytdlp.start(build_args(task), task.work)
         done = threading.Event()
@@ -94,6 +116,7 @@ class VideoLoader:
         direct = task.item is not None and bool(task.item.media_url)
         files: list[Path] = []
         output: list[str] = []
+        processing = False
         try:
             assert process.popen.stdout is not None
             for raw in process.popen.stdout:
@@ -101,6 +124,7 @@ class VideoLoader:
                 if line.startswith(_PROGRESS):
                     self._progress(task, line.removeprefix(_PROGRESS))
                 elif line.startswith(_STEP):
+                    processing = True
                     task.converting()
                 elif line.startswith(_META):
                     if direct:
@@ -125,7 +149,8 @@ class VideoLoader:
             code = process.close()
         task.check_stop()
         if code:
-            raise ValueError(error_message("\n".join(output)))
+            message = error_message("\n".join(output))
+            raise _NotProcessed(message) if processing else ValueError(message)
         if not files or not all(path.is_file() for path in files):
             raise ValueError("Nothing was downloaded.")
         return files

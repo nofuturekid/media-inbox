@@ -48,7 +48,8 @@ class Handler(BaseHTTPRequestHandler):
         found = re.match(r"bytes=(\d+)-", self.headers.get("Range", ""))
         start = int(found[1]) if found else 0
         self.send_response(206 if found else 200)
-        kind = "audio/mpeg" if self.path.endswith(".mp3") else "video/mp4"
+        kinds = {".mp3": "audio/mpeg", ".ogv": "video/ogg", ".mpd": "application/dash+xml"}
+        kind = kinds.get(Path(self.path).suffix, "video/mp4")
         self.send_header("Content-Type", "image/png" if image else kind)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(len(body) - start))
@@ -311,6 +312,61 @@ def test_conversion_continues_after_restart(
     job = wait_for(lambda: app.job("history"), 60)
     assert job["status"] == "done", job
     assert set(mp3_bitrates((app.root / "downloads" / job["files"][0]).read_bytes())) == {192}
+
+
+def streams(path: Path) -> tuple[list[str], dict[str, str]]:
+    """Return the codecs and the tags of a file."""
+    command = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name:format_tags"]
+    done = subprocess.run([*command, "-of", "json", str(path)], check=True, capture_output=True)
+    data = json.loads(done.stdout)
+    return [stream["codec_name"] for stream in data["streams"]], data["format"]["tags"]
+
+
+def test_video_that_does_not_fit_into_mp4(app: App, media: Media, tmp_path: Path) -> None:
+    """It ends as an MP4 file that plays, and a restart does not load it again."""
+    original = tmp_path / "old.ogv"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1280x720:d=20", "-f", "lavfi", "-i", "sine=d=20",
+           "-c:v", "libtheora", "-c:a", "libvorbis", str(original))  # fmt: skip
+    media.files["/old.ogv"] = original.read_bytes()
+    url = f"http://127.0.0.1:{media.server_port}/old.ogv"
+    app.call("POST", "/api/jobs", {"url": url, "kind": "video", "options": {"container": "mp4"}})
+    seen = wait_for(lambda: (job := app.job()) and job["step_progress"] and job, 40)
+    assert seen["step"] == "converting" and 0 < seen["step_progress"] < 1
+    app.stop(signal.SIGTERM)
+    media.files["/old.ogv"] = original.read_bytes()[:5000]
+    app.start()
+    job = wait_for(lambda: app.job("history"), 60)
+    assert job["status"] == "done", job
+    [name] = job["files"]
+    assert name.endswith(".mp4")
+    found, tags = streams(app.root / "downloads" / name)
+    assert found == ["h264", "vorbis"]
+    assert tags["title"] == "old"
+    assert os.listdir(app.root / "downloads/.media-inbox") == []
+
+
+def test_separate_tracks_that_do_not_fit_into_mp4(app: App, media: Media, tmp_path: Path) -> None:
+    """yt-dlp must be able to put them together before anything can be converted."""
+    tracks = {"video": ("testsrc2=s=320x240:d=2", "vp8", "libvpx"),
+              "audio": ("sine=d=2", "opus", "libopus")}  # fmt: skip
+    sets = ""
+    for kind, (source, codec, encoder) in tracks.items():
+        path = tmp_path / f"{kind}.webm"
+        ffmpeg("-f", "lavfi", "-i", source, "-c", encoder, str(path))
+        media.files[f"/{path.name}"] = path.read_bytes()
+        sets += (
+            f'<AdaptationSet mimeType="{kind}/webm"><Representation id="{kind}" codecs="{codec}"'
+            f' bandwidth="1000"><BaseURL>{path.name}</BaseURL></Representation></AdaptationSet>'
+        )
+    media.files["/clip.mpd"] = (
+        '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"'
+        f' mediaPresentationDuration="PT2S"><Period>{sets}</Period></MPD>'
+    ).encode()
+    url = f"http://127.0.0.1:{media.server_port}/clip.mpd"
+    app.call("POST", "/api/jobs", {"url": url, "kind": "video", "options": {"container": "mp4"}})
+    job = wait_for(lambda: app.job("history"), 40)
+    assert job["status"] == "done", job
+    assert streams(app.root / "downloads" / job["files"][0])[0] == ["h264", "opus"]
 
 
 def test_images_from_a_package(app: App, media: Media) -> None:
