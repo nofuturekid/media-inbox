@@ -48,7 +48,9 @@
       .filter((group) => finished(group) && (group.finished_at ?? 0) >= oldest)
       .map((group) => groupRow(group, members[group.id] ?? []));
     const time = (row: DownloadRow) => row.group?.finished_at ?? row.job?.finished_at ?? 0;
-    return [...jobs.map(jobRow), ...groups].sort((a, b) => time(b) - time(a));
+    // Right after a filter is taken away, its results are still here, also those of groups.
+    const single = jobs.filter((job) => job.group_id === null);
+    return [...single.map(jobRow), ...groups].sort((a, b) => time(b) - time(a));
   });
   /** Exactly the failed downloads of one group; it may have more than are loaded here. */
   const failedGroup = $derived(
@@ -280,7 +282,7 @@
       {#if key === 'kind'}{#if !row.group || row.children?.length}<KindTag kind={row.kind} />{/if}
       {:else if key === 'folder'}
         {#if row.folder}
-          <span class="tag"><Icon name="folder" />{row.folder}</span>
+          <span class="tag path"><Icon name="folder" />{row.folder}</span>
         {/if}
       {:else if key === 'status'}<StatusCell
           {row}

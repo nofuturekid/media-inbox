@@ -103,12 +103,16 @@
             {:else}
               <Icon name={one.kind} />{T[one.kind]}
               <small>
-                {presetName(one.kind, preset)}{count ? ` · ${T.itemCount(count(one))}` : ''}
+                <!-- Said in place of the preset, so that nothing moves. -->
+                {#if missing}{T.notOffered[one.kind]}
+                {:else}
+                  {presetName(one.kind, preset)}{count ? ` · ${T.itemCount(count(one))}` : ''}
+                {/if}
               </small>
             {/if}
           </button>
         {/each}
-        {#if missing}<p class="mut sm" role="status">{T.notOffered[one.kind]}</p>{/if}
+        {#if missing}<p class="unseen" role="status">{T.notOffered[one.kind]}</p>{/if}
       </section>
     {/each}
   </div>

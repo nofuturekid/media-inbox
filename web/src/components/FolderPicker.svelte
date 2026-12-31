@@ -54,7 +54,7 @@
   }
 
   function opened(form: HTMLElement) {
-    form.scrollIntoView({ block: 'nearest' });
+    form.lastElementChild?.scrollIntoView({ block: 'nearest' });
     form.addEventListener('keydown', (event) => {
       // The first press only closes this form; it must not close the dialog.
       if (event.key !== 'Escape') return;

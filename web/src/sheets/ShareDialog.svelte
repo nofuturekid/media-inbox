@@ -40,7 +40,7 @@
   }
 </script>
 
-<Dialog title={heading} wide onclose={close}>
+<Dialog title={heading} onclose={close}>
   <ShareFlow {url} {inbox} {ask} bind:heading ondone={done} />
   {#if inbox === undefined}
     <button class="b w" style="margin-top:12px" onclick={later}>

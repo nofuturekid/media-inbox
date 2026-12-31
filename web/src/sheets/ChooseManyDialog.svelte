@@ -69,7 +69,7 @@
   }
 </script>
 
-<Dialog title={question(what, true)} wide {error} onclose={() => (overlay.many = null)}>
+<Dialog title={question(what, true)} {error} onclose={() => (overlay.many = null)}>
   <p class="mut">{T.itemCount(waiting.length)}</p>
   {#if together}
     <TwoSteps

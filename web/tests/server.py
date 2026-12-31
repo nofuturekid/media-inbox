@@ -25,11 +25,10 @@ PORT = 8797
 SITES = {
     "clips": (
         '["video", "audio"]',
-        "detailed_names = true\nnfo = true\nsingle = ['/single']\n"
-        'oembed = "http://127.0.0.1:8796/oembed"\n',
+        "single = ['/single']\noembed = \"http://127.0.0.1:8796/oembed\"\n",
     ),
     "tunes": ('["audio"]', ""),
-    "photos": ('["images"]', 'folder = "albums"\n'),
+    "photos": ('["images"]', ""),
 }
 MODULE = """
 import time
@@ -49,6 +48,8 @@ def inspect(context, url):
     title = name.replace("-", " ").capitalize()
     if name.startswith(("single", "slow-page")):
         time.sleep(1.5)
+    # Only reading it shows that there is no video.
+    kinds = ["audio"] if "sound" in name else []
     if "broken" in name:
         raise ValueError("This page does not exist.")
     if "long" in name:
@@ -60,13 +61,17 @@ def inspect(context, url):
         parts = [f"{{url}}/part-{{n}}" for n in range(context.page * 10 - 9, context.page * 10 + 1)]
         titles = [part.rsplit("/", 1)[-1].replace("-", " ").capitalize() for part in parts]
         entries = [Entry(p, t, "", picture(p)) for p, t in zip(parts, titles)]
-        return Item(title=title, entries=entries, pages=2)
+        single = f"{{url}}/fast-only" if "both" in name else ""
+        # A mix never ends; only the next page tells whether there is one.
+        endless = "endless" in name
+        pages = context.page + 1 if endless else 2
+        return Item(title=title, entries=entries, pages=pages, single_url=single, open_end=endless)
     if "photos" in url:
         images = [f"{{SOURCE}}/{{n}}.png" for n in range(3)]
         return Item(title=title, id=name, images=images, thumbnail=picture(name))
     speed = "fast" if "fast" in name else "slow"
-    return Item(title=title, id=url, media_url=f"{{SOURCE}}/{{speed}}/clip.mp4", tags=["nature"],
-        performers=["Ann Example"], thumbnail=picture(name))
+    return Item(title=title, id=url, media_url=f"{{SOURCE}}/{{speed}}/clip.mp4", kinds=kinds,
+        tags=["nature"], performers=["Ann Example"], thumbnail=picture(name))
 """
 
 

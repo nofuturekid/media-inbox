@@ -71,9 +71,11 @@
       void paste();
     }}></textarea>
   <button class="b p">{T.add}</button>
-  <div class="problems" role="status">
-    {#each problems as problem (problem)}<p>{problem}</p>{/each}
-  </div>
+  {#if problems.length}
+    <div class="problems" role="alert">
+      {#each problems as problem (problem)}<p>{problem}</p>{/each}
+    </div>
+  {/if}
 </form>
 
 <DataList
@@ -123,8 +125,5 @@
     color: var(--bad);
     font-weight: 600;
     overflow-wrap: anywhere;
-  }
-  .problems:empty {
-    display: none;
   }
 </style>

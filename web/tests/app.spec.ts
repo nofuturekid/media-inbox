@@ -1,10 +1,12 @@
 import { devices, expect, test, type Locator, type Page } from '@playwright/test';
+import type { Folder, Job, Preset } from '../src/lib/api';
+import { findLinks } from '../src/lib/links';
 
 /** Every test runs on a wide screen in English and on a phone in German. */
 const say = (page: Page, english: string, german: string) =>
   page.viewportSize()!.width > 700 ? english : german;
 
-const api = (page: Page, method: string, path: string, data?: unknown) =>
+const api = <T = any>(page: Page, method: string, path: string, data?: unknown): Promise<T> =>
   page.request.fetch(`/api${path}`, { method, data }).then((answer) => answer.json());
 
 const unique = (name: string) => `${name}-${Math.random().toString(36).slice(2, 8)}`;
@@ -19,7 +21,16 @@ test.beforeEach(async ({ page }) => {
   for (const entry of await api(page, 'GET', '/inbox')) {
     await page.request.delete(`/api/inbox/${entry.id}`);
   }
-  await page.request.delete('/api/sites/always/demo/clips');
+  await page.request.delete('/api/always/clips.example');
+  // What a test creates would be suggested in the next one.
+  for (const folder of await api<Folder[]>(page, 'GET', '/folders')) {
+    // What lies deeper goes with it.
+    if (!folder.fixed && folder.depth < 2) await page.request.delete(`/api/folders/${folder.id}`);
+  }
+  const { presets } = await api<{ presets: Preset[] }>(page, 'GET', '/presets');
+  for (const { id, auto } of presets) {
+    if (!auto) await page.request.delete(`/api/presets/${id}`);
+  }
 });
 
 async function paste(page: Page, url: string) {
@@ -33,6 +44,53 @@ async function choose(page: Page, row: string, english: string, german: string) 
   await page.getByRole('button', { name: label, exact: true }).click();
   await page.getByRole('button', { name: say(page, english, german), exact: true }).click();
 }
+
+type Kind = 'video' | 'audio' | 'images';
+const kindName = (page: Page, kind: Kind) =>
+  ({ video: 'Video', audio: 'Audio', images: say(page, 'Images', 'Bilder') })[kind];
+
+/** Step 1: the big button of a type, or one of its other presets. */
+async function pick(page: Page, kind: Kind, preset?: string) {
+  const column = page.getByRole('region', { name: kindName(page, kind), exact: true });
+  // The preset used last is the big button, wherever another test left it.
+  await column
+    .getByRole('button')
+    .filter({ hasText: preset ?? '' })
+    .first()
+    .click();
+}
+
+/** The big button of step 2. */
+const loadButton = (page: Page, kind: Kind) =>
+  page.getByRole('button', {
+    name: new RegExp(
+      `^${say(page, `Load ${kindName(page, kind).toLowerCase()}`, `${kindName(page, kind)} laden`)}`,
+    ),
+  });
+
+/** Both steps with what is suggested. */
+async function load(page: Page, kind: Kind, preset?: string) {
+  await pick(page, kind, preset);
+  await loadButton(page, kind).click();
+}
+
+/** The folder that is chosen in step 2. */
+const chosenFolder = (page: Page) => page.locator('.dirs [aria-pressed=true]');
+
+async function mainFolder(page: Page, kind: Kind): Promise<Folder> {
+  const all = await api<Folder[]>(page, 'GET', '/folders');
+  return all.find((folder) => folder.fixed && folder.kind === kind)!;
+}
+
+/** A folder inside the main one of its type. */
+async function addFolder(page: Page, name: string, kind: Kind, tags: string[] = []) {
+  const { id: parent } = await mainFolder(page, kind);
+  return api<Folder>(page, 'POST', '/folders', { name, parent, tags });
+}
+
+/** All downloads of a link that are finished. */
+const loaded = async (page: Page, link: string) =>
+  (await api<Job[]>(page, 'GET', '/jobs?view=history')).filter((job) => job.url.includes(link));
 
 const addList = (page: Page, name: string, parts: number, speed = 'part') =>
   api(page, 'POST', '/groups', {
@@ -68,20 +126,126 @@ test('a link is asked about once, then loaded and moved to the history', async (
   await paste(page, `clips.example/${name}`);
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(title(name))).toBeVisible();
-  await dialog.getByText(say(page, 'Always do this for Clips', 'Bei Clips immer so')).click();
-  await dialog.getByRole('button', { name: /^Audio/ }).click();
+  await pick(page, 'audio', 'MP3 (128 kbit)');
+  await expect(dialog).toHaveAccessibleName(say(page, 'Where should it go?', 'Wo soll es hin?'));
+  await dialog.getByLabel(say(page, 'Always do this for Clips', 'Bei Clips immer so')).check();
+  await loadButton(page, 'audio').click();
   await expect(dialog).toBeHidden();
   await page.goto('/history');
-  await expect(page.locator('tr', { hasText: title(name) })).toContainText(
-    say(page, 'Done', 'Fertig'),
-  );
-  // The next link starts without a question, and that can be changed.
+  const row = page.locator('tr', { hasText: title(name) });
+  await expect(row).toContainText(say(page, 'Done', 'Fertig'));
+  await expect(row).toContainText('music');
+  // The next link starts without a question, with both answers, and that can be changed.
   const second = unique('slow');
   await paste(page, `https://clips.example/${second}`);
-  await page.getByRole('button', { name: say(page, 'Change', 'Ändern'), exact: true }).click();
-  await dialog.getByRole('button', { name: /^Video/ }).click();
+  const change = page.getByRole('button', { name: say(page, 'Change', 'Ändern'), exact: true });
+  await expect(change).toBeVisible();
+  expect((await api<Job[]>(page, 'GET', '/jobs'))[0]).toMatchObject({
+    kind: 'audio',
+    folder: 'music',
+    options: { format: 'mp3', bitrate: '128' },
+  });
+  await change.click();
+  await load(page, 'video');
   await page.goto('/downloads');
   await expect(page.locator('tr', { hasText: title(second) })).toContainText('Video');
+});
+
+test('step 1 shows every preset, the last one as the big button', async ({ page }) => {
+  await paste(page, `clips.example/${unique('fast')}`);
+  const video = page.getByRole('region', { name: 'Video', exact: true });
+  await expect(video.getByRole('button')).toHaveCount(3);
+  await load(page, 'video', '720p');
+  await expect(page.getByRole('dialog')).toBeHidden();
+
+  await paste(page, `clips.example/${unique('fast')}`);
+  await expect(video.getByRole('button')).toHaveText([/^\s*Video\s*720p\s*$/, '1080p', /MKV/]);
+});
+
+test('a new folder is created on the way and used at once', async ({ page }) => {
+  const name = unique('My Films');
+  const link = unique('fast');
+  await paste(page, `clips.example/${link}`);
+  const dialog = page.getByRole('dialog');
+  await pick(page, 'video');
+  // Even with a single folder, this step is not left out.
+  await expect(chosenFolder(page)).toBeFocused();
+  const add = dialog.getByRole('button', { name: say(page, 'New folder', 'Neuer Ordner') });
+  await add.click();
+  const field = dialog.getByLabel('Name');
+  await expect(field).toBeFocused();
+  await expect(loadButton(page, 'video')).toBeHidden();
+  // Escape only leaves the small form.
+  await page.keyboard.press('Escape');
+  await expect(add).toBeFocused();
+  await expect(dialog).toBeVisible();
+
+  await add.click();
+  await field.fill(name);
+  await page.keyboard.press('Enter');
+  await expect(chosenFolder(page)).toContainText(name);
+  await expect(chosenFolder(page)).toBeFocused();
+  const path = `videos/${name.replaceAll(' ', '_')}`;
+  await expect(dialog.locator('.target')).toContainText(`${path}/`);
+
+  // Another quality does not lose the folder.
+  await dialog.locator('.step').click();
+  await expect(dialog.getByRole('button', { name: /^Video/ })).toBeFocused();
+  await load(page, 'video');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.toast')).toContainText(`${path}/`);
+  await expect.poll(async () => (await loaded(page, link))[0]?.folder).toBe(path);
+
+  // The next link of this site suggests it and says why.
+  await paste(page, `clips.example/${unique('fast')}`);
+  await pick(page, 'video');
+  await expect(chosenFolder(page)).toContainText(name);
+  await expect(chosenFolder(page)).toContainText(
+    say(page, 'last used for Clips', 'zuletzt für Clips'),
+  );
+});
+
+test('a folder with a matching tag is suggested, but never replaces a choice', async ({ page }) => {
+  const [fits, other] = [unique('Fits'), unique('Other')];
+  await addFolder(page, fits, 'video', ['nature']);
+  await addFolder(page, other, 'video');
+  // The tags are only known after a while.
+  await paste(page, `https://clips.example/${unique('single-fast')}`);
+  await pick(page, 'video');
+  await expect(chosenFolder(page)).not.toContainText(fits);
+  await expect(chosenFolder(page)).toContainText(fits);
+  await expect(chosenFolder(page)).toContainText(
+    say(page, 'fits this link', 'passt zu diesem Link'),
+  );
+  await page.keyboard.press('Escape');
+
+  await paste(page, `https://clips.example/${unique('single-fast')}`);
+  await pick(page, 'video');
+  const read = page.waitForResponse('**/api/inspect');
+  await page.locator('.dirs').getByRole('button', { name: other }).click();
+  await read;
+  await expect(page.locator('.dirs .tag')).toBeVisible();
+  await expect(chosenFolder(page)).toContainText(other);
+});
+
+test('a type that does not exist goes away without moving anything', async ({ page }) => {
+  // Until the link is read, nobody knows that it is only sound.
+  await paste(page, `https://clips.example/${unique('single-sound')}`);
+  const video = page.getByRole('region', { name: 'Video', exact: true });
+  const audio = page.getByRole('region', { name: 'Audio', exact: true });
+  await expect(video.getByRole('button').first()).toBeEnabled();
+  const before = await audio.getByRole('button').first().boundingBox();
+  await expect(video).toContainText(say(page, 'There is no video.', 'Es gibt kein Video.'));
+  await expect(video.getByRole('button').first()).toBeDisabled();
+  expect(await audio.getByRole('button').first().boundingBox()).toEqual(before);
+  await page.keyboard.press('Escape');
+
+  // Whoever already chose it is asked again.
+  await paste(page, `https://clips.example/${unique('single-sound')}`);
+  await pick(page, 'video');
+  await expect(loadButton(page, 'video')).toBeVisible();
+  await expect(video).toContainText(say(page, 'There is no video.', 'Es gibt kein Video.'));
+  await expect(audio.getByRole('button').first()).toBeFocused();
 });
 
 test('the menu of an inbox item opens its link', async ({ page, context }) => {
@@ -121,79 +285,6 @@ test('closing the question discards the link', async ({ page }) => {
   expect(await api(page, 'GET', '/jobs')).toEqual([]);
 });
 
-test('a marked preset has a button of its own', async ({ page }) => {
-  const name = unique('Car');
-  const body = { name, kind: 'audio', options: { format: 'mp3' }, subfolder: 'Car', quick: false };
-  await api(page, 'POST', '/presets', body);
-  await page.goto('/settings/presets');
-  await choose(page, name, 'Edit', 'Bearbeiten');
-  const dialog = page.getByRole('dialog');
-  await dialog.getByText(say(page, 'Show as a button', 'als eigenen Knopf')).click();
-  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
-  await expect(page.locator('tr', { hasText: name })).toContainText(
-    say(page, 'own button', 'eigener Knopf'),
-  );
-
-  const link = unique('fast');
-  await paste(page, `clips.example/${link}`);
-  const button = dialog.getByRole('button', { name });
-  await expect(button).toBeEnabled();
-  // A site only remembers the kind, so the preset would be lost next time.
-  const always = dialog.getByText(say(page, 'Always do this for Clips', 'Bei Clips immer so'));
-  await always.click();
-  await expect(button).toBeDisabled();
-  await always.click();
-  await button.click();
-  await expect(dialog).toBeHidden();
-  const jobs = async () =>
-    (await api(page, 'GET', '/jobs?view=history')).filter((job: { url: string }) =>
-      job.url.includes(link),
-    );
-  await expect.poll(async () => (await jobs()).length).toBe(1);
-  expect((await jobs())[0]).toMatchObject({ kind: 'audio', folder: 'music/Car' });
-
-  await page.goto('/settings/presets');
-  await choose(page, name, 'Delete', 'Löschen');
-  await expect(page.locator('tr', { hasText: name })).toBeHidden();
-});
-
-test('a chosen preset leaves one way to start', async ({ page }) => {
-  const name = unique('Car');
-  const preset = { name, kind: 'audio', options: { format: 'mp3' }, subfolder: 'Car', quick: true };
-  const { id } = await api(page, 'POST', '/presets', preset);
-  const link = unique('fast');
-  await paste(page, `clips.example/${link}`);
-  const dialog = page.getByRole('dialog');
-  const always = dialog.getByLabel(say(page, 'Always do this for Clips', 'Bei Clips immer so'));
-  await always.check();
-  await dialog.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
-  const select = dialog.getByLabel(say(page, 'Preset', 'Vorgabe'));
-  await expect(select).toBeFocused();
-  await select.selectOption(name);
-  await expect(dialog.locator('.kinds button')).toHaveCount(1);
-  await expect(dialog.locator('.quick')).toBeHidden();
-  // A site only remembers the kind, so the preset would be lost next time.
-  await expect(always).toBeDisabled();
-  await expect(always).not.toBeChecked();
-
-  // Without a preset, everything is offered again.
-  await select.selectOption({ index: 0 });
-  await expect(dialog.locator('.kinds button')).toHaveCount(2);
-  await expect(always).toBeChecked();
-
-  await select.selectOption(name);
-  await dialog.getByRole('button', { name: say(page, 'Download audio', 'Audio laden') }).click();
-  await expect(dialog).toBeHidden();
-  const jobs = async () =>
-    (await api(page, 'GET', '/jobs?view=history')).filter((job: { url: string }) =>
-      job.url.includes(link),
-    );
-  await expect.poll(async () => (await jobs()).length).toBe(1);
-  expect((await jobs())[0]).toMatchObject({ kind: 'audio', folder: 'music/Car' });
-  expect(JSON.stringify(await api(page, 'GET', '/sites'))).not.toContain('"always":[{');
-  await page.request.delete(`/api/presets/${id}`);
-});
-
 test('a link can wait in the inbox', async ({ page }) => {
   const name = unique('later');
   await paste(page, `https://clips.example/${name}`);
@@ -202,21 +293,88 @@ test('a link can wait in the inbox', async ({ page }) => {
   const row = page.locator('tr', { hasText: title(name) });
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: say(page, 'Choose', 'Auswählen') }).click();
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: /^Video/ })
-    .click();
+  await load(page, 'video');
   await expect(row).toBeHidden();
+});
+
+test('links are found in whatever is pasted', () => {
+  // A list, a copied message and a note have to work without cleaning them up first.
+  const text = `Look at this: https://clips.example/a, and (https://clips.example/b).
+    https://clips.example/a
+    https://clips.example/wiki_(film) https://clips.example/c?x=1&y=2
+    clips.example/d
+    nonsense
+    just some words`;
+  expect(findLinks(text)).toEqual({
+    links: [
+      'https://clips.example/a',
+      'https://clips.example/b',
+      'https://clips.example/wiki_(film)',
+      'https://clips.example/c?x=1&y=2',
+      'https://clips.example/d',
+    ],
+    broken: ['nonsense'],
+  });
+  expect(findLinks('https://a.example/1,https://a.example/2').links).toHaveLength(2);
+  expect(findLinks('https://a.example/?u=https://b.example/').links).toHaveLength(1);
+  expect(findLinks('http://[').broken).toEqual(['http://[']);
+});
+
+test('several links are pasted at once and decided on together', async ({ page }) => {
+  const [first, second, waiting] = [unique('fast'), unique('fast'), unique('fast')];
+  const known = unique('fast');
+  await api(page, 'POST', '/jobs', { url: `https://clips.example/${known}`, kind: 'video' });
+  await expect.poll(async () => (await loaded(page, known)).length).toBe(1);
+
+  await paste(
+    page,
+    `My list:\nhttps://clips.example/${first}\nnonsense\nhttps://clips.example/${second}
+https://clips.example/${first} https://clips.example/${known}`,
+  );
+  const dialog = page.getByRole('dialog');
+  const video = page.getByRole('region', { name: 'Video', exact: true });
+  await expect(video.getByRole('button').first()).toContainText(say(page, '3 items', '3 Einträge'));
+  // Closing it loses nothing.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('alert')).toContainText('nonsense');
+  await expect(page.locator('tbody tr')).toHaveCount(3);
+
+  await api(page, 'POST', '/inbox', { url: `https://tunes.example/${waiting}` });
+  await expect(page.locator('tbody tr')).toHaveCount(4);
+  await page.getByRole('checkbox', { name: say(page, 'Select all', 'Alle markieren') }).isVisible();
+  for (const link of [first, second, known, waiting]) {
+    const label = say(page, `Select ${title(link)}`, `${title(link)} markieren`);
+    await page.getByRole('checkbox', { name: label, exact: true }).check();
+  }
+  await page
+    .locator('.selbar')
+    .getByRole('button', { name: say(page, 'Choose', 'Auswählen') })
+    .click();
+  await expect(video.getByRole('button').first()).toContainText(say(page, '3 items', '3 Einträge'));
+  await pick(page, 'video');
+  // Two sites, so there is nothing to remember for "this" one.
+  await expect(dialog.getByRole('checkbox')).toHaveCount(1);
+  // What was loaded before is pointed out and only loaded again on purpose.
+  const again = dialog.getByLabel(say(page, 'Load them again', 'Nochmal laden'));
+  await expect(again).not.toBeChecked();
+  await expect(loadButton(page, 'video')).toContainText(say(page, '2 items', '2 Einträge'));
+  await again.check();
+  await expect(loadButton(page, 'video')).toContainText(say(page, '3 items', '3 Einträge'));
+  await again.uncheck();
+  await loadButton(page, 'video').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  for (const link of [first, second]) {
+    await expect.poll(async () => (await loaded(page, link)).length).toBe(1);
+  }
+  expect(await loaded(page, known)).toHaveLength(1);
 });
 
 test('several links in the inbox are decided on together', async ({ page }) => {
   const [first, second] = [unique('fast'), unique('fast')];
   const tune = unique('fast');
   const list = unique('list');
-  const name = unique('Car');
-  const category = unique('Techno');
-  const preset = { name, kind: 'audio', options: { format: 'mp3' }, subfolder: 'Car' };
-  const { id } = await api(page, 'POST', '/presets', preset);
+  const folder = unique('Techno');
   for (const url of [
     `https://clips.example/${first}`,
     `https://clips.example/${second}`,
@@ -232,7 +390,7 @@ test('several links in the inbox are decided on together', async ({ page }) => {
   }
   await page
     .locator('.selbar')
-    .getByRole('button', { name: say(page, 'Download', 'Laden') })
+    .getByRole('button', { name: say(page, 'Choose', 'Auswählen') })
     .click();
 
   const dialog = page.getByRole('dialog');
@@ -241,33 +399,24 @@ test('several links in the inbox are decided on together', async ({ page }) => {
   await expect(dialog.getByRole('button', { name: /^Video/ })).toContainText('2');
   await expect(dialog.getByRole('button', { name: /^Audio/ })).toContainText('3');
 
-  await dialog.getByRole('button', { name: say(page, 'New', 'Neu'), exact: true }).click();
-  await dialog.getByLabel(say(page, 'Category name', 'Name der Kategorie')).fill(category);
+  await pick(page, 'audio', 'MP3 (128 kbit)');
+  await dialog.getByRole('button', { name: say(page, 'New folder', 'Neuer Ordner') }).click();
+  await dialog.getByLabel('Name').fill(folder);
   await page.keyboard.press('Enter');
-  await expect(dialog.getByRole('button', { name: category })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await dialog.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
-  await dialog.getByLabel(say(page, 'Preset', 'Vorgabe')).selectOption(name);
-  await expect(dialog.locator('.kinds button')).toHaveCount(1);
-  await dialog.getByRole('button', { name: say(page, 'Download audio', 'Audio laden') }).click();
+  await expect(chosenFolder(page)).toContainText(folder);
+  await loadButton(page, 'audio').click();
   await expect(dialog).toBeHidden();
 
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('tbody tr')).toContainText(title(list));
-  const jobs = async () =>
-    (await api(page, 'GET', '/jobs?view=history')).filter((job: { url: string }) =>
-      [first, second, tune].some((link) => job.url.endsWith(link)),
-    );
-  await expect.poll(async () => (await jobs()).length, { timeout: 20_000 }).toBe(3);
-  for (const job of await jobs()) {
-    expect(job).toMatchObject({ kind: 'audio', folder: `music/${category}/Car` });
-  }
-  await page.request.delete(`/api/presets/${id}`);
-  // Every category that stays takes up space in the dialogs of the other tests.
-  for (const known of await api(page, 'GET', '/categories')) {
-    if (known.name === category) await page.request.delete(`/api/categories/${known.id}`);
+  for (const link of [first, second, tune]) {
+    await expect
+      .poll(async () => (await loaded(page, link))[0], { timeout: 20_000 })
+      .toMatchObject({
+        kind: 'audio',
+        folder: `music/${folder}`,
+        options: { format: 'mp3', bitrate: '128' },
+      });
   }
 });
 
@@ -293,7 +442,10 @@ test('entries of a list are chosen and stay together', async ({ page }) => {
   // Nobody has to scroll past a long list to choose what to load.
   await expect(all).toBeInViewport();
   await expect(dialog.getByRole('button', { name: /^Video/ })).toBeInViewport();
-  await dialog.getByRole('button', { name: /^Video/ }).click();
+  await pick(page, 'video');
+  await expect(dialog).toContainText(say(page, '3 items', '3 Einträge'));
+  await loadButton(page, 'video').click();
+  await expect(dialog).toBeHidden();
   await page.goto('/downloads');
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await page
@@ -301,6 +453,23 @@ test('entries of a list are chosen and stay together', async ({ page }) => {
     .first()
     .click();
   expect(await order(page)).toEqual([title(name), 'Part 2', 'Part 12', 'Part 20']);
+});
+
+test('a list without an end is read page by page, or only its one item', async ({ page }) => {
+  await paste(page, `https://clips.example/${unique('endless-both-list')}`);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/10 (of|von) 10/)).toBeVisible();
+  // Loading all of it would never stop.
+  await expect(dialog.getByRole('button', { name: /Load all pages|Alle Seiten/ })).toBeHidden();
+  for (const count of [20, 30]) {
+    await dialog.getByRole('button', { name: say(page, 'Load more', 'Mehr laden') }).click();
+    await expect(dialog.getByText(new RegExp(`${count} (of|von) ${count}`))).toBeVisible();
+  }
+  await dialog.getByRole('button', { name: /Only this item|Nur diesen Eintrag/ }).click();
+  await expect(dialog.getByText('Fast only')).toBeVisible();
+  await load(page, 'video');
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await loaded(page, 'fast-only')).length).toBeGreaterThan(0);
 });
 
 test('the choice does not wait for a slow site', async ({ page }) => {
@@ -319,7 +488,8 @@ test('the choice does not wait for a slow site', async ({ page }) => {
   // Nobody has to wait for the title at all.
   const hasty = unique('single-fast');
   await paste(page, `https://clips.example/${hasty}`);
-  await dialog.getByRole('button', { name: /^Video/ }).click({ timeout: 1000 });
+  await video.click({ timeout: 1000 });
+  await loadButton(page, 'video').click({ timeout: 1000 });
   await expect(dialog).toBeHidden();
   await page.goto('/history');
   await expect(page.locator('tr', { hasText: title(hasty) })).toBeVisible();
@@ -401,7 +571,7 @@ test('a long list starts empty and is filtered by words', async ({ page }) => {
   await expect(shown).toHaveCount(60);
 
   const sent = page.waitForRequest((request) => request.url().endsWith('/api/groups'));
-  await dialog.getByRole('button', { name: /^Audio/ }).click();
+  await load(page, 'audio');
   const titles = (await sent).postDataJSON().entries.map((entry: { title: string }) => entry.title);
   expect(titles).toHaveLength(10);
   for (const name of titles) expect(name).toMatch(/^Âme live/);
@@ -511,7 +681,7 @@ test('pausing and resuming a list', async ({ page }) => {
 
 test('the history shows lists the same way, moves and deletes them', async ({ page }) => {
   const name = unique('course');
-  const category = unique('category');
+  const folder = unique('Techno');
   await addList(page, name, 3, 'fast');
   await page.goto('/history');
   const row = page.locator('tr.grp', { hasText: title(name) });
@@ -522,21 +692,29 @@ test('the history shows lists the same way, moves and deletes them', async ({ pa
     .click();
   await expect(page.locator('tr.subr')).toHaveCount(3);
 
-  await choose(page, title(name), 'Change category', 'Kategorie ändern');
+  await choose(page, title(name), 'Change folder', 'Ordner ändern');
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: say(page, 'New', 'Neu'), exact: true }).click();
-  await dialog.getByLabel(say(page, 'Category name', 'Name der Kategorie')).fill(category);
+  await dialog.getByRole('button', { name: say(page, 'New folder', 'Neuer Ordner') }).click();
+  await dialog.getByLabel('Name').fill(folder);
   await page.keyboard.press('Enter');
-  await expect(dialog.getByRole('button', { name: category })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await dialog.getByRole('button', { name: say(page, 'Change', 'Ändern') }).click();
-  await expect(row).toContainText(category);
+  await expect(chosenFolder(page)).toContainText(folder);
+  await dialog.getByRole('button', { name: say(page, 'Change', 'Ändern'), exact: true }).click();
+  await expect(row).toContainText(`videos/${folder}`);
+
+  // The filter finds what lies in a folder.
+  if (page.viewportSize()!.width < 700) {
+    await page.getByRole('button', { name: 'Filter' }).click();
+  }
+  const filter = page.getByLabel(say(page, 'Folder', 'Ordner'), { exact: true });
+  await filter.selectOption(`videos/${folder}`);
+  await expect(page.locator('tr.subr')).toHaveCount(3);
+  await expect(page.locator('tr.grp')).toHaveCount(1);
+  await filter.selectOption('');
 
   await page.getByLabel(say(page, 'Search', 'Suchen')).fill('nothing like this');
   await expect(page.getByText(say(page, 'Nothing found', 'Nichts gefunden'))).toBeVisible();
   await page.getByLabel(say(page, 'Search', 'Suchen')).fill('');
+  await expect(row).toBeVisible();
 
   await choose(page, title(name), 'Delete …', 'Löschen …');
   await expect(dialog).toContainText('3');
@@ -545,54 +723,139 @@ test('the history shows lists the same way, moves and deletes them', async ({ pa
   await expect(row).toBeHidden();
 });
 
-test('presets, sites and language can be changed', async ({ page }) => {
-  await page.goto('/settings/presets');
-  await page.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
+test('a download without a folder in the app is asked about again', async ({ page }) => {
+  // Everything loaded with version 2 is like this, and so is what lay in a deleted folder.
+  const link = unique('fast');
+  const { id } = await addFolder(page, unique('Gone'), 'video');
+  await api(page, 'POST', '/jobs', {
+    url: `https://clips.example/${link}`,
+    title: title(link),
+    kind: 'video',
+    folder: id,
+  });
+  await expect.poll(async () => (await loaded(page, link)).length).toBe(1);
+  await page.request.delete(`/api/folders/${id}`);
+  await page.goto('/history');
+  await choose(page, title(link), 'Download again', 'Erneut laden');
+  await load(page, 'video');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect
+    .poll(async () => (await loaded(page, link)).map((job) => job.folder))
+    .toContain('videos');
+});
+
+test('folders are created, changed and removed', async ({ page }) => {
+  await page.goto('/settings/folders');
   const dialog = page.getByRole('dialog');
-  const name = unique('Small');
-  // With several fields, a touch screen would hide them behind its keyboard.
-  const touch = page.viewportSize()!.width < 700;
-  if (touch) await expect(dialog.getByLabel('Name')).not.toBeFocused();
-  else await expect(dialog.getByLabel('Name')).toBeFocused();
-  await dialog.getByLabel('Name').fill(name);
-  await dialog.getByLabel(say(page, 'Quality', 'Qualität')).selectOption('480');
-  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
-  await expect(page.locator('tr', { hasText: name })).toContainText('480p, MP4');
-  await choose(page, name, 'Delete', 'Löschen');
-  await expect(page.locator('tr', { hasText: name })).toBeHidden();
+  const row = (name: string) => page.locator('tr', { hasText: name });
+  const button = (english: string, german: string) =>
+    dialog.getByRole('button', { name: say(page, english, german), exact: true });
+  const edit = (name: string) =>
+    page.getByRole('button', { name: say(page, `Edit: ${name}`, `Bearbeiten: ${name}`) }).click();
 
-  // A bitrate is only offered for formats that have one.
-  await page.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
-  const car = unique('Car');
-  await dialog.getByLabel('Name').fill(car);
-  await dialog.locator('select').first().selectOption('audio');
-  await dialog.getByLabel('Bitrate').selectOption('320');
-  await dialog.getByLabel('Format').selectOption('flac');
-  await expect(dialog.getByLabel('Bitrate')).toBeHidden();
-  await dialog.getByLabel('Format').selectOption('mp3');
-  await expect(dialog.getByLabel('Bitrate')).toHaveValue('320');
-  await dialog.getByLabel(say(page, 'Subfolder', 'Unterordner')).fill('Car');
-  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
-  await expect(page.locator('tr', { hasText: car })).toContainText('320 kbit/s');
-  await expect(page.locator('tr', { hasText: car })).toContainText('· Car');
-  await choose(page, car, 'Edit', 'Bearbeiten');
-  await dialog.getByLabel('Format').selectOption('flac');
-  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
-  await expect(page.locator('tr', { hasText: car })).toContainText('FLAC');
-  await choose(page, car, 'Delete', 'Löschen');
-
-  await page.goto('/settings/sites');
-  await choose(page, 'Photos', 'Customize', 'Anpassen');
-  await dialog.getByLabel(say(page, 'Folder', 'Ordner')).fill('../outside');
-  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
-  await expect(dialog.getByRole('alert')).toBeVisible();
+  // The three main folders always exist, so their menu does not offer to delete them.
+  const actions = say(page, 'Actions for Videos', 'Aktionen für Videos');
+  await page.getByRole('button', { name: actions, exact: true }).click();
+  await expect(page.locator('.menu')).toContainText(
+    say(page, 'New folder inside', 'Neuer Ordner darin'),
+  );
+  await expect(page.locator('.menu')).not.toContainText(say(page, 'Delete', 'Löschen'));
   await page.keyboard.press('Escape');
 
+  const [main, child] = [unique('Late Films'), unique('Noir')];
+  await page.getByRole('button', { name: say(page, 'New folder', 'Neuer Ordner') }).click();
+  await dialog.getByLabel('Name').fill(main);
+  await button('Create', 'Anlegen').click();
+  const path = `videos/${main.replaceAll(' ', '_')}`;
+  await expect(row(main)).toContainText(path);
+
+  // What lies inside takes its type from there.
+  await choose(page, main, 'New folder inside', 'Neuer Ordner darin');
+  await expect(dialog.getByLabel(say(page, 'Type', 'Art'))).toBeHidden();
+  await dialog.getByLabel('Name').fill(child);
+  await button('Create', 'Anlegen').click();
+  await expect(row(child)).toContainText(`${path}/${child}`);
+
+  await edit(child);
+  await expect(dialog.getByLabel(/\.nfo/)).toHaveCount(0);
+  await dialog.getByLabel(/Tags|tags/).fill('Night, City');
+  await button('Save', 'Speichern').click();
+  await expect(row(child)).toContainText(
+    say(page, 'suggested for: city, night', 'vorgeschlagen bei: city, night'),
+  );
+
+  await edit(main);
+  await dialog.getByLabel(/\.nfo/).check();
+  const onDisk = dialog.getByLabel(say(page, 'Folder on disk', 'Ordner auf der Festplatte'));
+  await onDisk.fill('../outside');
+  await button('Save', 'Speichern').click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await onDisk.fill('cinema');
+  await button('Save', 'Speichern').click();
+  await expect(row(main)).toContainText(say(page, '.nfo files', '.nfo-Dateien'));
+  await expect(row(child)).toContainText(`cinema/${child}`);
+
+  // It says how much goes, and that files stay.
+  await choose(page, main, 'Delete', 'Löschen');
+  await expect(dialog).toContainText(say(page, '1 folder inside', '1 Ordner darin'));
+  await expect(dialog).toContainText(say(page, 'stay on the disk', 'bleiben auf der Festplatte'));
+  await button('Delete', 'Löschen').click();
+  await expect(row(main)).toBeHidden();
+  await expect(row(child)).toBeHidden();
+});
+
+test('a preset explains itself and names itself', async ({ page }) => {
+  await page.goto('/settings/presets');
+  const add = page.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') });
+  await add.click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') });
+  const name = dialog.getByLabel(say(page, 'Name on the button', 'Name auf dem Knopf'));
+  const [format, bitrate] = [dialog.getByLabel('Format'), dialog.getByLabel('Bitrate')];
+  await dialog.getByLabel(say(page, 'Type', 'Art')).selectOption('audio');
+  await expect(name).toHaveValue(say(page, 'MP3 (variable)', 'MP3 (variabel)'));
+  // Car radios are a matter of MP3 only.
+  await expect(dialog).toContainText(/car radios then|Autoradios zeigen/);
+  await format.selectOption('opus');
+  await expect(dialog).not.toContainText(/car radios then|Autoradios zeigen/);
+  await bitrate.selectOption('320');
+  await expect(name).toHaveValue('Opus (320 kbit)');
+  // A bitrate is only offered for formats that have one, and comes back with them.
+  await format.selectOption('flac');
+  await expect(bitrate).toBeHidden();
+  await expect(name).toHaveValue('FLAC');
+  await format.selectOption('mp3');
+  await expect(bitrate).toHaveValue('320');
+
+  // A name of one's own stays, until it is taken away again.
+  const own = unique('Car');
+  await name.fill(own);
+  await bitrate.selectOption('256');
+  await expect(name).toHaveValue(own);
+  await save.click();
+  const row = page.locator('tr', { hasText: own });
+  await expect(row).toContainText('256 kbit/s');
+  await page.getByRole('button', { name: new RegExp(`: ${own}$`) }).click();
+  await expect(name).toHaveValue(own);
+  await name.fill('');
+  await name.blur();
+  await expect(name).toHaveValue('MP3 (256 kbit)');
+  await save.click();
+  await expect(row).toBeHidden();
+  await choose(page, 'MP3 (256 kbit)', 'Delete', 'Löschen');
+  await expect(page.locator('tr', { hasText: 'MP3 (256 kbit)' })).toBeHidden();
+});
+
+test('the language can be changed', async ({ page }) => {
   await page.goto('/settings/general');
   await page.getByLabel(say(page, 'Language', 'Sprache')).selectOption('en');
   await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
   await page.getByLabel('Language').selectOption('de');
   await expect(page.getByRole('heading', { name: 'Allgemein' })).toBeVisible();
+  // Presets nobody named follow the language as well.
+  await page.goto('/settings/presets');
+  await expect(page.locator('tbody')).toContainText('Wie geliefert');
+  await page.goto('/settings/general');
   await page.getByLabel('Sprache').selectOption('auto');
 });
 
@@ -600,8 +863,9 @@ test('sharing from another app opens the same question', async ({ page }) => {
   const name = unique('shared');
   await page.goto(`/share?text=${encodeURIComponent(`Look: https://clips.example/${name}`)}`);
   await expect(page.getByText(title(name))).toBeVisible();
-  await page.getByRole('button', { name: /^Video/ }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(title(name));
+  await load(page, 'video');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('videos/');
+  await expect(page.getByText(say(page, 'You can close', 'Du kannst dieses'))).toBeVisible();
 });
 
 const requirePassword = (page: Page) =>
@@ -651,24 +915,28 @@ test('the version is always visible', async ({ page }) => {
   }
 });
 
+const everyoneText = (page: Page) =>
+  say(page, 'Changes here apply to all users.', 'Änderungen hier gelten für alle Benutzer.');
+
 test('settings without sign-in are one plain list', async ({ page }) => {
   expect(await settingsMenu(page)).toEqual([
     page.viewportSize()!.width > 700
-      ? ['General', 'Presets', 'Categories', 'Sites', 'Sign-in', 'Updates and packages']
-      : ['Allgemein', 'Vorgaben', 'Kategorien', 'Seiten', 'Anmeldung', 'Updates und Pakete'],
+      ? ['General', 'Folders', 'Presets', 'Sign-in', 'Packages', 'Updates']
+      : ['Allgemein', 'Ordner', 'Vorgaben', 'Anmeldung', 'Pakete', 'Updates'],
   ]);
-  const everyone = page.getByText(say(page, 'Applies to all users.', 'Gilt für alle Benutzer.'));
+  const everyone = page.getByText(everyoneText(page));
   await page.goto('/settings/general');
   await expect(page.getByLabel(say(page, 'Language', 'Sprache'))).toBeVisible();
   await expect(
     page.getByLabel(say(page, 'Simultaneous downloads', 'Gleichzeitige Downloads')),
   ).toBeVisible();
   await expect(everyone).toBeHidden();
-  await page.goto('/settings/presets');
-  await expect(
-    page.getByRole('heading', { name: say(page, 'All presets', 'Alle Vorgaben') }),
-  ).toBeVisible();
-  await expect(page.getByText(say(page, 'Only for me', 'Nur für mich'))).toBeHidden();
+  // One person has one list, and nothing is "mine" or "shared".
+  for (const path of ['folders', 'presets']) {
+    await page.goto(`/settings/${path}`);
+    await expect(page.locator('table')).toHaveCount(1);
+    await expect(page.locator('.pane')).not.toContainText(/shared|gemeinsam/i);
+  }
   // Pages that make no sense now lead to the first one.
   await page.goto('/settings/users');
   await expect(
@@ -680,43 +948,46 @@ test('administrators and other users see different settings', async ({ page, bro
   await turnOnSignIn(page);
   const desktop = page.viewportSize()!.width > 700;
   const mine = desktop
-    ? ['My account', 'Profile', 'Appearance', 'Presets', 'Categories', 'My devices']
-    : ['Mein Konto', 'Profil', 'Darstellung', 'Vorgaben', 'Kategorien', 'Meine Geräte'];
+    ? ['My account', 'Profile', 'Appearance', 'My folders', 'My presets', 'My devices']
+    : ['Mein Konto', 'Profil', 'Darstellung', 'Meine Ordner', 'Meine Vorgaben', 'Meine Geräte'];
   const administration = desktop
-    ? ['Administration', 'General', 'Sign-in', 'Users', 'Sites', 'Updates and packages']
-    : ['Verwaltung', 'Allgemein', 'Anmeldung', 'Benutzer', 'Seiten', 'Updates und Pakete'];
-  expect(await settingsMenu(page)).toEqual([mine, administration]);
+    ? 'Administration, General, Sign-in, Users, Shared folders, Shared presets, Packages, Updates'
+    : 'Verwaltung, Allgemein, Anmeldung, Benutzer, Gemeinsame Ordner, Gemeinsame Vorgaben, Pakete, Updates';
+  expect(await settingsMenu(page)).toEqual([mine, administration.split(', ')]);
 
   // Every page says whom it concerns.
-  const everyone = page.getByText(say(page, 'Applies to all users.', 'Gilt für alle Benutzer.'));
-  for (const name of ['general', 'sign-in', 'users', 'sites', 'updates']) {
+  const everyone = page.getByText(everyoneText(page));
+  const forAll = [
+    ...['general', 'sign-in', 'users', 'shared-folders', 'shared-presets'],
+    ...['packages', 'updates'],
+  ];
+  for (const name of forAll) {
     await page.goto(`/settings/${name}`);
     await expect(everyone, name).toBeVisible();
   }
-  for (const name of ['profile', 'appearance', 'presets', 'categories', 'devices']) {
+  for (const name of ['profile', 'appearance', 'my-folders', 'my-presets', 'devices']) {
     await page.goto(`/settings/${name}`);
     await expect(page.locator('.pane h1')).toBeVisible();
     await expect(everyone, name).toBeHidden();
   }
 
-  // Presets and categories for everyone have their own section and button.
-  const shared = page.getByRole('region', { name: say(page, 'For everyone', 'Für alle') });
-  const own = page.getByRole('region', { name: say(page, 'Only for me', 'Nur für mich') });
+  // Shared folders and presets are made on their own pages.
   const dialog = page.getByRole('dialog');
-  const names = { preset: unique('Shared'), category: unique('Together') };
-  for (const [path, name] of [
-    ['presets', names.preset],
-    ['categories', names.category],
-  ] as const) {
-    await page.goto(`/settings/${path}`);
-    await shared
-      .getByRole('button', { name: say(page, 'Add for everyone', 'Für alle anlegen') })
-      .click();
-    await dialog.getByLabel('Name').fill(name);
-    await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
-    await expect(shared.locator('tr', { hasText: name })).toBeVisible();
-    await expect(own.locator('tr', { hasText: name })).toBeHidden();
-  }
+  const shared = { folder: unique('Together'), preset: unique('Shared') };
+  await page.goto('/settings/shared-folders');
+  const sharedFolder = say(page, 'New shared folder', 'Neuer gemeinsamer Ordner');
+  await page.getByRole('button', { name: sharedFolder }).click();
+  await dialog.getByLabel('Name').fill(shared.folder);
+  await dialog.getByRole('button', { name: say(page, 'Create', 'Anlegen') }).click();
+  await expect(page.locator('tr', { hasText: shared.folder })).toBeVisible();
+  await page.goto('/settings/shared-presets');
+  const sharedPreset = say(page, 'New shared preset', 'Neue gemeinsame Vorgabe');
+  await page.getByRole('button', { name: sharedPreset }).click();
+  await dialog
+    .getByLabel(say(page, 'Name on the button', 'Name auf dem Knopf'))
+    .fill(shared.preset);
+  await dialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
+  await expect(page.locator('tr', { hasText: shared.preset })).toBeVisible();
 
   const username = unique('kim');
   await api(page, 'POST', '/users', { username, password: 'battery staple' });
@@ -727,38 +998,50 @@ test('administrators and other users see different settings', async ({ page, bro
   const kim = await context.newPage();
   await context.request.post('/api/login', { data: { username, password: 'battery staple' } });
   expect(await settingsMenu(kim)).toEqual([mine]);
-  for (const name of ['general', 'sign-in', 'users', 'sites', 'updates']) {
+  for (const name of forAll) {
     await kim.goto(`/settings/${name}`);
     await expect(kim.locator('.pane h1'), name).toHaveText(mine[1]!);
   }
-  await kim.goto('/settings/presets');
-  const theirs = kim.getByRole('region', { name: say(page, 'For everyone', 'Für alle') });
-  await expect(theirs.locator('tr', { hasText: names.preset })).toBeVisible();
-  await expect(theirs.getByRole('button', { name: /everyone|Für alle/ })).toBeHidden();
-  await theirs
-    .getByRole('button', {
-      name: say(page, `Actions for ${names.preset}`, `Aktionen für ${names.preset}`),
-    })
-    .click();
-  await expect(kim.locator('.menu')).toContainText(say(page, 'personal copy', 'Eigene Kopie'));
-  await expect(kim.locator('.menu')).not.toContainText(say(page, 'Edit', 'Bearbeiten'));
-  await kim.keyboard.press('Escape');
+  // What is shared can be copied, but not changed.
+  await kim.goto('/settings/my-presets');
+  const presets = kim.getByRole('region', {
+    name: say(page, 'Shared presets', 'Gemeinsame Vorgaben'),
+  });
+  const copyButton = say(page, 'Copy for me', 'Für mich kopieren');
+  await expect(presets.getByRole('button', { name: /^(Edit|Bearbeiten)/ })).toHaveCount(0);
+  await presets.getByRole('button', { name: `${copyButton}: ${shared.preset}` }).click();
+  const editCopy = say(page, `Edit: ${shared.preset}`, `Bearbeiten: ${shared.preset}`);
+  await expect(kim.getByRole('button', { name: editCopy })).toBeVisible();
 
-  // Their own entries stay with them.
-  await kim.getByRole('button', { name: say(page, 'New preset', 'Neue Vorgabe') }).click();
-  const theirDialog = kim.getByRole('dialog');
-  await expect(theirDialog.getByText(say(page, 'Share with', 'Für alle freigeben'))).toBeHidden();
+  await kim.goto('/settings/my-folders');
+  await expect(kim.getByRole('button', { name: /^(Edit|Bearbeiten)/ })).toHaveCount(0);
+  await choose(kim, shared.folder, 'Copy for me', 'Für mich kopieren');
+  const editFolder = say(page, `Edit: ${shared.folder}`, `Bearbeiten: ${shared.folder}`);
+  await expect(kim.getByRole('button', { name: editFolder })).toBeVisible();
+
+  // While loading, they create own folders only.
+  await kim.goto(`/share?url=https://clips.example/${unique('fast')}`);
+  await pick(kim, 'video');
+  await kim.getByRole('button', { name: say(page, 'New folder', 'Neuer Ordner') }).click();
+  await expect(kim.locator('.new optgroup')).toHaveCount(1);
   const personal = unique('Personal');
-  await theirDialog.getByLabel('Name').fill(personal);
-  await theirDialog.getByRole('button', { name: say(page, 'Save', 'Speichern') }).click();
-  await expect(
-    kim
-      .getByRole('region', { name: say(page, 'Only for me', 'Nur für mich') })
-      .locator('tr', { hasText: personal }),
-  ).toBeVisible();
-  await page.goto('/settings/presets');
-  await expect(shared.locator('tr', { hasText: names.preset })).toBeVisible();
+  await kim.getByLabel('Name').fill(personal);
+  await kim.keyboard.press('Enter');
+  await expect(chosenFolder(kim)).toContainText(personal);
+  const own = kim.getByRole('group', { name: say(page, 'My folders', 'Meine Ordner') });
+  await expect(own.getByRole('button', { name: personal })).toBeVisible();
+  await page.goto('/settings/my-folders');
+  await expect(page.locator('tr', { hasText: shared.folder })).toBeVisible();
   await expect(page.locator('tr', { hasText: personal })).toBeHidden();
+
+  // Administrators hand a main folder over in both directions.
+  await page.goto('/settings/shared-folders');
+  await choose(page, shared.folder, 'Move to my folders', 'Zu meinen Ordnern');
+  await expect(page).toHaveURL('/settings/my-folders');
+  await expect(page.getByRole('button', { name: editFolder })).toBeVisible();
+  await choose(page, shared.folder, 'Move to shared folders', 'Zu den gemeinsamen Ordnern');
+  await expect(page).toHaveURL('/settings/shared-folders');
+  await expect(page.getByRole('button', { name: editFolder })).toBeVisible();
 
   // New rights show at once, without loading the page again.
   const user = (await api(page, 'GET', '/users')).find(
@@ -771,7 +1054,7 @@ test('administrators and other users see different settings', async ({ page, bro
   });
   await kim.goto('/settings/profile');
   await expect(kim.locator('.pane h1')).toBeVisible();
-  const users = kim.locator('.sub button', { hasText: administration[3] });
+  const users = kim.locator('.sub button', { hasText: administration.split(', ')[3] });
   await expect(users).toHaveCount(0);
   await api(page, 'PATCH', `/users/${user.id}`, { is_admin: true });
   await expect(users).toHaveCount(1);
@@ -788,9 +1071,11 @@ test('what is remembered for a site can be undone in the presets', async ({ page
     always: true,
   });
   await page.goto('/settings/presets');
-  await page.getByRole('button', { name: /^Clips: / }).click();
-  await expect(page.getByRole('button', { name: /^Clips: / })).toBeHidden();
-  expect((await api(page, 'GET', '/sites')).always).toEqual([]);
+  const askAgain = page.getByRole('button', { name: /^clips\.example: / });
+  await expect(page.locator('.row', { has: askAgain })).toContainText('music/');
+  await askAgain.click();
+  await expect(askAgain).toBeHidden();
+  expect(await api(page, 'GET', '/always')).toEqual([]);
 });
 
 test('sign-in, a phone connected by code, and turning it off again', async ({ page, browser }) => {
@@ -967,7 +1252,7 @@ test('signing in with an external provider', async ({ page, browser }) => {
 
 test('no page is wider than the screen', async ({ page }) => {
   await addList(page, unique('a-list-with-a-rather-long-name-that-needs-space'), 2);
-  const settings = ['general', 'presets', 'categories', 'sites', 'sign-in', 'updates'];
+  const settings = ['general', 'folders', 'presets', 'sign-in', 'packages', 'updates'];
   const paths = ['/', '/downloads', '/history', '/statistics', '/settings'];
   for (const path of [...paths, ...settings.map((name) => `/settings/${name}`)]) {
     await page.goto(path);
@@ -977,6 +1262,32 @@ test('no page is wider than the screen', async ({ page }) => {
       await main.evaluate((element) => element.scrollWidth - element.clientWidth),
       path,
     ).toBeLessThan(2);
+  }
+  // The smallest phones, with folders as deep and names as long as they get.
+  await page.setViewportSize({ width: 360, height: 700 });
+  let parent = (await mainFolder(page, 'video')).id;
+  for (let depth = 0; depth < 3; depth++) {
+    const name = unique('A_folder_with_a_name_that_never_seems_to_end');
+    parent = (await api<Folder>(page, 'POST', '/folders', { name, parent })).id;
+  }
+  const link = unique('slow');
+  const deep = { url: `https://clips.example/${link}`, kind: 'video', folder: parent };
+  await api(page, 'POST', '/jobs', deep);
+  const wider = (element: Element) => element.scrollWidth - element.clientWidth;
+  for (const path of ['/settings/folders', '/downloads']) {
+    await page.goto(path);
+    await expect(page.locator('tbody tr').first()).toBeVisible();
+    expect(await page.locator('main').evaluate(wider), path).toBeLessThan(2);
+  }
+  await page.goto(`/share?url=https://clips.example/${unique('fast')}`);
+  for (const step of [1, 2]) {
+    if (step === 2) await page.locator('.what .first').first().click();
+    await expect(page.locator(step === 1 ? '.what' : '.dirs')).toBeVisible();
+    expect(await page.locator('.page').evaluate(wider), `step ${step}`).toBeLessThan(2);
+    const heights = await page
+      .locator('.page button')
+      .evaluateAll((all) => all.map((button) => button.getBoundingClientRect().height));
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
   }
 });
 
@@ -1048,12 +1359,14 @@ test('every select shows what is stored', async ({ page }) => {
     expect(await emptySelects(page), kind).toEqual([]);
   }
   await page.goto(`/share?url=https://clips.example/${unique('options')}`);
-  await page.getByRole('button', { name: say(page, 'More …', 'Mehr …') }).click();
+  await pick(page, 'video');
+  await page.getByRole('button', { name: say(page, 'New folder', 'Neuer Ordner') }).click();
+  await expect(page.locator('select')).toHaveCount(1);
   expect(await emptySelects(page), 'share').toEqual([]);
 });
 
 test('the name in the sidebar leads to the inbox', async ({ page }) => {
-  await page.goto('/settings/sites');
+  await page.goto('/settings/folders');
   const home = page.getByRole('link', { name: 'Media Inbox' });
   // Phones have no room for it beside the three entries.
   if (page.viewportSize()!.width < 700) return expect(home).toBeHidden();

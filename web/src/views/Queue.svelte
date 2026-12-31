@@ -156,7 +156,7 @@
     {#if key === 'kind'}<KindTag kind={row.kind} />
     {:else if key === 'folder'}
       {#if row.folder}
-        <span class="tag"><Icon name="folder" />{row.folder}</span>
+        <span class="tag path"><Icon name="folder" />{row.folder}</span>
       {/if}
     {:else if key === 'status'}<StatusCell
         {row}

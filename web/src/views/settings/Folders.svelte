@@ -94,7 +94,7 @@
     />
   </span>
 {/snippet}
-{#snippet cell({ folder }: Row)}<span class="sm mut">{folder.full_path}</span>{/snippet}
+{#snippet cell({ folder }: Row)}<span class="sm mut path">{folder.full_path}</span>{/snippet}
 {#snippet edit({ folder }: Row)}
   <button class="b" aria-label="{T.edit}: {folder.name}" onclick={() => (editing = folder)}>
     {T.edit}
