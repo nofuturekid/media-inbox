@@ -161,6 +161,51 @@ def test_changing_the_folder_moves_files(client: TestClient, config: Config) -> 
     assert (root / "videos/Other/Title.mp4").is_file()
 
 
+def test_nothing_moves_while_one_of_them_is_being_finished(
+    client: TestClient, config: Config, db: Database
+) -> None:
+    """Otherwise a refused request would have moved a part of the files."""
+    first, second = load(client), load(client)
+    car = folder(client, "Car", parent=VIDEOS)
+    db.run("UPDATE jobs SET status = 'finishing' WHERE id = ?", second["id"])
+    body = {"jobs": [first["id"], second["id"]], "folder": car}
+    assert client.patch("/api/jobs/folder", json=body).status_code == 400
+    assert (config.download_dir / first["files"][0]).is_file()
+
+
+def test_a_folder_may_be_deleted_while_it_is_used(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The download goes where it was meant to, as if the folder had been deleted later."""
+    queue = client.app.state.services.queue  # type: ignore[attr-defined]
+
+    def deleting(patch: pytest.MonkeyPatch, name: str, owner: Any, folder_id: int) -> None:
+        original = getattr(owner, name)
+
+        def wrapped(*args: Any) -> Any:
+            result = original(*args)
+            client.delete(f"/api/folders/{folder_id}")
+            return result
+
+        patch.setattr(owner, name, wrapped)
+
+    films = folder(client, "Films", parent=VIDEOS)
+    with monkeypatch.context() as patch:
+        deleting(patch, "check", queue.registry, films)
+        job = load(client, folder=films, always=True)
+    assert (job["folder_id"], job["files"]) == (None, ["videos/Films/Title.mp4"])
+    # There is no folder left to use without asking.
+    assert share(client, "https://clips.example/2")["action"] == "ask"
+
+    car = folder(client, "Car", parent=VIDEOS)
+    deleting(monkeypatch, "_relocate", queue, car)
+    body = {"jobs": [job["id"]], "folder": car}
+    assert client.patch("/api/jobs/folder", json=body).status_code == 200
+    job = queue.get(job["id"])
+    assert (job["folder"], job["folder_id"]) == ("videos/Car", None)
+    assert job["files"] == ["videos/Car/Title.mp4"]
+
+
 def test_nobody_loses_a_download_in_a_private_folder(client: TestClient) -> None:
     """The person a download belongs to must be able to see its new folder."""
     client.put("/api/login", json={"mode": "password", "password": PASSWORD})

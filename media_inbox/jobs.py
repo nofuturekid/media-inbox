@@ -232,7 +232,9 @@ class JobQueue:
             "status, position, created_at, group_id, folder_id, nfo, detailed_names, again, "
             "details) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, ?, ?, ?, ?, ?)",
+            "(SELECT COALESCE(MAX(position), 0) + 1 FROM jobs), ?, ?, "
+            # The folder may have been deleted a moment ago; its path and switches still count.
+            "(SELECT id FROM folders WHERE id = ?), ?, ?, ?, ?)",
             uuid.uuid4().hex, user_id, url, site_id, kind, json.dumps(options),
             net.clean_folder(target.path), title.strip()[:500], QUEUED, time.time(), group_id,
             target.folder_id, target.nfo, target.detailed_names, again,
@@ -935,20 +937,32 @@ class JobQueue:
     def _save_moves(self, job_id: int, moves: list[list[str]]) -> None:
         self.db.run("UPDATE jobs SET moves = ? WHERE id = ?", json.dumps(moves), job_id)
 
-    def change_folder(self, job_id: int, target: Target) -> dict[str, Any]:
-        """Change the target of a download; files that are already there move along."""
+    def change_folder(self, job_ids: list[int], target: Target) -> None:
+        """Change the target of downloads; files that are already there move along."""
+        with self._wake:
+            status = {job_id: self._row(job_id)["status"] for job_id in job_ids}
+            if FINISHING in status.values():
+                raise ValueError("The download is being finished. Please try again.")
+            # In the same lock, because one of these may start finishing right after it.
+            for job_id, before in status.items():
+                if before != DONE:
+                    self._set_target(job_id, target)
+        # What is done stays done, so the queue can go on between the files.
+        for job_id, before in status.items():
+            if before == DONE:
+                self._set_target(job_id, target)
+
+    def _set_target(self, job_id: int, target: Target) -> None:
         with self._wake:
             row = self._row(job_id)
-            if row["status"] == FINISHING:
-                raise ValueError("The download is being finished. Please try again.")
             if row["status"] == DONE and row["folder"] != target.path:
                 self._relocate(row, Path(target.path))
             self.db.run(
-                "UPDATE jobs SET folder = ?, folder_id = ?, nfo = ?, detailed_names = ? "
-                "WHERE id = ?",
+                "UPDATE jobs SET folder = ?, folder_id = (SELECT id FROM folders WHERE id = ?), "
+                "nfo = ?, detailed_names = ? WHERE id = ?",
                 target.path, target.folder_id, target.nfo, target.detailed_names, job_id,
             )  # fmt: skip
-        return self._changed(job_id)
+        self._changed(job_id)
 
     def _relocate(self, row: sqlite3.Row, folder: Path) -> None:
         root = self.config.download_dir

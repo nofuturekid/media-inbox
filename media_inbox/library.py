@@ -487,7 +487,9 @@ class Library:
         self, user: User, host: str, kind: str, preset_id: int, folder_id: int | None, always: bool
     ) -> None:
         self.db.run(
-            "INSERT INTO choices VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET "
+            # Preset and folder may have been deleted a moment ago.
+            "INSERT INTO choices VALUES (?, ?, ?, (SELECT id FROM presets WHERE id = ?), "
+            "(SELECT id FROM folders WHERE id = ?), ?, ?) ON CONFLICT DO UPDATE SET "
             "preset_id = excluded.preset_id, folder_id = excluded.folder_id, "
             "always = excluded.always, changed_at = excluded.changed_at",
             user.id, host, kind, preset_id, folder_id, always, time.time(),

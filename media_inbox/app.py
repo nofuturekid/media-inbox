@@ -1328,8 +1328,7 @@ def add_download_routes(app: FastAPI) -> None:
                 raise LookupError(NO_FOLDER)
             if folder.kind != job["kind"]:
                 raise ValueError("This folder is made for another type.")
-        for job_id in body.jobs:
-            app.queue.change_folder(job_id, folder.target)
+        app.queue.change_folder(body.jobs, folder.target)
 
     @app.post("/api/groups/{group_id}/{action}")
     def group_action(

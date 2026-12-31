@@ -286,8 +286,8 @@ def test_moving_keeps_both_names_together(setup: Any, config: Config) -> None:
     finish(queue, first, second)
     (root / "new").mkdir()
     (root / "new" / f"{GOOD}.nfo").write_text("mine")
-    queue.change_folder(second["id"], Target("new"))
-    queue.change_folder(first["id"], Target("new"))
+    queue.change_folder([second["id"]], Target("new"))
+    queue.change_folder([first["id"]], Target("new"))
     assert queue.get(second["id"])["files"] == [f"new/{GOOD}_(2).mp4", f"new/{GOOD}_(2).nfo"]
     assert queue.get(first["id"])["files"] == [f"new/{GOOD}_(3).mp4", f"new/{GOOD}_(3).nfo"]
     assert (root / "new" / f"{GOOD}.nfo").read_text() == "mine"
