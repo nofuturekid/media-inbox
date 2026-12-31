@@ -3,19 +3,19 @@
 import {
   api,
   ApiError,
-  type Always,
-  type Category,
+  type Folder,
   type Group,
   type InboxEntry,
   type Job,
   type Me,
+  type Pasted,
   type Preset,
   type Settings,
-  type Site,
   type User,
 } from './api';
 import { deviceName } from './device';
 import { fromServer, setLanguage, T } from './i18n.svelte';
+import { overlay } from './overlay.svelte';
 
 export interface Toast {
   text: string;
@@ -36,13 +36,11 @@ class App {
 
   users = $state<User[]>([]);
   settings = $state<Settings | null>(null);
-  categories = $state<Category[]>([]);
+  folders = $state<Folder[]>([]);
   presets = $state<Preset[]>([]);
   presetOptions = $state<Record<string, Record<string, string[]>>>({});
   /** Options that need certain values of another one: kind, option, [other, values]. */
   onlyFor = $state<Record<string, Record<string, [string, string[]]>>>({});
-  sites = $state<Site[]>([]);
-  always = $state<Always[]>([]);
 
   inbox = $state<InboxEntry[]>([]);
   jobs = $state<Job[]>([]);
@@ -187,24 +185,41 @@ class App {
   }
 
   async loadLibrary(): Promise<void> {
-    const [users, settings, categories, presets, sites] = await Promise.all([
+    const [users, settings, folders, presets] = await Promise.all([
       api<User[]>('GET', '/users'),
       api<Settings>('GET', '/settings'),
-      api<Category[]>('GET', '/categories'),
+      api<Folder[]>('GET', '/folders'),
       api<{ presets: Preset[]; options: App['presetOptions']; only_for: App['onlyFor'] }>(
         'GET',
         '/presets',
       ),
-      api<{ sites: Site[]; always: Always[] }>('GET', '/sites'),
     ]);
     this.users = users;
     this.settings = settings;
-    this.categories = categories;
+    this.folders = folders;
     this.presets = presets.presets;
     this.presetOptions = presets.options;
     this.onlyFor = presets.only_for;
-    this.sites = sites.sites;
-    this.always = sites.always;
+  }
+
+  async loadFolders(): Promise<void> {
+    this.folders = await api<Folder[]>('GET', '/folders');
+  }
+
+  /** Put links into the inbox and decide on them together. Returns those that did not work. */
+  async decideTogether(urls: string[]): Promise<Pasted['rejected']> {
+    const ids: number[] = [];
+    const rejected: Pasted['rejected'] = [];
+    // The server takes 200 at once.
+    for (let start = 0; start < urls.length; start += 200) {
+      const body = { urls: urls.slice(start, start + 200) };
+      const answer = await api<Pasted>('POST', '/inbox/many', body);
+      ids.push(...answer.ids);
+      rejected.push(...answer.rejected);
+    }
+    await this.loadInbox();
+    if (ids.length) overlay.many = ids;
+    return rejected;
   }
 
   async loadInbox(): Promise<void> {
@@ -309,12 +324,3 @@ export const app = new App();
 export const kinds = ['video', 'audio', 'images'] as const;
 export const userName = (id: number) =>
   id === app.me?.user.id ? T.me : (app.users.find((user) => user.id === id)?.name ?? '?');
-export const siteName = (id: string, url: string) =>
-  app.sites.find((site) => site.id === id)?.name ||
-  (() => {
-    try {
-      return new URL(url).hostname.replace(/^www\./, '');
-    } catch {
-      return id;
-    }
-  })();

@@ -7,11 +7,11 @@
   import KindTag from '../components/KindTag.svelte';
   import StatusCell from '../components/StatusCell.svelte';
   import { api, type Group, type Job } from '../lib/api';
-  import { app, kinds, siteName } from '../lib/app.svelte';
+  import { app, kinds } from '../lib/app.svelte';
   import { groupRow, groupRows, jobRow, jobsOf, type DownloadRow } from '../lib/downloads';
-  import { ago } from '../lib/format';
+  import { ago, siteName } from '../lib/format';
   import { T } from '../lib/i18n.svelte';
-  import type { MenuItem } from '../lib/overlay.svelte';
+  import { overlay, type MenuItem } from '../lib/overlay.svelte';
   import DeleteDialog from '../sheets/DeleteDialog.svelte';
   import LogDialog from '../sheets/LogDialog.svelte';
   import MoveDialog from '../sheets/MoveDialog.svelte';
@@ -19,7 +19,7 @@
   const PAGE = 100;
 
   let search = $state('');
-  const noFilters = { user: '', status: '', kind: '', category: '', group: '' };
+  const noFilters = { user: '', status: '', kind: '', folder: '', group: '' };
   const failedOf = (group: number) => ({ ...noFilters, status: 'failed', group: String(group) });
   let filters = $state(app.failedOf === null ? { ...noFilters } : failedOf(app.failedOf));
   app.failedOf = null;
@@ -113,9 +113,6 @@
     return () => clearTimeout(timer);
   });
 
-  const categoryName = (id: number | null) =>
-    app.categories.find((category) => category.id === id)?.name ?? '';
-
   /** A closed group is not loaded yet, but actions need its jobs. */
   async function withJobs(rows: DownloadRow[], run: (jobs: Job[]) => void) {
     await app.try(async () => {
@@ -130,16 +127,24 @@
 
   /** Failed and canceled downloads continue; finished ones are loaded once more. */
   async function again(jobs: Job[]) {
+    const known = (job: Job) => app.folders.some((folder) => folder.id === job.folder_id);
+    // Nobody can say where to load these again, so the question is asked.
+    const open = jobs.filter((job) => job.status === 'done' && !known(job));
+    const clear = jobs.filter((job) => !open.includes(job));
     await app.try(async () => {
-      for (const job of jobs) {
+      for (const job of clear) {
         if (job.status !== 'done') await api('POST', `/jobs/${job.id}/resume`);
         else {
-          const { url, kind, title, options, subfolder } = job;
-          const body = { url, kind, title, options, subfolder, category: job.category_id };
-          await api('POST', '/jobs', { ...body, again: true });
+          const { url, kind, title, thumbnail, options, folder_id: folder } = job;
+          const body = { url, kind, title, thumbnail, options, folder, again: true };
+          await api('POST', '/jobs', body);
         }
       }
-      app.say(T.startedMany(jobs.length), T.show, () => app.go('/downloads'));
+      if (clear.length) {
+        app.say(T.startedMany(clear.length), T.show, () => app.go('/downloads'));
+      }
+      if (open.length === 1) overlay.share = { url: open[0]!.url, ask: true };
+      else if (open.length) await app.decideTogether(open.map((job) => job.url));
     });
   }
 
@@ -168,7 +173,7 @@
       items.push({ label: T.retryFailed, icon: 'retry', run });
     }
     items.push({
-      label: T.changeCategory,
+      label: T.changeFolder,
       icon: 'folder',
       run: () => withJobs([row], (jobs) => (moving = jobs)),
     });
@@ -214,12 +219,12 @@
       <option value="">{T.anyType}</option>
       {#each kinds as kind (kind)}<option value={kind}>{T[kind]}</option>{/each}
     </select>
-    {#if app.categories.length}
-      <select class="in" aria-label={T.category} bind:value={filters.category}>
-        <option value="">{T.anyCategory}</option>
-        {#each app.categories as { id, name } (id)}<option value={String(id)}>{name}</option>{/each}
-      </select>
-    {/if}
+    <select class="in" aria-label={T.folder} bind:value={filters.folder}>
+      <option value="">{T.anyFolder}</option>
+      {#each app.folders as { id, full_path } (id)}
+        <option value={String(id)}>{full_path}</option>
+      {/each}
+    </select>
   </div>
 </div>
 {#if filters.group}
@@ -243,7 +248,7 @@
     name={(row) => row.title}
     columns={[
       { key: 'kind', label: T.type, value: (row) => row.kind },
-      { key: 'category', label: T.category, value: (row) => categoryName(row.category_id) },
+      { key: 'folder', label: T.folder, value: (row) => row.folder },
       { key: 'status', label: T.status, value: (row) => row.job?.status ?? '' },
       {
         key: 'when',
@@ -258,7 +263,7 @@
     onopen={(row) => row.group && !filtered && app.try(() => loadMembers(row.group!.id))}
     bulk={[
       { label: T.loadAgain, icon: 'retry', run: (rows) => again(jobsOf(rows)) },
-      { label: T.category, icon: 'folder', run: (rows) => (moving = jobsOf(rows)) },
+      { label: T.changeFolder, icon: 'folder', run: (rows) => (moving = jobsOf(rows)) },
       { label: T.delete, icon: 'trash', run: (rows) => (deleting = jobsOf(rows)) },
     ]}
     {menu}
@@ -268,15 +273,14 @@
         title={row.title}
         thumbnail={row.thumbnail}
         icon={row.group ? 'list' : row.kind}
-        note={siteName(row.site_id, row.url) +
-          (row.group ? ` · ${T.itemCount(row.group.total)}` : '')}
+        note={siteName(row) + (row.group ? ` · ${T.itemCount(row.group.total)}` : '')}
       />
     {/snippet}
     {#snippet cell(row, key)}
       {#if key === 'kind'}{#if !row.group || row.children?.length}<KindTag kind={row.kind} />{/if}
-      {:else if key === 'category'}
-        {#if row.category_id}
-          <span class="tag"><Icon name="folder" />{categoryName(row.category_id)}</span>
+      {:else if key === 'folder'}
+        {#if row.folder}
+          <span class="tag"><Icon name="folder" />{row.folder}</span>
         {/if}
       {:else if key === 'status'}<StatusCell
           {row}

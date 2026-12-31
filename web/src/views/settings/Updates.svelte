@@ -2,23 +2,14 @@
   import Icon from '../../components/Icon.svelte';
   import PageHead from '../../components/PageHead.svelte';
   import Row from '../../components/Row.svelte';
-  import { api, type Package, type Settings, type YtDlp } from '../../lib/api';
+  import { api, type Settings, type YtDlp } from '../../lib/api';
   import { app } from '../../lib/app.svelte';
   import { fromServer, T } from '../../lib/i18n.svelte';
-  import { overlay, type MenuItem } from '../../lib/overlay.svelte';
-  import SourceDialog from '../../sheets/SourceDialog.svelte';
 
   let ytdlp = $state<YtDlp | null>(null);
-  let packages = $state<Package[]>([]);
   let busy = $state('');
-  let adding = $state(false);
 
-  async function load() {
-    [ytdlp, packages] = await Promise.all([
-      api<YtDlp>('GET', '/ytdlp'),
-      api<Package[]>('GET', '/packages'),
-    ]);
-  }
+  const load = async () => (ytdlp = await api<YtDlp>('GET', '/ytdlp'));
   void app.try(load);
 
   /** Run something that may take a while and show what is being worked on. */
@@ -29,7 +20,6 @@
         await run();
       } finally {
         await load();
-        await app.loadLibrary();
       }
     }, success);
     busy = '';
@@ -41,24 +31,7 @@
       if (changes.ytdlp_channel) await work('ytdlp', () => api('POST', '/ytdlp/check'));
     });
 
-  const check = () =>
-    work('check', () =>
-      Promise.all([api('POST', '/ytdlp/check'), api('POST', '/packages/reload')]),
-    );
-
-  function menu(entry: Package): MenuItem[] {
-    const items: MenuItem[] = [];
-    if (entry.can_roll_back) {
-      const run = () =>
-        work(entry.id, () => api('POST', `/packages/${entry.id}/rollback`), T.saved);
-      items.push({ label: T.rollBack, icon: 'back', run });
-    }
-    if (!entry.local) {
-      const run = () => work(entry.id, () => api('DELETE', `/packages/${entry.id}`), T.deleted);
-      items.push({ label: T.remove, icon: 'trash', danger: true, run });
-    }
-    return items;
-  }
+  const check = () => work('check', () => api('POST', '/ytdlp/check'));
 </script>
 
 {#snippet checking()}<span class="st run"><Icon name="retry" />{T.checking}</span>{/snippet}
@@ -124,73 +97,4 @@
       </Row>
     {/if}
   </section>
-{/if}
-
-<section class="sec">
-  <h2>{T.packages}</h2>
-  {#each packages as entry (entry.id)}
-    {const version = $derived(entry.version || entry.revision)}
-    {const items = $derived(menu(entry))}
-    <Row
-      title={entry.name}
-      text={entry.error ||
-        (entry.check_error && `${T.checkFailed} ${entry.check_error}`) ||
-        (entry.update_available
-          ? T.versionUpdate(version)
-          : [entry.local ? T.packageLocal : T.versionCurrent(version), entry.sites.join(', ')]
-              .filter(Boolean)
-              .join(' · '))}
-    >
-      {#if busy === entry.id}{@render checking()}
-      {:else}
-        {#if entry.update_available}
-          <button
-            class="b p"
-            onclick={() =>
-              work(entry.id, () => api('POST', `/packages/${entry.id}/update`), T.packageUpdated)}
-          >
-            {T.updateNow}
-          </button>
-        {/if}
-        <input
-          type="checkbox"
-          class="sw"
-          aria-label={T.siteActive(entry.name)}
-          checked={entry.enabled}
-          onchange={(event) => {
-            const enabled = event.currentTarget.checked;
-            void work(entry.id, () => api('PATCH', `/packages/${entry.id}`, { enabled }));
-          }}
-        />
-        {#if items.length}
-          <button
-            class="b ico"
-            aria-label={T.actionsFor(entry.name)}
-            onclick={(event) => overlay.openMenu(event.currentTarget, items)}
-          >
-            <Icon name="more" />
-          </button>
-        {/if}
-      {/if}
-    </Row>
-  {:else}
-    <p class="mut" style="margin:6px 0">{T.packagesEmpty}</p>
-  {/each}
-  <Row title={T.addSource} text={app.single ? T.addSourceNoLogin : T.addSourceHelp}>
-    <button class="b" disabled={app.single} onclick={() => (adding = true)}>
-      <Icon name="plus" />{T.add}
-    </button>
-  </Row>
-</section>
-
-{#if adding}
-  <SourceDialog
-    onclose={() => {
-      adding = false;
-      void app.try(async () => {
-        await load();
-        await app.loadLibrary();
-      });
-    }}
-  />
 {/if}

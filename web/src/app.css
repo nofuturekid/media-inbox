@@ -370,6 +370,16 @@ h3 {
   background: var(--bg);
   padding: 0 13px;
 }
+textarea.in {
+  display: block;
+  font: inherit;
+  color: inherit;
+  padding-block: 10px;
+  resize: none;
+  field-sizing: content;
+  max-height: 40vh;
+  overflow-wrap: anywhere;
+}
 .tools .q {
   flex: 1 1 220px;
 }
@@ -867,47 +877,191 @@ dialog.at::backdrop {
   padding: 12px 22px 18px;
   border-top: 1px solid var(--line);
 }
-.kinds {
+.what {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 12px;
-  margin: 18px 0 12px;
+  gap: 14px;
+  margin: 18px 0 8px;
 }
-.kinds button {
-  min-height: 96px;
+.what section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.what .b {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.what .first {
+  min-height: 104px;
+  padding: 0 8px;
   border-radius: 16px;
-  background: var(--soft);
+  background: var(--ac);
+  color: var(--acink);
   font-weight: 700;
   font-size: 19px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   text-align: center;
+  overflow-wrap: anywhere;
 }
-.kinds svg.i {
+.what .first svg.i {
   width: 30px;
   height: 30px;
 }
-.kinds .last {
-  background: var(--ac);
-  color: var(--acink);
-}
-.kinds small {
+.what .first small {
   font-size: 14px;
   font-weight: 500;
 }
-.quick {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
+.what .first:disabled,
+.load:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
-.quick button {
+.step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -6px 0 12px;
+  color: var(--ac);
+  font-weight: 600;
+}
+.step svg.i {
+  width: 16px;
+  height: 16px;
+}
+.load {
+  width: 100%;
+  min-height: 72px;
+  margin: 14px 0 8px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: var(--ac);
+  color: var(--acink);
+  font-weight: 700;
+  font-size: 19px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
+  gap: 0 10px;
+}
+.load small {
+  font-size: 14px;
+  font-weight: 500;
   overflow-wrap: anywhere;
+}
+/* Folders lie in each other */
+.in1 {
+  padding-inline-start: 26px;
+}
+.in2 {
+  padding-inline-start: 52px;
+}
+.in3 {
+  padding-inline-start: 78px;
+}
+td .in1,
+td .in2,
+td .in3 {
+  display: block;
+}
+.dirs {
+  max-height: min(420px, 44vh);
+  overflow: auto;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  padding: 6px;
+  margin-bottom: 10px;
+  overscroll-behavior: contain;
+}
+.dirs h3 {
+  font-size: 14px;
+  color: var(--mut);
+  padding: 8px 10px 4px;
+}
+.dirs button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.dirs .in1,
+.dirs .in2,
+.dirs .in3 {
+  font-weight: 500;
+}
+.dirs .in1 {
+  padding-inline-start: 36px;
+}
+.dirs .in2 {
+  padding-inline-start: 62px;
+}
+.dirs .in3 {
+  padding-inline-start: 88px;
+}
+.dirs button:focus-visible {
+  outline-offset: -3px;
+}
+.dirs button > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.dirs svg {
+  color: var(--mut);
+}
+.dirs button:hover {
+  background: var(--soft);
+}
+.dirs [aria-pressed='true'],
+.dirs [aria-pressed='true']:hover {
+  background: var(--ac);
+  color: var(--acink);
+}
+.dirs [aria-pressed='true']:focus-visible {
+  outline-color: var(--acink);
+}
+.dirs [aria-pressed='true'] svg {
+  color: inherit;
+}
+.dirs .tag {
+  color: var(--ink);
+  white-space: normal;
+}
+.new {
+  border: 1.5px solid var(--ac);
+  border-radius: 14px;
+  padding: 14px;
+}
+.new h3 {
+  margin-bottom: 10px;
+}
+.target {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.target svg {
+  color: var(--ac);
+}
+.target b,
+.target span {
+  display: block;
 }
 .pv {
   display: flex;
@@ -1216,9 +1370,6 @@ dialog.at::backdrop {
   td.ck {
     width: 32px;
     padding: 0;
-  }
-  .hidenar .nar {
-    display: none;
   }
   .nar .tag:not(.own) {
     background: none;

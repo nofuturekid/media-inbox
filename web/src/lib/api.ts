@@ -18,7 +18,6 @@ export interface User {
   admin_managed?: boolean;
   language: 'auto' | 'en' | 'de';
   theme: 'auto' | 'light' | 'dark';
-  folder: string;
 }
 
 export interface Device {
@@ -48,10 +47,13 @@ export interface Job {
   group_id: number | null;
   url: string;
   site_id: string;
+  /** Name of the site of a package, or empty. */
+  site_name: string;
   kind: Kind;
-  category_id: number | null;
+  /** The path below the download folder, as it was when somebody decided. */
   folder: string;
-  subfolder: string;
+  /** The folder of the app it came from, if that still exists. */
+  folder_id: number | null;
   title: string;
   thumbnail: string;
   status: Status;
@@ -85,25 +87,18 @@ export interface InboxEntry {
   id: number;
   url: string;
   title: string;
-  site: string;
+  site_name: string;
   kinds: Kind[];
+  /** Those that were loaded before or are in the queue. */
+  known: Kind[];
   overview: boolean;
   read: boolean;
+  /** Can be decided on together with others. */
+  ready: boolean;
   error: string;
   thumbnail: string;
   created_at: number;
 }
-
-export interface Category {
-  id: number;
-  name: string;
-  folder: string;
-  sites: string[];
-  tags: string[];
-  shared: boolean;
-}
-
-// Version 3: folders and the two steps. The types they replace go away with the old dialogs.
 
 /** A main folder, or one inside another. What only main folders decide is filled in for all. */
 export interface Folder {
@@ -201,31 +196,12 @@ export interface AlwaysChoice {
 
 export interface Preset {
   id: number;
+  /** Always filled. With `auto` it follows the options, so it can be shown translated. */
   name: string;
+  auto: boolean;
   kind: Kind;
   options: Record<string, string>;
-  subfolder: string;
-  quick: boolean;
   shared: boolean;
-  default: boolean;
-}
-
-export interface Site {
-  id: string;
-  name: string;
-  urls: string[];
-  kinds: Kind[];
-  package: string;
-  folder: string;
-  enabled: boolean;
-  nfo: boolean;
-  detailed_names: boolean;
-}
-
-export interface Always {
-  key: string;
-  name: string;
-  kind: Kind;
 }
 
 export interface Entry {
@@ -245,29 +221,28 @@ export interface Details {
   name: string;
   kinds: Kind[];
   known: Kind[];
-  entries: Entry[];
-  pages: number;
-  suggested_kind: Kind;
   /** Title, picture and the rest are not known yet. */
   reading: boolean;
   always: boolean;
-  categories: Category[];
-  suggested_category: number | null;
+  /** In the order of `kinds`. */
+  offers: Offer[];
+  folders: Folder[];
+  entries: Entry[];
+  pages: number;
+  /** A list without a known end; `pages` then only says that there is one more. */
+  open_end: boolean;
+  /** The one item the link names besides its list. */
+  single_url: string;
 }
 
 export type ShareAnswer =
-  | ({ action: 'ask' | 'choose' } & Details)
-  | { action: 'started'; job: Job; always: boolean }
-  | { action: 'inbox'; name: string };
+  ({ action: 'ask' | 'choose' } & Details) | { action: 'started'; job: Job; always: true };
 
 export interface Settings {
   parallel: number;
   conversions: number;
   visibility: 'all' | 'own';
   history_days: number;
-  folder_video: string;
-  folder_audio: string;
-  folder_images: string;
   ytdlp_auto_update: 'off' | 'daily' | 'weekly';
   ytdlp_channel: 'stable' | 'nightly';
 }
@@ -286,7 +261,8 @@ export interface Package {
   name: string;
   version: string;
   revision: string;
-  sites: string[];
+  /** What it can read. */
+  hosts: string[];
   error: string;
   /** Why the last look for updates failed. */
   check_error: string;
@@ -300,7 +276,8 @@ export interface Package {
 export interface Stat {
   day: string;
   user_id: number;
-  site_id: string;
+  /** Empty if it is not known any more. */
+  site_name: string;
   kind: Kind;
   downloads: number;
   failed: number;

@@ -65,12 +65,7 @@
   }
   const parts = $derived([
     [T.byType, shares((stat) => T[kinds.find((kind) => kind === stat.kind) ?? 'video'])],
-    [
-      T.bySite,
-      shares(
-        (stat) => app.sites.find((site) => site.id === stat.site_id)?.name || T.otherSites,
-      ).slice(0, 8),
-    ],
+    [T.bySite, shares((stat) => stat.site_name || T.otherSites).slice(0, 8)],
     ...(app.several ? [[T.byPerson, shares((stat) => userName(stat.user_id))] as const] : []),
   ] as const);
 

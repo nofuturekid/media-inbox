@@ -8,8 +8,9 @@
   import LiveSpeed from '../components/LiveSpeed.svelte';
   import StatusCell from '../components/StatusCell.svelte';
   import { api, type Job } from '../lib/api';
-  import { app, siteName } from '../lib/app.svelte';
+  import { app } from '../lib/app.svelte';
   import { groupRows, jobsOf, type DownloadRow } from '../lib/downloads';
+  import { siteName } from '../lib/format';
   import { T } from '../lib/i18n.svelte';
   import type { MenuItem } from '../lib/overlay.svelte';
   import LogDialog from '../sheets/LogDialog.svelte';
@@ -23,14 +24,9 @@
 
   const matches = (job: Job) =>
     (!user || job.user_id === Number(user)) &&
-    `${job.title} ${job.url} ${categoryName(job.category_id)}`
-      .toLowerCase()
-      .includes(search.trim().toLowerCase());
+    `${job.title} ${job.url} ${job.folder}`.toLowerCase().includes(search.trim().toLowerCase());
   const rows = $derived(groupRows(app.jobs.filter(matches), app.groups));
   const allPaused = $derived(app.jobs.every((job) => job.status === 'paused'));
-
-  const categoryName = (id: number | null) =>
-    app.categories.find((category) => category.id === id)?.name ?? '';
 
   const path = (row: DownloadRow) =>
     row.group ? `/groups/${row.group.id}` : `/jobs/${row.job!.id}`;
@@ -79,7 +75,7 @@
     if (row.group?.failed) {
       items.push({ label: T.retryFailed, icon: 'retry', run: () => act(row, 'retry') });
     }
-    items.push({ label: T.changeCategory, icon: 'folder', run: () => (moving = jobsOf([row])) });
+    items.push({ label: T.changeFolder, icon: 'folder', run: () => (moving = jobsOf([row])) });
     if (row.job) items.push({ label: T.log, icon: 'log', run: () => (log = row.job!) });
     items.push(
       { label: T.copyLink, icon: 'link', run: () => app.copy(row.url) },
@@ -128,7 +124,7 @@
   name={(row) => row.title}
   columns={[
     { key: 'kind', label: T.type, value: (row) => row.kind },
-    { key: 'category', label: T.category, value: (row) => categoryName(row.category_id) },
+    { key: 'folder', label: T.folder, value: (row) => row.folder },
     {
       key: 'status',
       label: T.status,
@@ -143,7 +139,7 @@
   onmove={move}
   bulk={[
     { label: T.pause, icon: 'pause', run: (rows) => each(rows, 'pause') },
-    { label: T.category, icon: 'folder', run: (rows) => (moving = jobsOf(rows)) },
+    { label: T.changeFolder, icon: 'folder', run: (rows) => (moving = jobsOf(rows)) },
     { label: T.cancel, icon: 'x', run: (rows) => each(rows, 'cancel') },
   ]}
   {menu}
@@ -153,15 +149,14 @@
       title={row.title}
       thumbnail={row.thumbnail}
       icon={row.kind}
-      note={siteName(row.site_id, row.url) +
-        (row.group ? ` · ${T.itemCount(row.group.total)}` : '')}
+      note={siteName(row) + (row.group ? ` · ${T.itemCount(row.group.total)}` : '')}
     />
   {/snippet}
   {#snippet cell(row, key)}
     {#if key === 'kind'}<KindTag kind={row.kind} />
-    {:else if key === 'category'}
-      {#if row.category_id}
-        <span class="tag"><Icon name="folder" />{categoryName(row.category_id)}</span>
+    {:else if key === 'folder'}
+      {#if row.folder}
+        <span class="tag"><Icon name="folder" />{row.folder}</span>
       {/if}
     {:else if key === 'status'}<StatusCell
         {row}

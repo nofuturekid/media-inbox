@@ -5,13 +5,13 @@
   import { T } from '../lib/i18n.svelte';
   import type { IconName } from '../lib/icons';
   import Appearance from './settings/Appearance.svelte';
-  import Categories from './settings/Categories.svelte';
   import Devices from './settings/Devices.svelte';
+  import Folders from './settings/Folders.svelte';
   import General from './settings/General.svelte';
+  import Packages from './settings/Packages.svelte';
   import Presets from './settings/Presets.svelte';
   import Profile from './settings/Profile.svelte';
   import SignIn from './settings/SignIn.svelte';
-  import Sites from './settings/Sites.svelte';
   import Updates from './settings/Updates.svelte';
   import Users from './settings/Users.svelte';
 
@@ -25,27 +25,42 @@
   /** Personal pages and those for all users never mix. Only administrators see the latter. */
   const groups: { label: string; pages: Page[] }[] = $derived.by(() => {
     const general: Page = { key: 'general', label: T.general, icon: 'settings', view: General };
-    const library: Page[] = [
-      { key: 'presets', label: T.presets, icon: 'video', view: Presets },
-      { key: 'categories', label: T.categories, icon: 'folder', view: Categories },
-    ];
     const signIn: Page = { key: 'sign-in', label: T.login, icon: 'key', view: SignIn };
-    const sites: Page = { key: 'sites', label: T.sites, icon: 'globe', view: Sites };
-    const updates: Page = { key: 'updates', label: T.updates, icon: 'box', view: Updates };
+    const technique: Page[] = [
+      { key: 'packages', label: T.packages, icon: 'box', view: Packages },
+      { key: 'updates', label: T.updates, icon: 'retry', view: Updates },
+    ];
     // Without sign-in there is one person, so there is nothing to tell apart.
-    if (app.single) return [{ label: '', pages: [general, ...library, sites, signIn, updates] }];
+    if (app.single) {
+      const library: Page[] = [
+        { key: 'folders', label: T.folders, icon: 'folder', view: Folders },
+        { key: 'presets', label: T.presets, icon: 'video', view: Presets },
+      ];
+      return [{ label: '', pages: [general, ...library, signIn, ...technique] }];
+    }
     const mine: Page[] = [
       { key: 'profile', label: T.profile, icon: 'person', view: Profile },
       { key: 'appearance', label: T.appearance, icon: 'edit', view: Appearance },
-      ...library,
+      { key: 'my-folders', label: T.myFolders, icon: 'folder', view: Folders },
+      { key: 'my-presets', label: T.myPresets, icon: 'video', view: Presets },
       { key: 'devices', label: T.devices, icon: 'phone', view: Devices },
     ];
-    const users: Page = { key: 'users', label: T.users, icon: 'people', view: Users };
+    const all: Page[] = [
+      general,
+      signIn,
+      { key: 'users', label: T.users, icon: 'people', view: Users },
+      {
+        key: 'shared-folders',
+        label: T.sharedFolders,
+        icon: 'folder',
+        view: Folders,
+      },
+      { key: 'shared-presets', label: T.sharedPresets, icon: 'video', view: Presets },
+      ...technique,
+    ];
     return [
       { label: T.myAccount, pages: mine },
-      ...(app.isAdmin
-        ? [{ label: T.administration, pages: [general, signIn, users, sites, updates] }]
-        : []),
+      ...(app.isAdmin ? [{ label: T.administration, pages: all }] : []),
     ];
   });
   const pages = $derived(groups.flatMap((group) => group.pages));
@@ -72,7 +87,9 @@
     {/each}
     <p class="mut sm version">{T.version(app.me!.version)}</p>
   </div>
-  <div class="pane"><page.view /></div>
+  <div class="pane">
+    {#key page.key}<page.view />{/key}
+  </div>
 </div>
 
 <style>

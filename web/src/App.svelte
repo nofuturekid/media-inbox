@@ -8,6 +8,7 @@
   import type { IconName } from './lib/icons';
   import { overlay } from './lib/overlay.svelte';
   import PasswordDialog from './sheets/PasswordDialog.svelte';
+  import ChooseManyDialog from './sheets/ChooseManyDialog.svelte';
   import ShareDialog from './sheets/ShareDialog.svelte';
   import Downloads from './views/Downloads.svelte';
   import Inbox from './views/Inbox.svelte';
@@ -94,6 +95,7 @@
 {#if overlay.share}
   {#key overlay.share}<ShareDialog />{/key}
 {/if}
+{#if overlay.many}<ChooseManyDialog />{/if}
 {#if overlay.password}<PasswordDialog ondone={overlay.password} />{/if}
 <Menu />
 

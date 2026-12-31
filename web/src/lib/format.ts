@@ -44,3 +44,7 @@ export const host = (url: string) => {
     return url;
   }
 };
+
+/** What a link belongs to: the name a package gives its site, else the address. */
+export const siteName = (entry: { site_name: string; url: string }) =>
+  entry.site_name || host(entry.url);

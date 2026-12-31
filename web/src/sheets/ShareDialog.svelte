@@ -9,6 +9,7 @@
 
   // Kept here, because the request is gone as soon as the dialog closes.
   const { url, inbox, ask } = overlay.share!;
+  let heading = $state(T.shareTitle);
 
   function done(text: string, job?: Job) {
     overlay.share = null;
@@ -39,8 +40,8 @@
   }
 </script>
 
-<Dialog title={T.shareTitle} wide onclose={close}>
-  <ShareFlow {url} {inbox} {ask} ondone={done} />
+<Dialog title={heading} wide onclose={close}>
+  <ShareFlow {url} {inbox} {ask} bind:heading ondone={done} />
   {#if inbox === undefined}
     <button class="b w" style="margin-top:12px" onclick={later}>
       <Icon name="inbox" />{T.toInbox}

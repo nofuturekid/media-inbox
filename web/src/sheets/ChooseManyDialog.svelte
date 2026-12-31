@@ -1,66 +1,65 @@
 <!-- One decision for several links of the inbox. -->
 <script lang="ts">
-  import { untrack } from 'svelte';
-  import CategoryPicker from '../components/CategoryPicker.svelte';
   import Dialog from '../components/Dialog.svelte';
-  import Field from '../components/Field.svelte';
-  import Icon from '../components/Icon.svelte';
-  import { api, type InboxEntry, type Kind } from '../lib/api';
-  import { app, kinds } from '../lib/app.svelte';
+  import TwoSteps from '../components/TwoSteps.svelte';
+  import { api, type Kind, type SharedOffer, type Together } from '../lib/api';
+  import { app } from '../lib/app.svelte';
   import { fromServer, T } from '../lib/i18n.svelte';
+  import { siteName } from '../lib/format';
+  import { mergeOffers, question, type What } from '../lib/offers';
+  import { overlay } from '../lib/overlay.svelte';
 
-  let { entries, onclose }: { entries: InboxEntry[]; onclose: () => void } = $props();
+  // Kept here, because the request is gone as soon as the dialog closes.
+  const ids = overlay.many!;
 
-  let category = $state<number | null>(null);
-  let more = $state(false);
-  let preset = $state<number | null>(null);
-  let subfolder = $state('');
+  let together = $state.raw<Together | null>(null);
+  let offers = $state.raw<SharedOffer[]>([]);
+  let gone = $state.raw<Kind[]>([]);
+  let what = $state<What | null>(null);
+  let always = $state(false);
+  let again = $state(false);
   let busy = $state(false);
   let error = $state('');
 
-  const ids = untrack(() => new Set(entries.map((entry) => entry.id)));
-  /** Taken from the inbox, so that links count as soon as they are read. */
-  const waiting = $derived(app.inbox.filter((entry) => ids.has(entry.id)));
-  /** A collection needs a choice of its own, and only a link that was read is known to be none. */
-  const ready = $derived(waiting.filter((entry) => entry.read && !entry.overview && !entry.error));
-  const left = $derived(waiting.length - ready.length);
-  const offering = (kind: Kind) => ready.filter((entry) => entry.kinds.includes(kind));
-  const offered = $derived(kinds.filter((kind) => offering(kind).length));
+  const waiting = $derived(app.inbox.filter((entry) => ids.includes(entry.id)));
+  const left = $derived(waiting.filter((entry) => together?.left.includes(entry.id)).length);
+  /** "Always" and "last used" name a site, so they need a single one. */
+  const site = $derived(together?.hosts.length === 1 && waiting[0] ? siteName(waiting[0]) : '');
+  const wanted = (offer: SharedOffer) =>
+    again ? offer.ids : offer.ids.filter((id) => !offer.known.includes(id));
 
-  const sites = $derived(new Set(entries.map((entry) => entry.site)));
-  const categories = $derived(
-    app.categories.filter(
-      ({ sites: only }) => !only.length || [...sites].every((site) => only.includes(site)),
-    ),
-  );
-  const presets = $derived(app.presets.filter((entry) => offered.includes(entry.kind)));
-  /** The default presets already are behind the large buttons. */
-  const quick = $derived(presets.filter((entry) => entry.quick && !entry.default));
-  /** It already says what to download, so only one way to start is left. */
-  const picked = $derived(presets.find((entry) => entry.id === preset));
+  let request = 0;
 
-  async function load(kind: Kind, presetId: number | null = null) {
-    const chosen = offering(kind);
+  // Links count as soon as they are read, and each of them is reported as a change of the inbox.
+  $effect(() => {
+    void app.inbox;
+    if (busy) return;
+    const mine = ++request;
+    api<Together>('POST', '/inbox/offers', { ids })
+      .then((answer) => {
+        if (mine !== request) return;
+        together = answer;
+        ({ offers, gone } = mergeOffers(offers, answer.offers));
+      })
+      .catch((problem) => (error = fromServer((problem as Error).message)));
+  });
+
+  async function load({ kind, preset }: What, folder: number) {
+    const chosen = wanted(offers.find((offer) => offer.kind === kind)!);
     busy = true;
     error = '';
     try {
       // The oldest first, as if they had been decided on one after the other.
-      for (const { id, url, title, thumbnail } of chosen.toReversed()) {
-        await api('POST', '/jobs', {
-          url,
-          title,
-          thumbnail,
-          kind,
-          preset: presetId,
-          category,
-          // An empty field leaves the folder to the preset.
-          subfolder: subfolder.trim() || null,
-          inbox: id,
-          again: true,
-        });
+      for (const id of chosen) {
+        const entry = waiting.find((entry) => entry.id === id);
+        if (!entry) continue;
+        const { url, title, thumbnail } = entry;
+        const body = { url, title, thumbnail, kind, preset: preset.id, folder, inbox: id, again };
+        // Without a word about it, what is remembered for this site stays.
+        await api('POST', '/jobs', site && always ? { ...body, always } : body);
       }
       app.say(T.startedMany(chosen.length), T.show, () => app.go('/downloads'));
-      onclose();
+      overlay.many = null;
     } catch (problem) {
       // What was queued has left the inbox, so another try only takes the rest.
       error = fromServer((problem as Error).message);
@@ -70,53 +69,33 @@
   }
 </script>
 
-<Dialog title={T.shareTitle} wide {error} {onclose}>
-  <CategoryPicker
-    {categories}
-    site={sites.size === 1 ? entries[0]?.site : undefined}
-    bind:value={category}
-  />
-  {#if more}
-    <div style="margin-top:18px">
-      <Field label={T.preset}>
-        <select class="in" bind:value={preset} {@attach (select) => select.focus()}>
-          <option value={null}>{T.myDefault}</option>
-          {#each presets as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
-        </select>
-      </Field>
-      <Field label={T.extraFolder}>
-        <input class="in" placeholder={picked?.subfolder || T.optional} bind:value={subfolder} />
-      </Field>
-    </div>
-  {/if}
-  {#if picked}
-    <div class="kinds">
-      <button class="last" disabled={busy} onclick={() => load(picked.kind, picked.id)}>
-        <Icon name={picked.kind} />{T.kindLoad[picked.kind]}
-        <small>{T.itemCount(offering(picked.kind).length)}</small>
-      </button>
-    </div>
-  {:else if offered.length}
-    <div class="kinds">
-      {#each offered as kind (kind)}
-        <button class={{ last: offered.length === 1 }} disabled={busy} onclick={() => load(kind)}>
-          <Icon name={kind} />{T[kind]}
-          <small>{T.itemCount(offering(kind).length)}</small>
-        </button>
-      {/each}
-    </div>
-  {/if}
-  {#if !picked && quick.length}
-    <div class="quick">
-      {#each quick as entry (entry.id)}
-        <button class="b" disabled={busy} onclick={() => load(entry.kind, entry.id)}>
-          <Icon name={entry.kind} />{entry.name}
-        </button>
-      {/each}
-    </div>
+<Dialog title={question(what, true)} wide {error} onclose={() => (overlay.many = null)}>
+  <p class="mut">{T.itemCount(waiting.length)}</p>
+  {#if together}
+    <TwoSteps
+      {offers}
+      {gone}
+      folders={together.folders}
+      {site}
+      several
+      count={(offer) => (what ? wanted(offer).length : offer.ids.length)}
+      canRemember={site !== ''}
+      {busy}
+      bind:what
+      bind:always
+      onload={load}
+    >
+      {#snippet more(offer)}
+        {#if offer.known.length}
+          <p class="sm" style="margin-top:14px;color:var(--warn)">
+            {T.knownMany(offer.known.length)}
+          </p>
+          <label class="chk"><input type="checkbox" bind:checked={again} />{T.againToo}</label>
+        {/if}
+      {/snippet}
+    </TwoSteps>
+  {:else}
+    <p class="mut" role="status" style="margin-top:14px">{T.loading}</p>
   {/if}
   {#if left}<p class="mut sm" style="margin:12px 0">{T.leftInInbox(left)}</p>{/if}
-  {#if !more && offered.length}
-    <button class="b w" onclick={() => (more = true)}>{T.more}</button>
-  {/if}
 </Dialog>

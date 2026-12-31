@@ -3,7 +3,7 @@
   import PageHead from '../../components/PageHead.svelte';
   import Row from '../../components/Row.svelte';
   import { api, type Settings } from '../../lib/api';
-  import { app, kinds } from '../../lib/app.svelte';
+  import { app } from '../../lib/app.svelte';
   import { T } from '../../lib/i18n.svelte';
 
   const settings = $derived(app.settings);
@@ -35,18 +35,6 @@
             {index + 1}
           </option>{/each}
       </select>
-    </Row>
-  {/each}
-  {#each kinds as kind (kind)}
-    <Row title={T.folderFor[kind]}>
-      <div style="flex:0 1 220px">
-        <input
-          class="in"
-          aria-label={T.folderFor[kind]}
-          value={settings[`folder_${kind}`]}
-          onchange={(event) => save({ [`folder_${kind}`]: event.currentTarget.value })}
-        />
-      </div>
     </Row>
   {/each}
   <Row title={T.keepHistory} text={T.keepHistoryHelp}>

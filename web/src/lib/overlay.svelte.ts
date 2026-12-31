@@ -13,6 +13,8 @@ class Overlay {
   menu = $state<{ items: MenuItem[]; x: number; y: number } | null>(null);
   /** A link that is being decided on, with its inbox entry if it has one. */
   share = $state<{ url: string; inbox?: number; ask?: boolean } | null>(null);
+  /** Several links of the inbox that are decided on together. */
+  many = $state<number[] | null>(null);
   password = $state<((confirmed: boolean) => void) | null>(null);
 
   openMenu(button: HTMLElement, items: MenuItem[]): void {

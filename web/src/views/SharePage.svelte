@@ -26,6 +26,7 @@
   let message = $state('');
   let job = $state<Job>();
   let ask = $state(false);
+  let heading = $state(T.shareTitle);
   let closing = 0;
 
   function done(text: string, started?: Job) {
@@ -73,8 +74,8 @@
       <button class="b p" onclick={showQueue}>{T.toQueue}</button>
     </div>
   {:else if url}
-    <h1>{T.shareTitle}</h1>
-    <ShareFlow {url} {title} {ask} ondone={done} />
+    <h1>{heading}</h1>
+    <ShareFlow {url} {title} {ask} bind:heading ondone={done} />
     <button class="b w" style="margin-top:12px" onclick={keep}>
       <Icon name="inbox" />{T.toInbox}
     </button>

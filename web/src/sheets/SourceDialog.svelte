@@ -24,7 +24,7 @@
   }
 </script>
 
-<Dialog title={T.addSource} {error} {onclose} onsubmit={add}>
+<Dialog title={T.addPackage} {error} {onclose} onsubmit={add}>
   <div class="note">{T.sourceWarning}</div>
   <Field label={T.gitAddress}>
     <input class="in" required inputmode="url" placeholder="https://" bind:value={draft.url} />

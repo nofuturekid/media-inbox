@@ -25,11 +25,11 @@
   function open(dialog: HTMLDialogElement) {
     dialog.showModal();
     const fields = dialog.querySelectorAll<HTMLInputElement>('input.in, select.in, textarea.in');
-    const field = [...fields].find((one) => one.matches('input:enabled'));
+    const field = [...fields].find((one) => one.matches(':enabled'));
     // On touch screens, the keyboard would cover the other fields.
     if (!field || (fields.length > 1 && matchMedia('(pointer: coarse)').matches)) return;
     field.focus();
-    if (fields.length === 1) field.select();
+    if (fields.length === 1 && field.matches('input')) field.select();
   }
 </script>
 

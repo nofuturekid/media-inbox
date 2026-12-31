@@ -1,115 +1,135 @@
+<!-- My presets, or the shared ones for administrators. Without sign-in there is only one list. -->
 <script lang="ts">
   import DataList from '../../components/DataList.svelte';
   import Icon from '../../components/Icon.svelte';
   import Item from '../../components/Item.svelte';
+  import KindTag from '../../components/KindTag.svelte';
   import PageHead from '../../components/PageHead.svelte';
   import Row from '../../components/Row.svelte';
-  import ScopedLists from '../../components/ScopedLists.svelte';
-  import { api, type Always, type Preset } from '../../lib/api';
-  import { app, kinds } from '../../lib/app.svelte';
+  import { api, type AlwaysChoice, type Preset } from '../../lib/api';
+  import { app } from '../../lib/app.svelte';
   import { T } from '../../lib/i18n.svelte';
-  import type { MenuItem } from '../../lib/overlay.svelte';
-  import { describeOptions } from '../../lib/presets';
+  import { describeOptions, presetName } from '../../lib/presets';
   import PresetDialog from '../../sheets/PresetDialog.svelte';
 
+  /** Which of the two pages this is. */
+  const shared = $derived(app.path === '/settings/shared-presets');
+
   let editing = $state<Partial<Preset> | null>(null);
+  let always = $state<AlwaysChoice[]>([]);
 
-  const rows = $derived(
-    app.presets.map((preset) => ({ ...preset, id: String(preset.id), preset })),
-  );
+  const rows = $derived(app.presets.map((preset) => ({ id: String(preset.id), preset })));
+  type PresetRow = (typeof rows)[number];
+  const listed = $derived(rows.filter(({ preset }) => app.single || preset.shared === shared));
+  const others = $derived(rows.filter(({ preset }) => preset.shared));
 
-  const change = (method: string, path: string) =>
+  const nameOf = ({ preset }: PresetRow) => presetName(preset.kind, preset);
+
+  const change = (success: string, method: string, path: string, body?: unknown) =>
     app.try(async () => {
-      await api(method, path);
+      await api(method, path, body);
       await app.loadLibrary();
+    }, success);
+
+  const copy = ({ kind, options, name, auto }: Preset) =>
+    change(T.presetCopied, 'POST', '/presets', {
+      kind,
+      options,
+      name: auto ? '' : name,
+      shared: false,
     });
 
-  const askAgain = (entry: Always) =>
-    app.try(async () => {
-      await api('DELETE', `/sites/always/${entry.key}`);
-      await app.loadLibrary();
-    }, T.asksAgain(entry.name));
+  const loadAlways = async () => (always = await api<AlwaysChoice[]>('GET', '/always'));
+  $effect(() => {
+    if (!shared || app.single) void app.try(loadAlways);
+  });
 
-  function menu({ preset }: (typeof rows)[number]): MenuItem[] {
-    const items: MenuItem[] = [];
-    const mine = !preset.shared || app.isAdmin;
-    if (mine) items.push({ label: T.edit, icon: 'edit', run: () => (editing = preset) });
-    if (!preset.default) {
-      const run = () => change('POST', `/presets/${preset.id}/default`);
-      items.push({ label: T.makeDefault, icon: 'ok', run });
-    }
-    const { name, kind, options, subfolder } = preset;
-    items.push({
-      label: T.makeCopy,
-      icon: 'copy',
-      run: () => (editing = { name, kind, options, subfolder }),
-    });
-    if (mine) {
-      const run = () => change('DELETE', `/presets/${preset.id}`);
-      items.push({ label: T.delete, icon: 'trash', danger: true, run });
-    }
-    return items;
-  }
+  const askAgain = ({ host }: AlwaysChoice) =>
+    app.try(async () => {
+      await api('DELETE', `/always/${encodeURIComponent(host)}`);
+      await loadAlways();
+    }, T.asksAgain(host));
 </script>
 
-<PageHead title={T.presets} text={T.presetsIntro}>
-  <button class="b p" onclick={() => (editing = {})}><Icon name="plus" />{T.newPreset}</button>
-</PageHead>
-<section>
-  <h2>{T.myDefault}</h2>
-  {#each kinds as kind (kind)}
-    {const presets = $derived(app.presets.filter((preset) => preset.kind === kind))}
-    {#if presets.length}
-      <Row title={T.defaultFor[kind]}>
-        <select
-          class="in"
-          aria-label={T.defaultFor[kind]}
-          value={String(presets.find((preset) => preset.default)?.id)}
-          onchange={(event) => change('POST', `/presets/${event.currentTarget.value}/default`)}
-        >
-          {#each presets as { id, name } (id)}<option value={String(id)}>{name}</option>{/each}
-        </select>
-      </Row>
-    {/if}
-  {/each}
-</section>
+{#snippet main(row: PresetRow)}
+  <Item title={nameOf(row)} icon={row.preset.kind} note={describeOptions(row.preset.options)} />
+{/snippet}
+{#snippet cell({ preset }: PresetRow)}<KindTag kind={preset.kind} />{/snippet}
 
-<ScopedLists
-  {rows}
-  title={T.allPresets}
-  none={T.noOwnPresets}
-  onadd={() => (editing = { shared: true })}
+<PageHead
+  title={app.single ? T.presets : shared ? T.sharedPresets : T.myPresets}
+  text={shared ? T.sharedPresetsIntro : T.presetsIntro}
+  everyone={shared}
 >
-  {#snippet list(rows)}
-    <DataList {rows} label={T.name} name={(row) => row.name} {menu}>
-      {#snippet main(row)}
-        <Item
-          title={row.name}
-          icon={row.kind}
-          note={[describeOptions(row.options), row.subfolder, row.preset.quick && T.ownButton]
-            .filter(Boolean)
-            .join(' · ')}
-        />
+  <button class="b p" onclick={() => (editing = { shared: shared || app.single })}>
+    <Icon name="plus" />{shared ? T.newSharedPreset : T.newPreset}
+  </button>
+</PageHead>
+<DataList
+  rows={listed}
+  fixed
+  wide
+  label={T.presetColumn}
+  name={nameOf}
+  columns={[{ key: 'kind', label: T.type }]}
+  {main}
+  {cell}
+  menu={({ preset }) => [
+    {
+      label: T.delete,
+      icon: 'trash',
+      danger: true,
+      run: () => change(T.deleted, 'DELETE', `/presets/${preset.id}`),
+    },
+  ]}
+>
+  {#snippet primary(row)}
+    <button class="b" aria-label="{T.edit}: {nameOf(row)}" onclick={() => (editing = row.preset)}>
+      {T.edit}
+    </button>
+  {/snippet}
+  {#snippet empty()}<p class="mut">{T.noOwnPresets}</p>{/snippet}
+</DataList>
+
+{#if !shared && !app.single}
+  <section class="sec" aria-label={T.sharedPresets}>
+    <h2>{T.sharedPresets}</h2>
+    <DataList
+      rows={others}
+      fixed
+      wide
+      label={T.presetColumn}
+      name={nameOf}
+      columns={[{ key: 'kind', label: T.type }]}
+      {main}
+      {cell}
+    >
+      {#snippet primary(row)}
+        <button
+          class="b"
+          aria-label="{T.copyForMe}: {nameOf(row)}"
+          onclick={() => copy(row.preset)}
+        >
+          <Icon name="copy" />{T.copyForMe}
+        </button>
       {/snippet}
     </DataList>
-  {/snippet}
-</ScopedLists>
+  </section>
+{/if}
 
-<section class="sec">
-  <h2>{T.alwaysTitle}</h2>
-  {#each app.always as entry (entry.key)}
-    <Row title={entry.name}>
-      <button
-        class="chip"
-        aria-pressed="true"
-        aria-label="{entry.name}: {T.askAgain}"
-        onclick={() => askAgain(entry)}
+{#if always.length}
+  <section class="sec">
+    <h2>{T.alwaysTitle}</h2>
+    {#each always as entry (entry.host)}
+      <Row
+        title={entry.host}
+        text="{T[entry.kind]} {presetName(entry.kind, entry.preset)} · {entry.folder.full_path}/"
       >
-        {T.alwaysKind[entry.kind]}<Icon name="x" />
-      </button>
-    </Row>
-  {:else}
-    <p class="mut" style="margin-top:6px">{T.alwaysEmpty}</p>
-  {/each}
-</section>
+        <button class="b" aria-label="{entry.host}: {T.askAgain}" onclick={() => askAgain(entry)}>
+          {T.askAgain}
+        </button>
+      </Row>
+    {/each}
+  </section>
+{/if}
 {#if editing}<PresetDialog preset={editing} onclose={() => (editing = null)} />{/if}

@@ -9,9 +9,9 @@ export interface DownloadRow extends ListRow {
   url: string;
   kind: Kind;
   thumbnail: string;
-  site_id: string;
+  site_name: string;
   user_id: number;
-  category_id: number | null;
+  folder: string;
   /** The job of a single row. */
   job?: Job;
   /** The summary of a playlist. */
@@ -24,9 +24,9 @@ export const jobRow = (job: Job): DownloadRow => ({
   url: job.url,
   kind: job.kind,
   thumbnail: job.thumbnail,
-  site_id: job.site_id,
+  site_name: job.site_name,
   user_id: job.user_id,
-  category_id: job.category_id,
+  folder: job.folder,
   job,
 });
 
@@ -38,9 +38,9 @@ export function groupRow(group: Group, jobs: Job[]): DownloadRow {
     url: group.url,
     kind: first?.kind ?? 'video',
     thumbnail: first?.thumbnail ?? '',
-    site_id: first?.site_id ?? '',
+    site_name: first?.site_name ?? '',
     user_id: group.user_id,
-    category_id: first?.category_id ?? null,
+    folder: first?.folder ?? '',
     group,
     children: jobs.map(jobRow),
   };

@@ -43,6 +43,7 @@
     wide = false,
     openAll = false,
     ordering = false,
+    fixed = false,
     onmove,
     onopen,
     empty,
@@ -61,6 +62,8 @@
     wide?: boolean;
     openAll?: boolean;
     ordering?: boolean;
+    /** The rows have an order of their own, so they cannot be sorted. */
+    fixed?: boolean;
     onmove?: (row: T, before: T | null) => void;
     onopen?: (row: T) => void;
     empty?: Snippet;
@@ -209,7 +212,7 @@
       </button>
     </div>
   {/if}
-  <table class={{ hidenar: wide }}>
+  <table>
     <thead>
       <tr>
         {#if ordering}
@@ -225,7 +228,7 @@
           </th>
         {/if}
         <th aria-sort={sort?.key === '' ? (sort.down ? 'descending' : 'ascending') : undefined}>
-          {@render heading('', label)}
+          {#if fixed}{label}{:else}{@render heading('', label)}{/if}
         </th>
         {#each columns as column (column.key)}
           <th
