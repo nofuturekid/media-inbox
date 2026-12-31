@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-31
+
 ### Fixed
 
 - Links of sites that offer only one type no longer start at once if there are categories to choose
