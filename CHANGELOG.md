@@ -30,7 +30,8 @@ no longer includes any sites, because it reads every link by the same general me
 - Loading asks in two steps: what, then where. Step one shows every preset as a button, step two the
   folders with a suggestion and its reason, the full path, and a way to create a new folder.
 - Several links can be pasted at once under "Paste a link" and decided on together. Text around the
-  links is ignored, and a line that is not a link is named.
+  links is ignored. What is named as not being a link is an address of another kind, such as
+  `ftp://…`, and a line of a single word that is no link, such as a mail address.
 - OGG Vorbis as an audio format.
 - Lists are read 100 entries at a time, so long and endless ones appear quickly. If a link names one
   item and a list, "Only this item" loads just that one.
