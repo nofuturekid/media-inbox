@@ -41,6 +41,14 @@ def test_file_names() -> None:
     assert len(net.safe_name("ü" * 300).encode()) <= 180
 
 
+def test_host_is_the_same_with_and_without_www() -> None:
+    # Choices are remembered by it, so both forms of an address must share them.
+    assert net.host("https://www.Clips.example./1") == net.host("http://clips.example:80") != ""
+    assert net.host("https://m.clips.example/") == "m.clips.example"
+    # It is also used for old entries, which must never break a list.
+    assert net.host("https://[broken") == net.host("") == ""
+
+
 def test_folders() -> None:
     assert net.clean_folder(" Music//Live/ ") == "Music/Live"
     # Folders the user typed stay as they are.

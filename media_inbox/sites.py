@@ -49,6 +49,12 @@ class Item:
     entries: list[Entry] = field(default_factory=list)
     # Large overviews return one page of entries at a time.
     pages: int = 1
+    # The number of pages is unknown: "pages" is only one more than the page that was read.
+    open_end: bool = False
+    # The address of the one item a link names besides its list.
+    single_url: str = ""
+    # The usual address of the page, if the link is only a short form of it.
+    address: str = ""
     images: list[str] = field(default_factory=list)
     # A direct address for yt-dlp, if it cannot read the page itself.
     media_url: str = ""
@@ -56,7 +62,9 @@ class Item:
 
     def details(self) -> dict[str, Any]:
         """Return what is worth keeping about a download."""
-        names = ("id", "tags", "date", "description", "studio", "performers", "thumbnail")
+        names = (
+            "id", "address", "tags", "date", "description", "studio", "performers", "thumbnail",
+        )  # fmt: skip
         return {name: value for name in names if (value := getattr(self, name))}
 
     def to_dict(self) -> dict[str, Any]:
@@ -300,6 +308,15 @@ class SiteRegistry:
     def get(self, site_id: str) -> Site:
         """Return a site by its id, or the generic one if its package is gone."""
         return next((site for site in self.all() if site.id == site_id), GENERIC)
+
+    def name(self, site_id: str, url: str = "") -> str:
+        """Return a readable name: the one of the package, else the host of the link."""
+        unknown = "" if site_id == GENERIC.id else site_id
+        return self.get(site_id).name or net.host(url) or unknown
+
+    def is_single(self, url: str) -> bool | None:
+        """Tell from the address alone whether a link is one item. None means unknown."""
+        return self.find(url).is_single(url) or None
 
     def check(self, url: str, allow_private: bool) -> str:
         """Validate a link and return its canonical address."""

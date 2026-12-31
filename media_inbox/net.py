@@ -46,6 +46,15 @@ def check_url(url: str, allow_private: bool = False) -> str:
     return url
 
 
+def host(url: str) -> str:
+    """Return the host of a link without "www.", to show it and to remember choices for it."""
+    try:
+        name = urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+    return name.rstrip(".").removeprefix("www.")
+
+
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
     def __init__(self, allow_private: bool):
         self.allow_private = allow_private

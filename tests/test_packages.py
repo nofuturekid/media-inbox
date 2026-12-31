@@ -65,6 +65,18 @@ def test_local_package(packages: PackageManager, registry: SiteRegistry) -> None
     assert registry.find("https://photos.example/a").id == "generic"
 
 
+def test_sites_without_a_package_keep_a_readable_name(
+    packages: PackageManager, registry: SiteRegistry
+) -> None:
+    write_package(packages.local / "demo")
+    packages.reload()
+    assert registry.name("demo/photos") == registry.get("demo/photos").name != ""
+    # The history and the statistics outlive packages.
+    assert registry.name("gone/site", "https://www.clips.example/1") == "clips.example"
+    assert registry.name("gone/site") == "gone/site"
+    assert registry.name("generic") == ""
+
+
 def test_incompatible_and_broken_packages_are_only_reported(
     packages: PackageManager, registry: SiteRegistry
 ) -> None:

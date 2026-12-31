@@ -103,6 +103,102 @@ export interface Category {
   shared: boolean;
 }
 
+// Version 3: folders and the two steps. The types they replace go away with the old dialogs.
+
+/** A main folder, or one inside another. What only main folders decide is filled in for all. */
+export interface Folder {
+  id: number;
+  parent: number | null;
+  /** 0 for a main folder. A list has every folder right after the one it lies in. */
+  depth: number;
+  name: string;
+  /** The own part on the disk, below the folder it lies in. */
+  path: string;
+  /** Below the download folder. */
+  full_path: string;
+  kind: Kind;
+  shared: boolean;
+  /** One of the three that always exist. */
+  fixed: boolean;
+  tags: string[];
+  nfo: boolean;
+  detailed_names: boolean;
+}
+
+export interface NewFolder {
+  name: string;
+  /** Type, owner and switches come from it. */
+  parent: number | null;
+  /** Only for a main folder. */
+  kind?: Kind;
+  shared?: boolean;
+  nfo?: boolean;
+  detailed_names?: boolean;
+  /** Empty or left out: made from the name. */
+  path?: string;
+  tags?: string[];
+}
+
+export interface FolderChange {
+  name: string;
+  path: string;
+  tags: string[];
+  /** Only for a main folder. */
+  nfo?: boolean;
+  detailed_names?: boolean;
+}
+
+/** A preset as it is offered in step 1. */
+export interface OfferedPreset {
+  id: number;
+  /** Always filled. With `auto` it follows the options, so it can be shown translated. */
+  name: string;
+  auto: boolean;
+  options: Record<string, string>;
+}
+
+/** One type a link offers, with what is preselected in both steps. */
+export interface Offer {
+  kind: Kind;
+  /** In their own order; `preset` is the big button. */
+  presets: OfferedPreset[];
+  preset: number;
+  folder: number;
+  /** Why this folder: its tag fits, it was used last for this site, or no special reason. */
+  reason: 'tag' | 'last' | '';
+}
+
+/** One type several links offer; the ids belong to the inbox, oldest first. */
+export interface SharedOffer extends Offer {
+  ids: number[];
+  /** Those of them that were loaded before or are in the queue. */
+  known: number[];
+}
+
+/** One decision for several links of the inbox. */
+export interface Together {
+  offers: SharedOffer[];
+  folders: Folder[];
+  /** "Always" is only possible for a single one. */
+  hosts: string[];
+  /** Not read yet, failed, or a list with a choice of its own. */
+  left: number[];
+}
+
+/** What became of several pasted links. */
+export interface Pasted {
+  ids: number[];
+  rejected: { url: string; reason: string }[];
+}
+
+/** A site the user is not asked about any more. */
+export interface AlwaysChoice {
+  host: string;
+  kind: Kind;
+  preset: OfferedPreset;
+  folder: Folder;
+}
+
 export interface Preset {
   id: number;
   name: string;
