@@ -63,6 +63,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # To start the workflow of the extension.
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +96,7 @@ jobs:
           fi
           {
             echo "version=$version"
+            echo "previous=v$latest"
             echo "tags<<END"
             for name in $names; do
               echo "ghcr.io/nofuturekid/media-inbox:$name"
@@ -134,3 +137,18 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release create "v$VERSION" --target "$GITHUB_SHA" --notes-file "$RUNNER_TEMP/notes.md"
+
+      # Started here, because a release made by a workflow does not start others by itself.
+      - name: Submit the extension if it changed since the last release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          changed="$(git diff --name-only "$PREVIOUS" HEAD -- extension ':!extension/store')"
+          if [ -n "$changed" ]; then
+            gh workflow run extension.yml --ref "v$VERSION" -f store="submit for review and publish"
+          else
+            echo "The extension did not change since $PREVIOUS." >> "$GITHUB_STEP_SUMMARY"
+          fi

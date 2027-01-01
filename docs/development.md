@@ -69,6 +69,8 @@ job; the rules shared by all repositories are in [repo-standards](https://github
   or major. Version number and image tags are created automatically. The release note is the section
   of that version in `CHANGELOG.md`; without it the release stops before anything is built. Rename
   *Unreleased* to the new version before a release, and add a new empty one.
+- **A release also submits the browser extension** to the Chrome Web Store if it changed since the
+  last release. It is published after the review by Google.
 
 ## Browser extension
 
@@ -83,7 +85,8 @@ The folder `extension` contains the extension for Chrome. It has no build step.
   for adding links (`from_extension` in `app.py`).
 
 - To try it: open `chrome://extensions`, turn on developer mode, *Load unpacked*, choose the folder.
-- The workflow `extension.yml` tests and packs it when it changes. The first two
-  parts of the version are in `manifest.json`, the last one is the number of the run. The store is only touched by the button *Actions → Extension → Run workflow*, with
-  a choice other than *package only*.
+- The workflow `extension.yml` tests and packs it when it changes. The first two parts of the version
+  are in `manifest.json`, the last one is the number of the run. Only a release of the app sends it to
+  the store, or the button *Actions → Extension → Run workflow* with a choice other than
+  *package only*.
 - Texts and pictures of the store entry are in `extension/store`.

@@ -1,6 +1,6 @@
 # The browser extension has its own versions, because it hardly ever changes.
-# Changes are tested and packed. The store is only touched by the button:
-# Actions > Extension > Run workflow, with a choice other than "package only".
+# Changes are tested and packed. A release of the app sends the extension to the store if it
+# changed. By hand: Actions > Extension > Run workflow, with a choice other than "package only".
 name: Extension
 
 on:
