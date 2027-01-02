@@ -1495,6 +1495,35 @@ test('the folder of a download is readable beside a running list', async ({ page
   expect((await path.boundingBox())!.height).toBeLessThan(30);
 });
 
+test('statistics name sites only after a click and keep long names off the bars', async ({
+  page,
+}) => {
+  const site = `${unique('a-host-with-a-very-long-name')}.example`;
+  const stat = { day: '2999-01-01', kind: 'video', downloads: 1, failed: 0, seconds: 1 };
+  const { user } = await api(page, 'GET', '/me');
+  await page.route('**/api/stats?*', (route) =>
+    route.fulfill({
+      json: [
+        { ...stat, user_id: user.id, site_name: site, bytes: 2e6 },
+        { ...stat, user_id: user.id + 1000, site_name: '', bytes: 3e6 },
+      ],
+    }),
+  );
+  await page.goto('/statistics');
+  // The total covers everyone.
+  await expect(page.locator('.big')).toContainText('5 MB');
+  const name = page.getByText(site);
+  await expect(page.getByText(say(page, 'Your sites', 'Deine Seiten'))).toBeVisible();
+  await expect(name).toBeHidden();
+  await page.getByText(say(page, 'Your sites', 'Deine Seiten')).click();
+  await expect(name).toBeVisible();
+  // What others loaded is not listed as a site of one's own.
+  await expect(page.locator('details .hb')).toHaveCount(1);
+  expect(await name.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThan(
+    2,
+  );
+});
+
 test('no page is wider than the screen', async ({ page }) => {
   await addList(page, unique('a-list-with-a-rather-long-name-that-needs-space'), 2);
   const settings = ['general', 'folders', 'presets', 'sign-in', 'packages', 'updates'];

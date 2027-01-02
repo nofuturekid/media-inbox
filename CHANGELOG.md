@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The statistics cover all users, also if everyone sees only their own downloads: all users now see
+  how much each person has downloaded. Sites are shown only to the user who loaded from them, folded
+  until opened (#42).
+
+### Fixed
+
+- Long names in the statistics no longer run into their bars (#42).
+
 ## [3.0.0] - 2027-01-01
 
 **Folders and presets have to be set up again after this update.** Version 3 replaces categories,

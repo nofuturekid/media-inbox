@@ -1369,11 +1369,17 @@ def add_download_routes(app: FastAPI) -> None:
 
     @app.get("/api/stats")
     def stats(app: App, current: Full, since: str = "") -> list[dict[str, Any]]:
-        where, args = "day >= ?", [since]
-        if (user_id := only_user(app, current)) is not None:
-            where, args = where + " AND user_id = ?", [since, user_id]  # type: ignore[list-item]
-        rows = app.db.all(f"SELECT * FROM stats WHERE {where} ORDER BY day", *args)
-        return [{**row, "site_name": app.registry.name(row["site_id"])} for row in rows]
+        """Everyone sees all amounts, whatever the visibility, but only their own sites."""
+        rows = app.db.all(
+            "SELECT day, user_id, CASE WHEN user_id = ? THEN site_id ELSE '' END AS site_id, kind, "
+            "SUM(downloads) AS downloads, SUM(failed) AS failed, SUM(bytes) AS bytes, "
+            "SUM(seconds) AS seconds FROM stats WHERE day >= ? GROUP BY 1, 2, 3, 4 ORDER BY 1",
+            current.user.id, since,
+        )  # fmt: skip
+        return [
+            {**row, "site_name": app.registry.name(row["site_id"]) if row["site_id"] else ""}
+            for row in rows
+        ]
 
     @app.get("/api/events", response_class=EventSourceResponse)
     async def events(request: Request, app: App, current: Full) -> AsyncIterator[ServerSentEvent]:

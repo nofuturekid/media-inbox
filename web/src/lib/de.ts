@@ -200,11 +200,12 @@ export const de: Messages = {
   onAverage: 'im Schnitt',
   failedShare: 'fehlgeschlagen',
   byType: 'Nach Art',
-  bySite: 'Nach Seite',
+  yourSites: 'Deine Seiten',
   byPerson: 'Nach Person',
   storage: 'Speicherplatz',
   storageFree: (free, total) => `${free} von ${total} frei`,
   statsNote: 'Die Zahlen bleiben erhalten, auch wenn Du Einträge im Verlauf löschst.',
+  statsForAll: 'Sie gelten für alle Benutzer. Deine Seiten siehst nur Du.',
   otherSites: 'Andere Seiten',
 
   folders: 'Ordner',

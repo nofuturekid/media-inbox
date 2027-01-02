@@ -276,7 +276,7 @@ export interface Package {
 export interface Stat {
   day: string;
   user_id: number;
-  /** Empty if it is not known any more. */
+  /** Empty if it is not known any more, and always for other users. */
   site_name: string;
   kind: Kind;
   downloads: number;

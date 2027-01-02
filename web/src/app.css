@@ -702,6 +702,9 @@ tr.insb td {
   align-items: center;
   padding: 7px 0;
 }
+.hb span:first-child {
+  overflow-wrap: anywhere;
+}
 .hb i {
   display: block;
   height: 16px;
@@ -710,6 +713,12 @@ tr.insb td {
 }
 .hb span:last-child {
   font-variant-numeric: tabular-nums;
+}
+summary {
+  cursor: pointer;
+}
+summary h2 {
+  display: inline;
 }
 /* Form */
 .f {

@@ -197,11 +197,12 @@ export const en = {
   onAverage: 'on average',
   failedShare: 'failed',
   byType: 'By type',
-  bySite: 'By site',
+  yourSites: 'Your sites',
   byPerson: 'By person',
   storage: 'Storage',
   storageFree: (free: string, total: string) => `${free} of ${total} free`,
   statsNote: 'These numbers stay even if you delete history entries.',
+  statsForAll: 'They cover all users. Only you see your sites.',
   otherSites: 'Other sites',
 
   folders: 'Folders',

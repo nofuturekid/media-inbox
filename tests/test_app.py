@@ -182,6 +182,25 @@ def test_users_are_separate(signed_in: TestClient, db: Database) -> None:
     assert sam.delete("/api/jobs/1").status_code == 404
 
 
+def test_statistics_share_amounts_but_never_sites(signed_in: TestClient, db: Database) -> None:
+    signed_in.post("/api/users", json={"username": "Sam", "password": PASSWORD})
+    sam = other(signed_in)
+    sam.post("/api/login", json={"username": "Sam", "password": PASSWORD})
+    for user, site, size in [(1, "one.example", 10), (1, "two.example", 20), (2, "sam.example", 5)]:
+        db.run(
+            "INSERT INTO stats VALUES ('2027-01-01', ?, ?, 'video', 1, 0, ?, 1)", user, site, size
+        )
+    for visibility in ("own", "all"):
+        signed_in.patch("/api/settings", json={"visibility": visibility})
+        # Rows are added up, so not even the number of sites shows.
+        seen = [(s["user_id"], s["site_name"], s["bytes"]) for s in sam.get("/api/stats").json()]
+        assert sorted(seen) == [(1, "", 30), (2, "sam.example", 5)]
+        assert "one.example" not in sam.get("/api/stats").text
+        # An administrator gets no exception.
+        assert "sam.example" not in signed_in.get("/api/stats").text
+        assert "two.example" in signed_in.get("/api/stats").text
+
+
 def test_known_link(client: TestClient, db: Database) -> None:
     url = "https://videos.example/a"
     db.run("INSERT INTO memory VALUES ('generic', '1', 'video', ?, 1, 5)", url)

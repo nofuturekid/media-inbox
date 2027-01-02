@@ -55,9 +55,9 @@
   const total = $derived(sum(stats, 'bytes'));
   const attempts = $derived(sum(stats, 'downloads') + sum(stats, 'failed'));
 
-  function shares(name: (stat: Stat) => string) {
+  function shares(name: (stat: Stat) => string, from = stats) {
     const result = new Map<string, number>();
-    for (const stat of stats) {
+    for (const stat of from) {
       const key = name(stat);
       result.set(key, (result.get(key) ?? 0) + stat.bytes);
     }
@@ -65,9 +65,14 @@
   }
   const parts = $derived([
     [T.byType, shares((stat) => T[kinds.find((kind) => kind === stat.kind) ?? 'video'])],
-    [T.bySite, shares((stat) => stat.site_name || T.otherSites).slice(0, 8)],
     ...(app.several ? [[T.byPerson, shares((stat) => userName(stat.user_id))] as const] : []),
   ] as const);
+  const sites = $derived(
+    shares(
+      (stat) => stat.site_name || T.otherSites,
+      stats.filter((stat) => stat.user_id === app.me?.user.id),
+    ).slice(0, 8),
+  );
 
   $effect(() => {
     const since = buckets[0]!.from;
@@ -78,6 +83,16 @@
     });
   });
 </script>
+
+{#snippet shareRows(rows: [string, number][])}
+  {#each rows as [name, size] (name)}
+    <div class="hb">
+      <span>{name}</span>
+      <span><i style:width="{(size / rows[0]![1]) * 100}%"></i></span>
+      <span>{bytes(size)}</span>
+    </div>
+  {/each}
+{/snippet}
 
 <div class="chips">
   {#each ['days', 'weeks', 'months'] as const as key (key)}
@@ -109,13 +124,7 @@
     {#if rows.length}
       <section>
         <h2>{title}</h2>
-        {#each rows as [name, size] (name)}
-          <div class="hb">
-            <span>{name}</span>
-            <span><i style:width="{(size / rows[0]![1]) * 100}%"></i></span>
-            <span>{bytes(size)}</span>
-          </div>
-        {/each}
+        {@render shareRows(rows)}
       </section>
     {/if}
   {/each}
@@ -128,5 +137,12 @@
       </div>
     </section>
   {/if}
+  {#if sites.length}
+    <!-- Folded, so that the names are not on the screen for everyone in the room. -->
+    <details>
+      <summary><h2>{T.yourSites}</h2></summary>
+      {@render shareRows(sites)}
+    </details>
+  {/if}
 </div>
-<p class="mut sm" style="margin-top:28px">{T.statsNote}</p>
+<p class="mut sm" style="margin-top:28px">{T.statsNote} {app.several ? T.statsForAll : ''}</p>
