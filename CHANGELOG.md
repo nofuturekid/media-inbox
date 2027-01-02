@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.1.0] - 2027-01-02
+
 ### Changed
 
 - The statistics cover all users, also if everyone sees only their own downloads: all users now see
@@ -255,7 +257,8 @@ empty config folder. Files that were downloaded already are not touched.
 - Settings, history, presets and API tokens of version 1 are not read.
 - Bookmarklets; the share menu and the browser extension replace them.
 
-[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/nofuturekid/media-inbox/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/nofuturekid/media-inbox/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/nofuturekid/media-inbox/compare/v2.3.2...v3.0.0
 [2.3.2]: https://github.com/nofuturekid/media-inbox/compare/v2.3.1...v2.3.2
 [2.3.1]: https://github.com/nofuturekid/media-inbox/compare/v2.3.0...v2.3.1
